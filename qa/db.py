@@ -47,18 +47,17 @@ def main() -> int:
     url = database_url()
     sql = args.command if args.command else Path(args.file).read_text(encoding="utf-8")
     try:
-        with psycopg.connect(url, connect_timeout=15, autocommit=False) as conn:
+        with psycopg.connect(url, connect_timeout=15, autocommit=False, gssencmode="disable", sslmode="require") as conn:
             with conn.cursor() as cur:
                 cur.execute(sql)
-                rows = []
-                if cur.description:
-                    cols = [d.name for d in cur.description]
-                    rows = cur.fetchall()
-                    print("\t".join(cols))
-                    for r in rows:
-                        print("\t".join("" if v is None else str(v) for v in r))
-                for n in conn.notifies():
-                    print("NOTIFY", n)
+                # A file can hold many statements: print every result set.
+                while True:
+                    if cur.description:
+                        print("\t".join(d.name for d in cur.description))
+                        for r in cur.fetchall():
+                            print("\t".join("" if v is None else str(v) for v in r))
+                    if not cur.nextset():
+                        break
             if args.dry_run:
                 conn.rollback()
                 print("-- dry run: rolled back")
