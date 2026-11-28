@@ -17,8 +17,8 @@
 --
 -- Access: the API uses the service-role key (bypasses RLS) and every endpoint
 -- filters by the caller's org. RLS below is defense-in-depth for any direct
--- anon/authenticated access: SELECT only, own org only, staff only (never
--- drivers / passengers / parents). No INSERT/UPDATE/DELETE policy => only the
+-- anon/authenticated access: SELECT only, own org only, owner/manager only
+-- (whitelist). No INSERT/UPDATE/DELETE policy => only the
 -- backend (service role) can write.
 --
 -- Retention: purge_trip_events(days) deletes rows older than `days` (default 30).
@@ -50,14 +50,23 @@ create unique index if not exists uq_trip_events_client
 
 alter table trip_events enable row level security;
 
-do $$ begin
-    create policy trip_events_staff_read on trip_events for select
-        using (
-            org_id = (select p.org_id from profiles p where p.id = auth.uid())
-            and (select p.role from profiles p where p.id = auth.uid())
-                not in ('driver', 'passenger', 'parent', 'supervisor', 'student')
-        );
-exception when duplicate_object then null; end $$;
+-- WHITELIST, compared as TEXT: only org owners and managers of the trip's own org.
+-- profiles.role is the enum user_role; production values (2026-11-28) are
+-- owner, manager, dispatcher, viewer, driver, passenger. Casting to text means a
+-- role name that is not (or no longer) an enum label can never make this
+-- policy fail to create (the first version used a blacklist with 'parent',
+-- which is not a user_role label: 22P02 on production). New roles are denied
+-- until added here. Drop + create so a re-run always installs this version.
+drop policy if exists trip_events_staff_read on trip_events;
+create policy trip_events_staff_read on trip_events for select
+    using (
+        exists (
+            select 1 from profiles p
+            where p.id = auth.uid()
+              and p.org_id = trip_events.org_id
+              and p.role::text in ('owner', 'manager')
+        )
+    );
 
 create or replace function purge_trip_events(days integer default 30)
 returns integer

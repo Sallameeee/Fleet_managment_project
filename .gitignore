@@ -1,2 +1,5 @@
 qa/out/
 qa/__pycache__/
+
+# Local production credentials (never commit)
+.secrets/
