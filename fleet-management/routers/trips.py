@@ -200,6 +200,10 @@ class StopVisitIn(BaseModel):
     arrival_time: datetime
     departure_time: Optional[datetime] = None
     skipped: bool = False
+    # Newer apps (shared stop progression) send the exact verdict + closest
+    # approach. Omitted by older APKs: status then follows `skipped`.
+    status: Optional[str] = Field(None, pattern="^(visited|passed|skipped)$")
+    closest_m: Optional[float] = Field(None, ge=0, le=1_000_000)
 
 
 def _enrich(trip: dict, driver_name=None, route_name=None,
@@ -1907,12 +1911,35 @@ def record_stop_visit(
         )
     stop = st[0]
 
+    status_new = body.status or ("skipped" if body.skipped else "visited")
     arrival = body.arrival_time
-    departure = None if body.skipped else body.departure_time
+    departure = body.departure_time if status_new == "visited" else None
     if arrival.tzinfo is None:
         arrival = arrival.replace(tzinfo=timezone.utc)
     if departure is not None and departure.tzinfo is None:
         departure = departure.replace(tzinfo=timezone.utc)
+
+    # NEVER DOWNGRADE (visited > passed > skipped), whoever decided first — the
+    # server's progression and the app run the same rule on slightly different
+    # fixes, so the strongest verdict wins. Same rank: keep the first arrival
+    # time, take the departure. A weaker report is answered with the stored row.
+    existing = None
+    try:
+        ex = (supabase.table("stop_visits").select("*").eq("trip_id", trip_id)
+              .eq("stop_id", body.stop_id).limit(1).execute().data)
+        existing = ex[0] if ex else None
+    except Exception:
+        existing = None
+    have = (existing or {}).get("status") or ("visited" if existing else None)
+    if existing and progress_runtime.RANK.get(status_new, 0) < progress_runtime.RANK.get(have, 0):
+        trip_events.emit(trip, "stop_visit_kept",
+                         f"app reported {status_new} for a stop already {have} — kept {have}",
+                         {"stop_id": body.stop_id, "reported": status_new, "kept": have})
+        return existing
+    if existing and status_new == have and existing.get("arrival_time"):
+        arrival = _parse_dt(existing["arrival_time"])
+        if departure is None and existing.get("departure_time"):
+            departure = _parse_dt(existing["departure_time"])
     actual = int((departure - arrival).total_seconds()) if departure else None
     if actual is not None and actual < 0:
         actual = 0  # clock skew guard
@@ -1926,8 +1953,14 @@ def record_stop_visit(
         "departure_time": departure.isoformat() if departure else None,
         "planned_dwell_seconds": (stop["dwell_minutes"] or 0) * 60,
         "actual_dwell_seconds": actual,
-        "status": "skipped" if body.skipped else "visited",
+        "status": status_new,
     }
+    if lifecycle.has_col("stop_visits", "closest_m"):
+        payload["decided_by"] = "app"
+        if body.closest_m is not None:
+            payload["closest_m"] = body.closest_m
+    elif status_new == "passed":
+        payload["status"] = "visited"  # pre-048 check constraint: visited|skipped only
     try:
         row = (
             supabase.table("stop_visits")
@@ -1951,10 +1984,10 @@ def record_stop_visit(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not record stop visit: {exc2}")
         else:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not record stop visit: {exc}")
-    # A SKIPPED stop was never reached — do NOT fire the arrival notification.
-    # (child_arrived is already school-gated; this also keeps a school bus from
-    # telling parents "arrived" at a stop it drove past. University never hits it.)
-    if not body.skipped:
+    # Only a VISITED stop (the bus stopped there) fires the arrival notification —
+    # never a skipped or passed one. child_arrived is school-gated and deduped per
+    # trip+child, so the server's own visit decision and this report never double it.
+    if payload["status"] == "visited" and status_new == "visited":
         # School only, best-effort: notify parents whose child's drop-off stop is
         # THIS stop that "<child>'s bus has arrived" (deduped per trip+student).
         notify.child_arrived(trip, body.stop_id)

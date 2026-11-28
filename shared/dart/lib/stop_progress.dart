@@ -354,6 +354,25 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
         break;
       }
     }
+    // GPS GAP (the app's original forward scan, merged): after more than
+    // max_interp_gap_s without a fix, during which the bus really travelled
+    // (>= pass_radius_m), it may reappear at ANY later stop beyond the lookahead.
+    if (target == null && dt != null && dt > cfg['max_interp_gap_s']! &&
+        haversineM((prev!['lat'] as num).toDouble(), (prev['lng'] as num).toDouble(), p['lat']!, p['lng']!) >= cfg['pass_radius_m']!) {
+      for (var j = hi; j < n; j++) {
+        final dj = haversineM(p['lat']!, p['lng']!, (stops[j]['lat'] as num).toDouble(), (stops[j]['lng'] as num).toDouble());
+        if (dj <= r && dj < endD[k]!) {
+          segD[j] = [dj, t];
+          endD[j] = dj;
+          _rec(st, stops[j])['closest_m'] = dj;
+          _rec(st, stops[j])['closest_at'] = _iso(t);
+          target = j;
+          out.add(_decision('gps_gap_jump', stops[j], t, 'after a ${dt.round()} s GPS gap the bus is at ${_name(stops[j])}',
+              {'gap_s': _r1(dt), 'skipped_from': k}));
+          break;
+        }
+      }
+    }
   }
   if (target != null) {
     for (var i = k; i < target; i++) {

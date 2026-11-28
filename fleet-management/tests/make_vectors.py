@@ -95,6 +95,20 @@ def main():
     P.append(progression("radius_30", s3, [g.offset(A, 0, -500), ("drive", s3[0], 35), ("dwell", 40),
                                             ("drive", g.offset(s3[1], 45, 0), 40), ("drive", s3[2], 40), ("dwell", 40)],
                          cfg={"arrive_radius_m": 30}, seed=12))
+    # GPS gap (merged app rule): visit stop 1, lose GPS for 10 min while driving,
+    # reappear at stop 5 (beyond the lookahead) -> 2-4 skipped, 5 and 6 visited.
+    line6 = [g.offset(A, 0, i * 1500) for i in range(6)]
+    P.append(progression("gps_gap_far_stop", line6, [g.offset(A, 0, -400), ("drive", line6[0], 35), ("dwell", 40),
+                                                      ("drive", g.offset(A, 0, 600), 35), ("gap", 600, g.offset(line6[4], 0, -30)),
+                                                      ("drive", line6[4], 10), ("dwell", 40), ("drive", line6[5], 40), ("dwell", 40)],
+                         seed=31, sigma=8))
+    # Depot loop: the last stop is 80 m from the first. Leaving the first stop
+    # past the last stop's pin (no gap) must NOT jump to the end.
+    loop = [A, g.offset(A, 0, 1500), g.offset(A, 1500, 1500), g.offset(A, 1500, 0), g.offset(A, 0, -80)]
+    P.append(progression("depot_loop_no_jump", loop, [A, ("dwell", 40), ("drive", g.offset(A, 0, -80), 15),
+                                                       ("drive", g.offset(A, 0, -200), 20), ("drive", A, 20), ("drive", loop[1], 40), ("dwell", 40),
+                                                       ("drive", loop[2], 40), ("dwell", 40), ("drive", loop[3], 40), ("dwell", 40),
+                                                       ("drive", loop[4], 30), ("dwell", 40)], seed=32, sigma=8))
     G = vec["gate"]
     G.append(gate("highway_130", [A, ("drive", g.offset(A, 0, 8000), 130)], seed=1, sigma=18))
     G.append(gate("spike", [A, ("drive", g.offset(A, 0, 400), 40), ("spike", 3000), ("drive", g.offset(A, 0, 800), 40)], seed=5, sigma=10))

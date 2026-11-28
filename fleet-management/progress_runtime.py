@@ -31,7 +31,8 @@ from database import supabase
 
 log = logging.getLogger("progress_runtime")
 
-_RANK = {"skipped": 1, "passed": 2, "visited": 3}
+RANK = {"skipped": 1, "passed": 2, "visited": 3}
+_RANK = RANK
 MAX_RETRIES = 3
 
 
@@ -76,10 +77,12 @@ def _apply_visits(trip: dict, visits: list) -> int:
     """Upsert visit decisions, never downgrading an existing row."""
     if not visits:
         return 0
-    existing = {}
+    existing, existing_arrival = {}, {}
     try:
-        for r in (supabase.table("stop_visits").select("stop_id, status").eq("trip_id", trip["id"]).execute().data or []):
+        for r in (supabase.table("stop_visits").select("stop_id, status, arrival_time")
+                  .eq("trip_id", trip["id"]).execute().data or []):
             existing[r["stop_id"]] = r.get("status") or "visited"
+            existing_arrival[r["stop_id"]] = r.get("arrival_time")
     except Exception:
         pass
     stops = {s["id"]: s for s in load_stops(trip.get("route_id"))}
@@ -93,6 +96,8 @@ def _apply_visits(trip: dict, visits: list) -> int:
             continue
         st = stops.get(sid) or {}
         arrival = v.get("arrival_time")
+        if have and have == v["status"] and existing_arrival.get(sid):
+            arrival = existing_arrival[sid]  # same verdict already stored (e.g. by the app): keep its arrival
         departure = v.get("departure_time") if v["status"] == "visited" else None
         dwell = None
         if arrival and departure:
@@ -106,6 +111,16 @@ def _apply_visits(trip: dict, visits: list) -> int:
             written += 1
         except Exception as exc:
             log.warning("stop_visits upsert %s/%s failed: %s", trip["id"], sid, str(exc)[:160])
+            continue
+        if v["status"] == "visited" and have != "visited":
+            # The bus really stopped here: school parents get "bus arrived" even
+            # when the app's own /stop-visits report never arrives (offline,
+            # killed, old APK). School-gated + deduped per trip+child inside.
+            try:
+                import notifications_logic as notify
+                notify.child_arrived(trip, sid)
+            except Exception as exc:
+                log.warning("child_arrived %s/%s failed: %s", trip["id"], sid, str(exc)[:160])
     return written
 
 

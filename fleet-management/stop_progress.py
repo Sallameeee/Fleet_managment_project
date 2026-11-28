@@ -317,6 +317,26 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             if seg_d[j][0] <= R and (went_by or moving_away) and end_d[j] < end_d[k]:
                 target = j
                 break
+        # GPS GAP (merged from the driver app's original forward scan): after
+        # more than max_interp_gap_s with no fix, during which the bus really
+        # travelled (>= pass_radius_m), it may reappear at ANY later stop, beyond
+        # the lookahead. Jump there; the stops in between are closed by what was
+        # seen of them (usually skipped: "never approached"). Both guards are
+        # needed: without the gap a later stop near the road (a loop route, a
+        # depot that is also the last stop) could steal the pointer.
+        if target is None and dt is not None and dt > cfg["max_interp_gap_s"] and                 haversine_m(prev["lat"], prev["lng"], p["lat"], p["lng"]) >= cfg["pass_radius_m"]:
+            for j in range(min(n, k + 1 + int(cfg["lookahead"])), n):
+                dj = haversine_m(p["lat"], p["lng"], stops[j]["lat"], stops[j]["lng"])
+                if dj <= R and dj < end_d[k]:
+                    seg_d[j] = (dj, t)
+                    end_d[j] = dj
+                    _rec(state, stops[j])["closest_m"] = dj
+                    _rec(state, stops[j])["closest_at"] = _iso(t)
+                    target = j
+                    out.append(_decision("gps_gap_jump", stops[j], t,
+                                         f"after a {round(dt)} s GPS gap the bus is at {_name(stops[j])}",
+                                         gap_s=_r1(dt), skipped_from=k))
+                    break
     if target is not None:
         for i in range(k, target):
             out += _close_stop(state, stops, i, t, cfg, f"bus reached {_name(stops[target])} first")
