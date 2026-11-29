@@ -629,6 +629,15 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
                 if note_live_state(trip, now=now):
                     out["live_state_changes"] += 1
 
+            # 1c. critical anomaly: app alive, GPS lost (anomalies.py).
+            if live_cols:
+                try:
+                    import anomalies
+                    if anomalies.check_gps_lost(trip, now=now):
+                        out["gps_lost"] = out.get("gps_lost", 0) + 1
+                except Exception as exc:
+                    log.warning("sweep: gps_lost %s: %s", trip.get("id"), str(exc)[:120])
+
             # 2. stale auto-close: no signal of ANY kind for > threshold.
             limit = timedelta(minutes=stale_min) if full else timedelta(hours=PRE_MIGRATION_STALE_CLOSE_H)
             if now - last_signal > limit:
@@ -636,6 +645,13 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
                 out["auto_closed"] += 1
         except Exception as exc:
             log.warning("sweep: trip %s: %s", trip.get("id"), str(exc)[:160])
+    # Scheduled trips nobody started (throttled to once a minute; all orgs).
+    if not only_trip_ids:
+        try:
+            import anomalies
+            out["not_started"] = anomalies.check_not_started(now=now)
+        except Exception as exc:
+            log.warning("sweep: not_started: %s", str(exc)[:120])
     return out
 
 

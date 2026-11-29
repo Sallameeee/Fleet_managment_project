@@ -1,0 +1,290 @@
+"""CRITICAL ANOMALIES → admin (Part 5).
+
+Three situations an admin must hear about while they can still act:
+
+  gps_lost          the driver app is ALIVE (signals / heartbeats keep arriving)
+                    but no accepted GPS fix for >= threshold minutes (default 3):
+                    location switched off, permission revoked, phone in a metal
+                    box... Parents see a frozen bus. One alert per episode (the
+                    episode is keyed by the last fix time, so after GPS comes
+                    back a new loss is a new alert).
+  trip_not_started  an assignment for TODAY whose start_time + threshold
+                    minutes (default 10) has passed without any trip started for
+                    it (driver forgot, or the app could not start). One per
+                    assignment per day; stops being checked after end_time
+                    (or 3 h after the start when there is no end time).
+  off_route         already DETECTED (routers/trips.py, Edit Logs off_route);
+                    this module only adds the admin notification, at most one
+                    per trip per 15 minutes.
+
+Where it lands, keeping School / University separate:
+  * an `alerts` row (both modules — the Logs page and the dashboard alert
+    feed); Arabic text in meta like every other log point,
+  * a manager notification (School orgs only: notifications_logic is School-
+    gated; University admins read the Logs page),
+  * the trip decision log (Trip debug) with a plain-language reason.
+
+Configurable per org in Edit Logs (organizations.log_settings): enabled,
+threshold, and `notify` (admin notification on/off). The two new alert types
+need migration 050 (enum values); until it is applied, the module detects and
+logs to Trip debug only (probe cached like the other schema probes).
+Never raises into the caller.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+
+import live_status
+import trip_events
+import trip_lifecycle as lc
+from database import supabase
+from log_settings_logic import effective_log_settings
+
+log = logging.getLogger("anomalies")
+
+DEFAULT_GPS_LOST_MIN = 3
+DEFAULT_NOT_STARTED_MIN = 10
+NOT_STARTED_WINDOW_H = 3
+OFF_ROUTE_NOTIFY_EVERY_S = 15 * 60
+NOT_STARTED_EVERY_S = 60
+
+_last_not_started_check = 0.0
+
+
+def _settings(org_id: str, type_: str, default_threshold: float) -> tuple[bool, float, bool]:
+    """(enabled, threshold, notify) from Edit Logs; defaults when missing."""
+    try:
+        s = effective_log_settings(org_id).get(type_) or {}
+        return (bool(s.get("enabled", True)), float(s.get("threshold") or default_threshold),
+                bool(s.get("notify", True)))
+    except Exception:
+        return True, float(default_threshold), True
+
+
+def types_available() -> bool:
+    """True once migration 050 added gps_lost / trip_not_started to alert_type."""
+    def _f():
+        supabase.table("alerts").select("id").eq("type", "gps_lost").limit(1).execute()
+        return True
+    return lc._cached("enum:anomalies", _f)
+
+
+def _module(org_id: str) -> Optional[str]:
+    try:
+        from capacity_logic import org_module
+        return org_module(org_id)
+    except Exception:
+        return None
+
+
+def _notify_manager(org_id: str, ntype: str, title: str, body: str, related_id: Optional[str], dedup_key: str) -> None:
+    """Manager notification — School orgs only (create_notification is School-
+    gated itself; checked here too so University never even tries)."""
+    if _module(org_id) != "school":
+        return
+    try:
+        from notifications_logic import create_notification
+        create_notification(org_id, "manager", None, ntype, title, body, related_id=related_id, dedup_key=dedup_key)
+    except Exception as exc:
+        log.info("anomaly notification skipped (%s): %s", dedup_key, str(exc)[:120])
+
+
+def _insert_alert(row: dict) -> bool:
+    """Insert unless the same (type, driver, occurred_at) exists. True if new."""
+    try:
+        q = (supabase.table("alerts").select("id").eq("type", row["type"]).eq("driver_id", row["driver_id"])
+             .eq("occurred_at", row["occurred_at"]))
+        if row.get("trip_id"):
+            q = q.eq("trip_id", row["trip_id"])
+        if q.limit(1).execute().data:
+            return False
+        if "meta" in row and not lc.has_col("alerts", "meta"):
+            row = {k: v for k, v in row.items() if k != "meta"}
+        supabase.table("alerts").insert(row).execute()
+        return True
+    except Exception as exc:
+        log.warning("anomaly alert %s failed: %s", row.get("type"), str(exc)[:160])
+        return False
+
+
+def _hm(dt: datetime) -> str:
+    return lc.fmt_time_en(dt)
+
+
+# ── gps_lost ────────────────────────────────────────────────────────────────
+def check_gps_lost(trip: dict, *, now: Optional[datetime] = None) -> Optional[str]:
+    """Called by the lifecycle sweeper for every ACTIVE trip (the row carries
+    the signal columns). Returns 'alerted' / 'logged' / None."""
+    now = now or lc.now_utc()
+    try:
+        enabled, thr_min, notify = _settings(trip["org_id"], "gps_lost", DEFAULT_GPS_LOST_MIN)
+        if not enabled:
+            return None
+        st = live_status.for_trip({**trip, "status": "active"}, now=now)
+        if st.get("state") != live_status.ONLINE_NO_GPS:
+            return None
+        since = lc.parse_dt(trip.get("last_fix_at")) or lc.parse_dt(trip.get("started_at"))
+        if since is None:
+            return None
+        mins = (now - since).total_seconds() / 60.0
+        if mins < thr_min:
+            return None
+        had_fix = trip.get("last_fix_at") is not None
+        en = (f"Driver app is running but has sent no GPS position for {int(mins)} min "
+              f"(since {_hm(since)}{'' if had_fix else ', trip start — never had a fix'}). "
+              f"Location may be switched off or blocked on the phone; parents see a frozen bus.")
+        ar = (f"تطبيق السائق يعمل لكن لم يرسل أي موقع GPS منذ {lc.ar_minutes(int(mins))} "
+              f"(منذ {lc.fmt_time_ar(since)}). قد تكون خدمة الموقع مغلقة أو محجوبة على الهاتف.")
+        key = f"gps_lost:{trip['id']}:{since.isoformat()}"
+        if types_available():
+            if not _insert_alert({"org_id": trip["org_id"], "trip_id": trip["id"], "driver_id": trip.get("driver_id"),
+                                  "type": "gps_lost", "lat": None, "lng": None, "detail": en,
+                                  "occurred_at": since.isoformat(),
+                                  "meta": {"event": "gps_lost", "minutes": int(mins), "since": since.isoformat(),
+                                           "had_fix": had_fix, "live_reason": st.get("reason"),
+                                           "message_en": en, "message_ar": ar}}):
+                return None  # this episode was already alerted
+            _episode_logged(trip, key)
+        elif _episode_logged(trip, key):
+            return None  # pre-050: once per episode per process
+        trip_events.emit(trip, "anomaly_gps_lost", en,
+                         {"minutes": round(mins, 1), "since": since.isoformat(), "threshold_min": thr_min,
+                          "live_state": st.get("state"), "live_reason": st.get("reason"), "notify": notify},
+                         occurred_at=now)
+        if notify:
+            _notify_manager(trip["org_id"], "gps_lost", "Bus GPS lost", en, trip["id"], key)
+        return "alerted" if types_available() else "logged"
+    except Exception as exc:
+        log.warning("gps_lost check %s failed: %s", trip.get("id"), str(exc)[:160])
+        return None
+
+
+_logged_episodes: dict = {}
+
+
+def _episode_logged(trip: dict, key: str) -> bool:
+    """In-process guard so the Trip debug line is written once per episode even
+    before migration 050 (no alert row to dedupe on)."""
+    if key in _logged_episodes:
+        return True
+    if len(_logged_episodes) > 5000:
+        _logged_episodes.clear()
+    _logged_episodes[key] = time.time()
+    return False
+
+
+# ── trip_not_started ────────────────────────────────────────────────────────
+def _parse_hm(v) -> Optional[tuple[int, int]]:
+    try:
+        h, m = str(v).split(":")[:2]
+        return int(h), int(m)
+    except Exception:
+        return None
+
+
+def check_not_started(*, now: Optional[datetime] = None, force: bool = False) -> int:
+    """Throttled (once a minute) scan of TODAY's assignments. Returns alerts made."""
+    global _last_not_started_check
+    if not force and time.time() - _last_not_started_check < NOT_STARTED_EVERY_S:
+        return 0
+    _last_not_started_check = time.time()
+    from capacity_logic import LOCAL_TZ
+    now = now or lc.now_utc()
+    local_now = now.astimezone(LOCAL_TZ)
+    today = local_now.date()
+    made = 0
+    try:
+        rows = (supabase.table("assignments")
+                .select("id, org_id, driver_id, route_id, trip_date, start_time, end_time, shift_label")
+                .eq("trip_date", today.isoformat()).execute().data) or []
+    except Exception as exc:
+        log.warning("not_started: assignments query failed: %s", str(exc)[:120])
+        return 0
+    due = []
+    for a in rows:
+        hm = _parse_hm(a.get("start_time"))
+        if not hm:
+            continue
+        start_local = datetime(today.year, today.month, today.day, hm[0], hm[1], tzinfo=LOCAL_TZ)
+        enabled, thr_min, notify = _settings(a["org_id"], "trip_not_started", DEFAULT_NOT_STARTED_MIN)
+        if not enabled:
+            continue
+        due_at = start_local + timedelta(minutes=thr_min)
+        end_hm = _parse_hm(a.get("end_time"))
+        stop_at = (datetime(today.year, today.month, today.day, end_hm[0], end_hm[1], tzinfo=LOCAL_TZ)
+                   if end_hm else start_local + timedelta(hours=NOT_STARTED_WINDOW_H))
+        if due_at <= local_now < stop_at:
+            due.append((a, start_local, due_at, thr_min, notify))
+    if not due:
+        return 0
+    try:
+        day_start = datetime(today.year, today.month, today.day, tzinfo=LOCAL_TZ).astimezone(timezone.utc)
+        started = {t.get("assignment_id") for t in (supabase.table("trips").select("assignment_id")
+                   .in_("assignment_id", [a["id"] for a, *_ in due]).gte("started_at", day_start.isoformat())
+                   .execute().data or [])}
+    except Exception as exc:
+        log.warning("not_started: trips query failed: %s", str(exc)[:120])
+        return 0
+    for a, start_local, due_at, thr_min, notify in due:
+        if a["id"] in started:
+            continue
+        late = int((local_now - start_local).total_seconds() // 60)
+        route = _route_name(a.get("route_id"))
+        en = (f"Trip not started: {route or 'route'}{' (' + a['shift_label'] + ')' if a.get('shift_label') else ''} "
+              f"was due at {start_local.strftime('%H:%M')} and is {late} min late — no trip started by the driver yet.")
+        ar = f"لم تبدأ الرحلة: {route or 'المسار'} كان موعدها {start_local.strftime('%H:%M')} ومتأخرة {lc.ar_minutes(late)}."
+        key = f"not_started:{a['id']}:{today.isoformat()}"
+        if types_available():
+            new = _insert_alert({"org_id": a["org_id"], "trip_id": None, "driver_id": a["driver_id"], "type": "trip_not_started",
+                                 "lat": None, "lng": None, "detail": en, "occurred_at": due_at.astimezone(timezone.utc).isoformat(),
+                                 "meta": {"event": "trip_not_started", "assignment_id": a["id"], "route_id": a.get("route_id"),
+                                          "due_at": start_local.isoformat(), "late_min": late, "threshold_min": thr_min,
+                                          "message_en": en, "message_ar": ar}})
+        else:
+            new = not _episode_logged({}, key)
+        if not new:
+            continue
+        made += 1
+        if notify:
+            _notify_manager(a["org_id"], "trip_not_started", "Trip not started", en, a["id"], key)
+    return made
+
+
+def _route_name(route_id: Optional[str]) -> Optional[str]:
+    if not route_id:
+        return None
+    try:
+        r = supabase.table("routes").select("name").eq("id", route_id).limit(1).execute().data
+        return r[0]["name"] if r else None
+    except Exception:
+        return None
+
+
+# ── off_route notification ──────────────────────────────────────────────────
+_off_route_sent: dict = {}
+
+
+def off_route_detected(trip: dict, detail: str, occurred_dt: datetime) -> bool:
+    """Called right after an off_route alert row is inserted. Notifies managers
+    (School) at most once per trip per 15 min, and logs it to Trip debug."""
+    try:
+        enabled, _thr, notify = _settings(trip["org_id"], "off_route", 300)
+        if not enabled:
+            return False
+        trip_events.emit(trip, "anomaly_off_route", f"Driver is off the planned route: {detail}",
+                         {"detail": detail, "notify": notify}, occurred_at=occurred_dt)
+        if not notify:
+            return False
+        bucket = int(occurred_dt.timestamp() // OFF_ROUTE_NOTIFY_EVERY_S)
+        last = _off_route_sent.get(trip["id"])
+        if last is not None and bucket - last < 1:
+            return False
+        _off_route_sent[trip["id"]] = bucket
+        _notify_manager(trip["org_id"], "off_route", "Bus off route", detail, trip["id"], f"off_route:{trip['id']}:{bucket}")
+        return True
+    except Exception as exc:
+        log.warning("off_route notify %s failed: %s", trip.get("id"), str(exc)[:160])
+        return False

@@ -1630,6 +1630,9 @@ export interface LogSettingEvent {
   has_duration: boolean;
   default_threshold: number | null;
   explicit: boolean;
+  /** Admin notification (School managers) can be switched for this type. */
+  notifiable?: boolean;
+  notify?: boolean | null;
 }
 
 export interface LogSettings {
@@ -1646,7 +1649,7 @@ export async function getLogSettings(): Promise<LogSettings> {
 }
 
 export async function patchLogSettings(
-  body: Record<string, { enabled?: boolean; threshold?: number; duration_s?: number }>,
+  body: Record<string, { enabled?: boolean; threshold?: number; duration_s?: number; notify?: boolean }>,
 ): Promise<LogSettings> {
   const res = await managerFetch("/log-settings", { method: "PATCH", body: JSON.stringify(body) });
   if (!res.ok) throw new Error(await extractError(res, "Failed to save log settings."));

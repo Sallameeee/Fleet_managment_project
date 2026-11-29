@@ -50,6 +50,8 @@ def _view(org_id: str, module: str) -> dict:
                 "has_duration": e.get("duration_s") is not None,
                 "default_threshold": e["default_threshold"],
                 "explicit": v["explicit"],
+                "notifiable": bool(e.get("notifiable")),
+                "notify": v.get("notify"),
             }
         )
     return {"module": module, "configurable": eff["_configurable"], "events": rows}

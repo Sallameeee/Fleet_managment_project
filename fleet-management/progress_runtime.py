@@ -57,6 +57,13 @@ def org_config(org_id: str) -> dict:
         return sp.config()
 
 
+def stop_config(org_id: str) -> dict:
+    """The org's EFFECTIVE stop thresholds (every org-configurable key), sent to
+    the driver app so the phone decides with exactly the server's numbers."""
+    cfg = org_config(org_id)
+    return {k: cfg[k] for k in sp.BOUNDS}
+
+
 def _load_state(trip_id: str) -> tuple:
     rows = supabase.table("trips").select("progress_state, progress_version").eq("id", trip_id).limit(1).execute().data
     if not rows:

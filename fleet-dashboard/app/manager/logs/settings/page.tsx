@@ -22,7 +22,7 @@ export default function EditLogsPage() {
   const isSchool = useIsSchool();
   const toast = useToast();
   const [data, setData] = useState<LogSettings | null>(null);
-  const [draft, setDraft] = useState<Record<string, { enabled: boolean; threshold: string; duration_s: string }>>({});
+  const [draft, setDraft] = useState<Record<string, { enabled: boolean; threshold: string; duration_s: string; notify: boolean }>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +31,7 @@ export default function EditLogsPage() {
     setData(d);
     setDraft(
       Object.fromEntries(
-        d.events.map((e) => [e.type, { enabled: e.enabled, threshold: e.threshold == null ? "" : String(e.threshold), duration_s: e.duration_s == null ? "" : String(e.duration_s) }]),
+        d.events.map((e) => [e.type, { enabled: e.enabled, threshold: e.threshold == null ? "" : String(e.threshold), duration_s: e.duration_s == null ? "" : String(e.duration_s), notify: e.notify !== false }]),
       ),
     );
   }
@@ -49,11 +49,12 @@ export default function EditLogsPage() {
     setSaving(true);
     setError(null);
     try {
-      const body: Record<string, { enabled?: boolean; threshold?: number; duration_s?: number }> = {};
+      const body: Record<string, { enabled?: boolean; threshold?: number; duration_s?: number; notify?: boolean }> = {};
       for (const e of data.events) {
         const v = draft[e.type];
         if (!v) continue;
-        const entry: { enabled?: boolean; threshold?: number; duration_s?: number } = { enabled: v.enabled };
+        const entry: { enabled?: boolean; threshold?: number; duration_s?: number; notify?: boolean } = { enabled: v.enabled };
+        if (e.notifiable) entry.notify = v.notify;
         if (e.default_threshold != null && v.threshold.trim() !== "") entry.threshold = Number(v.threshold);
         if (e.has_duration && v.duration_s.trim() !== "") entry.duration_s = Number(v.duration_s);
         body[e.type] = entry;
@@ -71,7 +72,7 @@ export default function EditLogsPage() {
     if (!data) return;
     setDraft(
       Object.fromEntries(
-        data.events.map((e) => [e.type, { enabled: true, threshold: e.default_threshold == null ? "" : String(e.default_threshold), duration_s: e.has_duration ? "60" : "" }]),
+        data.events.map((e) => [e.type, { enabled: true, threshold: e.default_threshold == null ? "" : String(e.default_threshold), duration_s: e.has_duration ? "60" : "", notify: true }]),
       ),
     );
   }
@@ -130,6 +131,18 @@ export default function EditLogsPage() {
                           />
                           <span className="text-sm text-slate-300">{v.enabled ? t("common.yes") : t("common.no")}</span>
                         </label>
+                        {e.notifiable && (
+                          <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-400">
+                            <input
+                              type="checkbox"
+                              checked={v.notify}
+                              disabled={!data.configurable || !v.enabled}
+                              onChange={(ev) => setDraft((d) => ({ ...d, [e.type]: { ...d[e.type], notify: ev.target.checked } }))}
+                              className="h-4 w-4 accent-[#3AA76D]"
+                            />
+                            {tOr("editlogs.notify", lang === "ar" ? "إشعار الإدارة" : "Notify admin")}
+                          </label>
+                        )}
                       </td>
                       <td className="px-4 py-3 align-top">
                         {e.default_threshold == null ? (

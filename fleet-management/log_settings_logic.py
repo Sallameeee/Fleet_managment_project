@@ -36,7 +36,8 @@ LOG_EVENT_CATALOG: list[dict] = [
      "default_enabled": True, "default_threshold": 300, "min": 50, "max": 5000,
      "duration_s": 60, "duration_min_s": 0, "duration_max_s": 900,
      "modules": ["school", "university"],
-     "help": "Logged when the bus is farther than this from the planned route line for longer than the duration.",
+     "notifiable": True, "default_notify": True,
+     "help": "Logged when the bus is farther than this from the planned route line for longer than the duration. With notify on, managers also get a notification (School; at most one per trip per 15 min).",
      "help_ar": "يُسجَّل عندما تبتعد الحافلة عن خط المسار المخطط أكثر من هذه المسافة لأطول من المدة المحددة."},
     {"type": "long_stop", "label": "Long stop", "label_ar": "التوقف الطويل", "unit": "minutes", "threshold_kind": "duration",
      "default_enabled": True, "default_threshold": 5, "min": 1, "max": 180,
@@ -76,6 +77,22 @@ LOG_EVENT_CATALOG: list[dict] = [
      "help_ar": "يُسجَّل عند انتهاء الرحلة وكيف انتهت (إنهاء من السائق، إلغاء، إغلاق التطبيق، انقطاع الشبكة، انطفاء الجهاز، غير مؤكد). الحد هو أقصى مدة صمت (لا موقع ولا نبضة) قبل إغلاق الرحلة تلقائيًا."},
 ]
 
+# ── Critical anomalies (anomalies.py; migration 050) ──
+LOG_EVENT_CATALOG += [
+    {"type": "gps_lost", "label": "GPS lost (app running)", "label_ar": "فقدان الـGPS (التطبيق يعمل)", "unit": "minutes",
+     "threshold_kind": "duration", "default_enabled": True, "default_threshold": 3, "min": 1, "max": 60,
+     "notifiable": True, "default_notify": True,
+     "modules": ["school", "university"],
+     "help": "Logged when the driver app keeps reporting in but sends no GPS position for longer than this (location off or blocked). Once per episode.",
+     "help_ar": "يُسجَّل عندما يستمر تطبيق السائق في الاتصال لكن لا يرسل أي موقع GPS لأطول من هذه المدة (الموقع مغلق أو محجوب). مرة واحدة لكل انقطاع."},
+    {"type": "trip_not_started", "label": "Trip not started on time", "label_ar": "الرحلة لم تبدأ في موعدها", "unit": "minutes",
+     "threshold_kind": "duration", "default_enabled": True, "default_threshold": 10, "min": 1, "max": 120,
+     "notifiable": True, "default_notify": True,
+     "modules": ["school", "university"],
+     "help": "Logged when a scheduled assignment's start time has passed by this long and no trip was started for it today. Once per assignment per day.",
+     "help_ar": "يُسجَّل عندما يمر هذا الوقت على موعد بدء رحلة مجدولة دون أن تبدأ اليوم. مرة واحدة لكل رحلة في اليوم."},
+]
+
 CATALOG_BY_TYPE = {e["type"]: e for e in LOG_EVENT_CATALOG}
 
 
@@ -112,6 +129,8 @@ def effective_log_settings(org_id: str, module: Optional[str] = None) -> dict:
             "duration_s": e.get("duration_s"),
             "explicit": saved is not None,
         }
+        if e.get("notifiable"):
+            entry["notify"] = bool(saved.get("notify", e["default_notify"])) if saved else e["default_notify"]
         if saved and e["default_threshold"] is not None and saved.get("threshold") is not None:
             try:
                 entry["threshold"] = float(saved["threshold"])
@@ -144,6 +163,10 @@ def validate_and_merge(org_id: str, module: str, patch: dict) -> dict:
         cur = dict(merged.get(t) or {})
         if "enabled" in v:
             cur["enabled"] = bool(v["enabled"])
+        if "notify" in v:
+            if not e.get("notifiable"):
+                raise ValueError(f"'{t}' has no admin notification to switch.")
+            cur["notify"] = bool(v["notify"])
         if "threshold" in v and e["default_threshold"] is not None:
             try:
                 th = float(v["threshold"])

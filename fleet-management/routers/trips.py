@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field
 import features as feature_flags
 import gps_filter
 import live_status
+import anomalies
+import app_event_text
 import progress_runtime
 import trip_events
 import notifications_logic as notify
@@ -1384,7 +1386,8 @@ def post_app_events(
         at = e.at if e.at.tzinfo else e.at.replace(tzinfo=timezone.utc)
         if at > now + FUTURE_SKEW_TOLERANCE:
             at = now
-        rows.append(trip_events.make(trip, e.type, e.message or e.type, {**(e.data or {}), "_app": build},
+        rows.append(trip_events.make(trip, e.type, app_event_text.describe(e.type, e.data, e.message),
+                                     {**(e.data or {}), "_app": build, **({"_app_message": e.message} if e.message else {})},
                                      source="app", occurred_at=at, client_event_id=e.id))
     try:
         written = trip_events.write(rows, strict=True)
@@ -1405,7 +1408,7 @@ def trip_progress(trip_id: str, current_user: dict = Depends(require_role("drive
     full = supabase.table("trips").select("*").eq("id", trip_id).limit(1).execute().data
     t = full[0] if full else trip
     return {"trip_id": trip_id, "status": t["status"], "progress": progress_runtime.view(t),
-            "live": live_status.for_trip(t)}
+            "live": live_status.for_trip(t), "stop_config": progress_runtime.stop_config(t["org_id"])}
 
 
 def _last_accepted_before(trip_id: str, ts: datetime) -> Optional[dict]:
@@ -2529,6 +2532,7 @@ def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, sum
                         f"(limit {limit:.0f} m / {duration_s} s, rule '{r['name']}')"
                     )
                     _insert_alert(trip, "off_route", run_start["lat"], run_start["lng"], detail, run_start["recorded_dt"])
+                    anomalies.off_route_detected(trip, detail, run_start["recorded_dt"])
                     flagged.add(run_start["recorded_dt"])
                     summary["off_route_alerts"] += 1
             else:
