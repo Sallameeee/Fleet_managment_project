@@ -242,3 +242,27 @@ Owner review → PR to main → apply 048 → merge → verify (see final report
 - Xiaomi "Install via USB" dialog auto-denies after a countdown: tap "Remember my choice" (166,2122) then
   Install (310,2251) while focus = com.miui.securitycenter/...AdbInstallActivity (done once; remembered).
 - New debug build 1.1.0+2 installed (all location perms granted, battery-opt whitelisted, adb reverse 8001).
+
+### New build on the phone — trip 91bb4b5e (qa_drv1_u, local backend :8001, GLA OFF), 2026-11-29 00:47–01:10 UTC
+| Scenario | Result |
+|---|---|
+| GLA off + "No, thanks" (the 24 Nov condition) | PASS — fixes from 1st second, all with accuracy, UTC, one persistent fused registration |
+| Background + forced light Doze 3 min | PASS — 106 fixes, longest gap 6 s, stop B arrival while backgrounded |
+| Wi-Fi off 3 min (+ USB tunnel removed) | PASS — 39 buffered fixes, uploaded up to 180 s late, 0 out of order, longest gap 4.7 s; dashboard online→offline at ~3 min |
+| Battery saver 2 min | PASS — 26 fixes, longest gap 5 s |
+| Swiped from Recents | PASS — process + location FGS kept running, 10 fixes in 50 s |
+| Hard kill (`run-as … kill -9`) | FAIL → FIX — plugin is START_NOT_STICKY, its watchdog alarm is one-shot (5 s after start): no restart (Autostart ON or OFF). Reopen resumes (svc.started resumed=true, first fix +1 s). Fix: native TrackingWatchdog.kt (alarm every ~60 s while flutter.tracking_active) + OEM Autostart prompt (oem_settings.dart). Build + retest pending. |
+| Trip debug (local dashboard :3011, qa_mgr_u given manage_settings) | PASS — 168/168 accepted, 179 decisions (server 124 / app 55), stop timeline, live state |
+| Stop C driven through at 15 km/h | WRONG (visited) — Part 5 "crawl" scenario |
+| Student API (/passenger/live, /me/track) | PASS — route, stops, bus position, live_state |
+| BUG found: app events never stored on prod (partial unique index, 42P10, endpoint said 200) | FIXED — migration 049 (applied to prod) + 503 on failed write (commit 70bf030) |
+- Autostart enabled on the phone for OUR Fleet Driver only (Settings → Background autostart).
+- Watchdog retest (trip e4f2fe3c): kill -9 01:50:09 → TrackingWatchdog restarted the service 01:50:12 → svc.restarted
+  01:50:17 → first fix 01:50:20 → 24 fixes in 2 min. PASS. (Android: an FGS started from the background gets no
+  while-in-use location — works because "Allow all the time" is granted.) End trip from the app: completed/normal. PASS.
+- School trip 58e195db (qa_drv1_s, drop-off of qa_ Student s set to qa_Stop B): parent got "Bus started" and exactly ONE
+  "Bus arrived" (02:05:25, 4 s after stop B visited); parent /children/{id}/track online with fresh position. PASS.
+  Finding (pre-existing, not fixed): with two assignments on one route the parent card shows the other bus's number.
+  App fixes: after-midnight School start lock; "N stops stops" text (dc8ba6f).
+- Phone restored: mock providers removed, Google Location Accuracy back ON, qa_ trips cancelled. Autostart left ON for
+  our app (harmless). Old app uninstalled earlier (owner's instruction).
