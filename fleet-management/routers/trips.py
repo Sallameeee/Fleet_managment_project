@@ -1408,7 +1408,7 @@ def trip_progress(trip_id: str, current_user: dict = Depends(require_role("drive
     full = supabase.table("trips").select("*").eq("id", trip_id).limit(1).execute().data
     t = full[0] if full else trip
     return {"trip_id": trip_id, "status": t["status"], "progress": progress_runtime.view(t),
-            "live": live_status.for_trip(t), "stop_config": progress_runtime.stop_config(t["org_id"])}
+            "live": live_status.for_trip(t)}
 
 
 def _last_accepted_before(trip_id: str, ts: datetime) -> Optional[dict]:

@@ -170,7 +170,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                                                  f"{len(ignored)} fix(es) older than the last one used were ignored for stop progress",
                                                  {"count": len(ignored), "first": ignored[0]["payload"]}))
                 trip_events.write(rows)
-                return sp.summary(state, stops, cfg)
+                return {**sp.summary(state, stops, cfg), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
         trip_events.emit(trip, "progress_conflict", "stop progress not updated: concurrent updates kept winning",
                          {"fixes": len(fixes)})
     except Exception as exc:
@@ -209,4 +209,4 @@ def view(trip: dict) -> dict:
             state, _ = _load_state(trip["id"])
         except Exception:
             pass
-    return sp.summary(state, stops, cfg)
+    return {**sp.summary(state, stops, cfg), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}

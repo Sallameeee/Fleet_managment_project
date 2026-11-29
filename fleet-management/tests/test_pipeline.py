@@ -211,6 +211,15 @@ class Drive(unittest.TestCase):
         self.assertEqual(self.progress["progress"]["total"], 5)
         self.assertEqual(self.progress["live"]["state"] in ("online", "online_no_gps"), True)
 
+    def test_app_receives_the_org_stop_config(self):
+        # Every ping response carries the org's effective thresholds so the
+        # phone decides with exactly the server's numbers (Part 5).
+        prog = [r["progress"] for r in self.responses if r.get("progress")]
+        self.assertTrue(prog)
+        cfg = prog[-1]["stop_config"]
+        self.assertEqual(cfg["arrive_radius_m"], prog[-1]["arrive_radius_m"])
+        self.assertIn("min_stand_s", cfg)
+
     def test_trip_end_ok(self):
         self.assertEqual(self.end.status_code, 200, self.end.text)
 
