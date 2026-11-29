@@ -127,3 +127,68 @@ class Track:
 def stops_from(points, names=None):
     return [{"id": f"s{i + 1}", "stop_order": i + 1, "name": (names[i] if names else f"Stop {i + 1}"),
              "lat": p[0], "lng": p[1]} for i, p in enumerate(points)]
+
+
+# ── scenario helpers (Part 5: smart stop rules) ──────────────────────────────
+def _stop_and_go(self, to, kmh: float, halt_every_m: float = 40.0, halt_fixes: int = 1):
+    """Traffic jam: creep toward `to` at ~kmh, halting for `halt_fixes` fixes
+    every `halt_every_m` metres (brake lights, no doors opening)."""
+    total = dist_m(self.pos, to)
+    start, done, since = self.pos, 0.0, 0.0
+    while done < total:
+        v = kmh / 3.6 * (1 + self.rng.uniform(-0.15, 0.15))
+        dt = self._tick()
+        step = min(total - done, v * dt)
+        done += step
+        since += step
+        self.pos = lerp(start, to, done / total if total else 1.0)
+        self._emit(self.pos, v)
+        if since >= halt_every_m and done < total:
+            since = 0.0
+            for _ in range(halt_fixes):
+                self._tick()
+                self._emit(self.pos, 0.0)
+    return self
+
+
+def _speedless(self):
+    """Strip device speed from every fix so far (phones that never report it)."""
+    for f in self.fixes:
+        f.pop("speed", None)
+    return self
+
+
+def _accuracy(self, lo: float, hi: float):
+    """Re-roll the reported accuracy of every fix so far into [lo, hi] m."""
+    for f in self.fixes:
+        f["accuracy"] = round(self.rng.uniform(lo, hi), 1)
+    return self
+
+
+def _wander(self, seconds: float, radius_m: float = 15.0, kmh: float = 3.0):
+    """Parked but the phone 'walks' (driver gets out, phone in a pocket)."""
+    end = self.t + timedelta(seconds=seconds)
+    centre = self.pos
+    while self.t < end:
+        self._tick()
+        n, e = self.rng.uniform(-radius_m, radius_m), self.rng.uniform(-radius_m, radius_m)
+        self.pos = offset(centre, n, e)
+        self._emit(self.pos, kmh / 3.6)
+    self.pos = centre
+    return self
+
+
+def _dwell_speed(self, seconds: float, mps: float):
+    """Parked, but the phone reports a bogus speed around `mps` (Doppler noise)."""
+    end = self.t + timedelta(seconds=seconds)
+    while self.t < end:
+        self._tick()
+        self._emit(self.pos, mps)
+    return self
+
+
+Track.stop_and_go = _stop_and_go
+Track.dwell_speed = _dwell_speed
+Track.speedless = _speedless
+Track.accuracy = _accuracy
+Track.wander = _wander

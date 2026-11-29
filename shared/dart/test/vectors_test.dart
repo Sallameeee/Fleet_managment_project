@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../lib/gps_gate.dart';
 import '../lib/stop_progress.dart';
@@ -71,6 +72,46 @@ void main() {
     }
     final exp = (vec['expect'] as List).cast<String>();
     check(jsonEncode(got) == jsonEncode(exp), 'gate ${vec['name']}:\n  dart:   $got\n  python: $exp');
+    n++;
+  }
+  // PIPELINE: raw fixes -> GpsGate -> stepProgress, exactly like the app.
+  for (final raw in (v['pipeline'] as List? ?? const [])) {
+    final vec = raw as Map<String, dynamic>;
+    final stops = (vec['stops'] as List).cast<Map>();
+    final cfg = stopProgressConfig((vec['cfg'] as Map).cast<String, dynamic>());
+    final st = newProgressState();
+    final gate = GpsGate();
+    final got = <List<Object?>>[];
+    final fixes = (vec['fixes'] as List).cast<Map>();
+    for (final fix in fixes) {
+      final verdict = gate.check(
+          lat: (fix['lat'] as num).toDouble(),
+          lng: (fix['lng'] as num).toDouble(),
+          recordedAt: DateTime.parse(fix['recorded_at'] as String),
+          accuracy: (fix['accuracy'] as num?)?.toDouble());
+      if (!verdict.accepted) continue;
+      for (final d in stepProgress(st, stops, fix, cfg)) {
+        got.add([d['type'], d['stop_id'], d['status']]);
+      }
+    }
+    for (final d in finalizeProgress(st, stops, fixes.last['recorded_at'], cfg)) {
+      got.add([d['type'], d['stop_id'], d['status']]);
+    }
+    final exp = (vec['expect']['decisions'] as List).map((e) => (e as List).toList()).toList();
+    var same = got.length == exp.length;
+    var firstDiff = -1;
+    for (var i = 0; i < math.min(got.length, exp.length); i++) {
+      if (!(got[i][0] == exp[i][0] && got[i][1] == exp[i][1] && got[i][2] == exp[i][2])) {
+        same = false;
+        firstDiff = i;
+        break;
+      }
+    }
+    check(same, 'pipeline ${vec['name']}: decisions differ at #$firstDiff (dart ${got.length} vs python ${exp.length})\n'
+        '  dart:   ${firstDiff >= 0 ? got[firstDiff] : got.skip(exp.length).take(3).toList()}\n'
+        '  python: ${firstDiff >= 0 ? exp[firstDiff] : exp.skip(got.length).take(3).toList()}');
+    final statuses = stops.map((s) => ((st['stops'] as Map)[s['id']] as Map?)?['status']).toList();
+    check(jsonEncode(statuses) == jsonEncode(vec['expect']['statuses']), 'pipeline ${vec['name']}: statuses $statuses vs ${vec['expect']['statuses']}');
     n++;
   }
   if (failures == 0) {

@@ -21,8 +21,13 @@ const Map<String, num> stopProgressDefaults = {
   'pass_radius_m': 150.0,
   'away_m': 100.0,
   'away_fixes': 2,
-  'stop_dwell_s': 20.0,
-  'stopped_mps': 1.5,
+  'stop_dwell_s': 20.0, // speedless fixes only (legacy rule)
+  'stopped_mps': 1.5, // legacy, kept for overrides / old states
+  // "Really stood still": consecutive fixes at <= stand_mps add up to
+  // >= min_stand_s. A crawl past the stop (5 km/h = 1.4 m/s) never qualifies.
+  'stand_mps': 0.8,
+  'min_stand_s': 5.0,
+  'long_inside_s': 60.0, // no progress inside the radius over this long = stopped (bogus Doppler speed)
   'lookahead': 2,
   'max_interp_gap_s': 60.0,
   'road_factor': 1.25,
@@ -32,13 +37,43 @@ const Map<String, num> stopProgressDefaults = {
   'near_moving_mps': 3.0,
 };
 
-/// Effective config. Only arrive_radius_m is org-configurable (25..300 m);
-/// the pass radius follows it (>= 2.5 x radius, never below 150 m).
+/// Org-configurable thresholds and their safe ranges (same as stop_progress.py BOUNDS).
+const Map<String, List<double>> stopProgressBounds = {
+  'arrive_radius_m': [25.0, 300.0],
+  'exit_hysteresis_m': [10.0, 150.0],
+  'exit_fixes': [1.0, 5.0],
+  'pass_radius_m': [60.0, 600.0],
+  'away_m': [30.0, 500.0],
+  'away_fixes': [1.0, 5.0],
+  'stop_dwell_s': [5.0, 300.0],
+  'stand_mps': [0.3, 2.0],
+  'min_stand_s': [3.0, 120.0],
+  'long_inside_s': [20.0, 600.0],
+  'lookahead': [1.0, 5.0],
+  'max_interp_gap_s': [15.0, 300.0],
+  'road_factor': [1.0, 2.0],
+  'min_eta_speed_mps': [1.0, 20.0],
+  'near_radius_m': [100.0, 600.0],
+  'near_dwell_s': [20.0, 600.0],
+  'near_moving_mps': [1.0, 6.0],
+};
+
+/// Effective config: every key in stopProgressBounds is org-configurable
+/// (clamped). The pass radius follows the arrive radius (>= 2.5 x radius, never
+/// below 150 m) unless set explicitly (then never below 1.5 x radius).
 Map<String, double> stopProgressConfig([Map<String, dynamic>? overrides]) {
   final cfg = stopProgressDefaults.map((k, v) => MapEntry(k, v.toDouble()));
-  final r = overrides?['arrive_radius_m'];
-  if (r is num) cfg['arrive_radius_m'] = math.min(300.0, math.max(25.0, r.toDouble()));
-  cfg['pass_radius_m'] = math.max(stopProgressDefaults['pass_radius_m']!.toDouble(), 2.5 * cfg['arrive_radius_m']!);
+  final ov = overrides ?? const {};
+  stopProgressBounds.forEach((k, b) {
+    final v = ov[k];
+    if (v is num && !v.isNaN) cfg[k] = math.min(b[1], math.max(b[0], v.toDouble()));
+  });
+  final autoPass = math.max(stopProgressDefaults['pass_radius_m']!.toDouble(), 2.5 * cfg['arrive_radius_m']!);
+  if (ov['pass_radius_m'] is num) {
+    cfg['pass_radius_m'] = math.max(cfg['pass_radius_m']!, 1.5 * cfg['arrive_radius_m']!);
+  } else {
+    cfg['pass_radius_m'] = autoPass;
+  }
   return cfg;
 }
 
@@ -85,6 +120,7 @@ Map<String, dynamic> _rec(Map<String, dynamic> st, Map stop) {
   return stops.putIfAbsent(stop['id'] as String, () => <String, dynamic>{
         'status': null, 'closest_m': null, 'closest_at': null, 'entered_at': null, 'last_inside_at': null,
         'min_speed': null, 'arrived': false, 'decided_at': null, 'near_since': null, 'near_dwell_s': 0.0, 'near_m': null,
+        'stand_s': 0.0, 'stand_run': 0.0, 'stand_n': 0, 'speedless': false, 'max_speed': null, 'how': null, 'win': null, 'still_s': 0.0,
       }) as Map<String, dynamic>;
 }
 
@@ -119,10 +155,97 @@ double? _dwell(Map rec) {
   return null;
 }
 
-bool _stopped(Map rec, Map<String, double> cfg) {
+/// Why the bus counts as having STOPPED here ('stood' | 'long' | 'dwell'), or null.
+String? _stopped(Map rec, Map<String, double> cfg) {
+  if (((rec['stand_s'] as num?) ?? 0).toDouble() >= cfg['min_stand_s']!) return 'stood';
+  if (((rec['still_s'] as num?) ?? 0).toDouble() >= cfg['long_inside_s']!) return 'long';
   final d = _dwell(rec);
-  final ms = rec['min_speed'] as num?;
-  return (d != null && d >= cfg['stop_dwell_s']!) || (ms != null && ms <= cfg['stopped_mps']!);
+  if (rec['speedless'] == true && d != null && d >= cfg['stop_dwell_s']!) return 'dwell';
+  return null;
+}
+
+String _confidence(Map rec, String? how, Map<String, double> cfg) {
+  if (how == 'near') return 'low';
+  final closest = (rec['closest_m'] as num?)?.toDouble();
+  final stand = ((rec['stand_s'] as num?) ?? 0).toDouble();
+  if (how == 'stood' && stand >= 4 * cfg['min_stand_s']! && closest != null && closest <= cfg['arrive_radius_m']! / 2) return 'high';
+  if (how == 'stood' || how == 'long') return 'medium';
+  return 'low';
+}
+
+void _trackStill(Map rec, Map p, DateTime at, Map<String, double> cfg) {
+  final win = <List<num>>[for (final x in (rec['win'] as List?) ?? const []) (x as List).cast<num>().toList()];
+  final now = at.toUtc().microsecondsSinceEpoch;
+  final winUs = (cfg['long_inside_s']! * 1e6).toInt();
+  win.add([(p['lat'] as num).toDouble(), (p['lng'] as num).toDouble(), now]);
+  while (win.length > 2 && now - win[1][2] >= winUs) {
+    win.removeAt(0);
+  }
+  rec['win'] = win;
+  rec['still_s'] = 0.0;
+  final span = now - win[0][2].toInt();
+  if (span >= winUs && win.length >= 6) {
+    final mid = win[0][2].toInt() + span ~/ 2;
+    final a = win.where((x) => x[2] < mid).toList();
+    final b = win.where((x) => x[2] >= mid).toList();
+    if (a.isNotEmpty && b.isNotEmpty) {
+      double avg(List<List<num>> xs, int i) => xs.fold<double>(0.0, (s, x) => s + x[i].toDouble()) / xs.length;
+      if (haversineM(avg(a, 0), avg(a, 1), avg(b, 0), avg(b, 1)) <= cfg['arrive_radius_m']! / 3) {
+        rec['still_s'] = _r1(span / 1e6);
+      }
+    }
+  }
+}
+
+void _trackStand(Map rec, double? prevSpeed, double? speed, double? dt, bool deviceSpeed, Map<String, double> cfg,
+    [Map? p, DateTime? at]) {
+  // STATIONARY CHECK (see stop_progress.py _track_stand / _track_still).
+  if (p != null && at != null) _trackStill(rec, p, at, cfg);
+  if (!deviceSpeed) rec['speedless'] = true;
+  if (speed != null) {
+    final ms = (rec['max_speed'] as num?)?.toDouble();
+    rec['max_speed'] = ms == null ? speed : math.max(ms, speed);
+  }
+  if (dt != null && speed != null && prevSpeed != null) {
+    // CONTINUOUS standing (see stop_progress.py).
+    final thr = cfg['stand_mps']!;
+    final span = math.min(dt, cfg['max_interp_gap_s']!);
+    final lo = math.min(prevSpeed, speed), hi = math.max(prevSpeed, speed);
+    final slow = hi <= thr ? span : (lo > thr ? 0.0 : span * (thr - lo) / (hi - lo));
+    final run = ((rec['stand_run'] as num?) ?? 0).toDouble() + slow;
+    if (speed <= thr) {
+      rec['stand_n'] = ((rec['stand_n'] as num?) ?? 0).toInt() + 1;
+      rec['stand_run'] = run;
+    } else {
+      rec['stand_run'] = 0.0;
+    }
+    if (((rec['stand_n'] as num?) ?? 0) >= 2) {
+      rec['stand_s'] = math.max(((rec['stand_s'] as num?) ?? 0).toDouble(), run);
+    }
+    if (speed > thr) rec['stand_n'] = 0;
+  }
+}
+
+String _fmt0(num? x) => ((x ?? 0)).round().toString();
+
+List<Map<String, dynamic>> _arrive(Map s, Map<String, dynamic> rec, DateTime at, double d, String how, Map<String, double> cfg) {
+  rec['arrived'] = true;
+  rec['status'] = 'visited';
+  rec['how'] = how;
+  final conf = _confidence(rec, how, cfg);
+  rec['confidence'] = conf;
+  final why = {
+    'stood': 'stood still ${_fmt0(rec['stand_s'] as num?)} s',
+    'long': 'did not move on for ${_fmt0(rec['still_s'] as num?)} s (phone speed unreliable)',
+    'dwell': 'inside the radius ${_fmt0(_dwell(rec))} s (no device speed)',
+  }[how]!;
+  return [
+    _decision('stop_arrived', s, at, 'arrived at ${_name(s)}: $why ($conf confidence)', {
+      'arrival': rec['entered_at'], 'distance_m': _r1(d), 'dwell_s': _dwell(rec), 'stand_s': _r1(rec['stand_s'] as num?),
+      'min_speed_mps': _r1(rec['min_speed'] as num?), 'how': how, 'confidence': conf,
+    }),
+    _visit(s, 'visited', rec, rec['entered_at']),
+  ];
 }
 
 List<Map<String, dynamic>> _closeStop(Map<String, dynamic> st, List<Map> stops, int i, DateTime at, Map<String, double> cfg, String why) {
@@ -133,19 +256,29 @@ List<Map<String, dynamic>> _closeStop(Map<String, dynamic> st, List<Map> stops, 
   final nearDwell = ((rec['near_dwell_s'] as num?) ?? 0).toDouble();
   if (rec['arrived'] == true) {
     rec['status'] = 'visited';
-    out.add(_decision('stop_departed', s, at, 'left ${_name(s)}',
-        {'arrival': rec['entered_at'], 'departure': rec['last_inside_at'], 'dwell_s': _dwell(rec)}));
+    final conf = _confidence(rec, rec['how'] as String?, cfg);
+    rec['confidence'] = conf;
+    out.add(_decision('stop_departed', s, at,
+        'left ${_name(s)} after ${_fmt0(_dwell(rec))} s (stood ${_fmt0(rec['stand_s'] as num?)} s, $conf confidence)',
+        {'arrival': rec['entered_at'], 'departure': rec['last_inside_at'], 'dwell_s': _dwell(rec),
+          'stand_s': _r1(rec['stand_s'] as num?), 'how': rec['how'], 'confidence': conf}));
     out.add(_visit(s, 'visited', rec, rec['entered_at'], rec['last_inside_at']));
   } else if ((closest == null || closest > cfg['arrive_radius_m']!) && nearDwell >= cfg['near_dwell_s']!) {
     rec['status'] = 'visited';
+    rec['how'] = 'near';
+    rec['confidence'] = 'low';
     final nearM = (rec['near_m'] as num?) ?? closest ?? 0;
     out.add(_decision('stop_arrived', s, at,
-        'arrived near ${_name(s)}: waited ${(nearDwell / 60).toStringAsFixed(1)} min about ${nearM.round()} m from the stop pin (pin may be misplaced)',
-        {'near': true, 'near_dwell_s': _r1(nearDwell), 'near_m': _r1(rec['near_m'] as num?), 'closest_m': _r1(closest), 'reason': why}));
+        'arrived near ${_name(s)}: waited ${(nearDwell / 60).toStringAsFixed(1)} min about ${nearM.round()} m from the stop pin (pin may be misplaced; low confidence)',
+        {'near': true, 'near_dwell_s': _r1(nearDwell), 'near_m': _r1(rec['near_m'] as num?), 'closest_m': _r1(closest), 'reason': why,
+          'how': 'near', 'confidence': 'low'}));
     out.add(_visit(s, 'visited', rec, (rec['closest_at'] as String?) ?? _iso(at)));
   } else if (closest != null && closest <= cfg['pass_radius_m']!) {
     rec['status'] = 'passed';
-    out.add(_decision('stop_passed', s, at, 'passed ~${closest.round()} m from ${_name(s)} without stopping',
+    final top = (rec['max_speed'] as num?)?.toDouble();
+    out.add(_decision('stop_passed', s, at,
+        'passed ~${closest.round()} m from ${_name(s)} without stopping' +
+            (top != null ? ' (fastest ${(top * 3.6).round()} km/h, stood ${_fmt0(rec['stand_s'] as num?)} s)' : ''),
         {'closest_m': _r1(closest), 'closest_at': rec['closest_at'], 'reason': why, 'min_speed_mps': _r1(rec['min_speed'] as num?)}));
     out.add(_visit(s, 'passed', rec, (rec['closest_at'] as String?) ?? _iso(at)));
   } else {
@@ -180,7 +313,8 @@ void _trackNear(Map rec, double d, DateTime t, double? speed, Map<String, double
   }
 }
 
-List<Map<String, dynamic>> _enter(Map<String, dynamic> st, List<Map> stops, int i, DateTime at, double d, double? speed, Map<String, double> cfg) {
+List<Map<String, dynamic>> _enter(Map<String, dynamic> st, List<Map> stops, int i, DateTime at, double d, double? speed,
+    Map<String, double> cfg, double? prevSpeed, double? dt, bool deviceSpeed) {
   final s = stops[i];
   final rec = _rec(st, s);
   st['inside'] = s['id'];
@@ -188,21 +322,23 @@ List<Map<String, dynamic>> _enter(Map<String, dynamic> st, List<Map> stops, int 
   rec['entered_at'] = _iso(at);
   rec['last_inside_at'] = _iso(at);
   rec['min_speed'] = speed;
+  rec['stand_s'] = 0.0;
+  rec['stand_run'] = 0.0;
+  rec['stand_n'] = 0;
+  rec['win'] = null;
+  rec['still_s'] = 0.0;
   final out = <Map<String, dynamic>>[
     _decision('stop_entered', s, at, 'entered ${_name(s)} radius (${d.round()} m)',
         {'distance_m': _r1(d), 'radius_m': cfg['arrive_radius_m'], 'speed_mps': _r1(speed)})
   ];
-  if (speed != null && speed <= cfg['stopped_mps']!) {
-    rec['arrived'] = true;
-    rec['status'] = 'visited';
-    out.add(_decision('stop_arrived', s, at, 'arrived at ${_name(s)}',
-        {'arrival': rec['entered_at'], 'distance_m': _r1(d), 'min_speed_mps': _r1(speed)}));
-    out.add(_visit(s, 'visited', rec, rec['entered_at']));
-  }
+  _trackStand(rec, prevSpeed, speed, dt, deviceSpeed, cfg, st['last_fix'] as Map?, at);
+  final how = _stopped(rec, cfg);
+  if (how != null) out.addAll(_arrive(s, rec, at, d, how, cfg));
   return out;
 }
 
-List<Map<String, dynamic>> _revisits(Map<String, dynamic> st, List<Map> stops, Map p, DateTime t, double? speed, Map<String, double> cfg) {
+List<Map<String, dynamic>> _revisits(Map<String, dynamic> st, List<Map> stops, Map p, DateTime t, double? speed, Map<String, double> cfg,
+    double? prevSpeed, double? dt, bool deviceSpeed) {
   final out = <Map<String, dynamic>>[];
   final r = cfg['arrive_radius_m']!;
   final byId = {for (final s in stops) s['id']: s};
@@ -216,12 +352,13 @@ List<Map<String, dynamic>> _revisits(Map<String, dynamic> st, List<Map> stops, M
         final ms = rv['min_speed'] as num?;
         rv['min_speed'] = ms == null ? speed : math.min(ms.toDouble(), speed);
       }
+      if (d <= r) _trackStand(rv, prevSpeed, speed, dt, deviceSpeed, cfg);
       final dwell = _secs(t, _parse(rv['entered_at']));
-      final ms = rv['min_speed'] as num?;
-      if (rec['status'] == 'passed' && (dwell >= cfg['stop_dwell_s']! || (ms != null && ms <= cfg['stopped_mps']!))) {
+      final how = _stopped({...rv, 'entered_at': rv['entered_at'], 'last_inside_at': _iso(t)}, cfg);
+      if (rec['status'] == 'passed' && how != null) {
         rec['status'] = 'visited';
         out.add(_decision('stop_upgraded', s, t, 'stopped at ${_name(s)} on a later pass — now visited',
-            {'distance_m': _r1(d), 'was': 'passed', 'now': 'visited', 'dwell_s': _r1(dwell)}));
+            {'distance_m': _r1(d), 'was': 'passed', 'now': 'visited', 'dwell_s': _r1(dwell), 'stand_s': _r1(rv['stand_s'] as num?), 'how': how}));
         out.add(_visit(s, 'visited', rec, rv['entered_at'], _iso(t)));
       }
       return out;
@@ -235,7 +372,8 @@ List<Map<String, dynamic>> _revisits(Map<String, dynamic> st, List<Map> stops, M
     if (rec['status'] == null) continue;
     final d = haversineM(p['lat'], p['lng'], (s['lat'] as num).toDouble(), (s['lng'] as num).toDouble());
     if (d > r) continue;
-    st['revisit'] = <String, dynamic>{'stop_id': s['id'], 'entered_at': _iso(t), 'min_speed': speed};
+    st['revisit'] = <String, dynamic>{'stop_id': s['id'], 'entered_at': _iso(t), 'min_speed': speed,
+      'stand_s': 0.0, 'stand_run': 0.0, 'stand_n': 0, 'speedless': false, 'max_speed': null};
     if (rec['status'] == 'skipped') {
       rec['status'] = 'passed';
       final c = rec['closest_m'] as num?;
@@ -269,8 +407,32 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
   final interp = prev != null && dt != null && dt <= cfg['max_interp_gap_s']!;
   final segA = interp ? {'lat': prev['lat'], 'lng': prev['lng']} : p;
   double? speed = (fix['speed'] as num?)?.toDouble();
-  if (speed == null || speed.isNaN || speed < 0) {
+  final deviceSpeed = !(speed == null || speed.isNaN || speed < 0);
+  double? prevSpeed = (prev?['speed'] as num?)?.toDouble();
+  if (!deviceSpeed) {
     speed = (prev != null && dt != null && dt != 0) ? haversineM(prev['lat'], prev['lng'], p['lat']!, p['lng']!) / dt : null;
+  }
+  // STALE FIX (see stop_progress.py): exact repeat of the previous position.
+  final stale = prev != null && (prev['lat'] as num).toDouble() == p['lat'] && (prev['lng'] as num).toDouble() == p['lng'];
+  double? credit;
+  final run = st['stale_run'] as Map?;
+  if (stale) {
+    prevSpeed = null;
+    if (run == null) st['stale_run'] = <String, dynamic>{'since': prev['t'], 'lat': p['lat'], 'lng': p['lng']};
+  } else if (run != null) {
+    st['stale_run'] = null;
+    final runS = _secs(t, _parse(run['since']));
+    final moved = haversineM((run['lat'] as num).toDouble(), (run['lng'] as num).toDouble(), p['lat']!, p['lng']!);
+    if (runS > 0 && moved / runS <= 2 * cfg['stand_mps']!) {
+      credit = runS;
+    } else {
+      final k0 = (st['k'] as num).toInt();
+      final atStop = k0 < stops.length && st['inside'] == stops[k0]['id'] ? stops[k0] : null;
+      out.add(_decision('stale_fix_ignored', atStop, t,
+          'GPS repeated one position for ${runS.round()} s while the bus moved ${moved.round()} m '
+          '(~${(moved / math.max(runS, 1.0) * 3.6).round()} km/h): not counted as standing still',
+          {'repeat_s': _r1(runS), 'moved_m': _r1(moved)}));
+    }
   }
   if (speed != null) {
     final ema = (st['speed_ema'] as num?)?.toDouble();
@@ -301,35 +463,36 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
   }
 
   if (k >= n) {
-    out.addAll(_revisits(st, stops, p, t, speed, cfg));
+    out.addAll(_revisits(st, stops, p, t, speed, cfg, prevSpeed, dt, deviceSpeed));
     return out;
   }
 
   final inside = st['inside'];
   if (inside != null && inside == stops[k]['id']) {
     final rec = _rec(st, stops[k]);
-    if (k + 1 < n && (endD[k + 1] ?? 1e18) <= r && endD[k + 1]! < endD[k]!) {
+    if (credit != null && credit > 0 && rec['arrived'] != true) {
+      rec['stand_run'] = ((rec['stand_run'] as num?) ?? 0).toDouble() + credit;
+      rec['stand_n'] = ((rec['stand_n'] as num?) ?? 0).toInt() + 2;
+      rec['stand_s'] = math.max(((rec['stand_s'] as num?) ?? 0).toDouble(), rec['stand_run'] as double);
+    }
+    if (k + 1 < n && (endD[k + 1] ?? 1e18) <= r && endD[k + 1]! < endD[k]! && (speed == null || speed > cfg['stand_mps']!)) {
       out.addAll(_closeStop(st, stops, k, t, cfg, 'reached the next stop ${_name(stops[k + 1])} right after it'));
       out.add(_nextChanged(stops, st, t, 'stops close together'));
-      out.addAll(_enter(st, stops, k + 1, t, endD[k + 1]!, speed, cfg));
+      out.addAll(_enter(st, stops, k + 1, t, endD[k + 1]!, speed, cfg, prevSpeed, dt, deviceSpeed));
       return out;
     }
     if (endD[k]! <= r + cfg['exit_hysteresis_m']!) {
       st['exit_count'] = 0;
-      if (endD[k]! <= r) {
+      if (endD[k]! <= r && !stale) {
         rec['last_inside_at'] = _iso(t);
         if (speed != null) {
           final ms = rec['min_speed'] as num?;
           rec['min_speed'] = ms == null ? speed : math.min(ms.toDouble(), speed);
         }
+        _trackStand(rec, prevSpeed, speed, dt, deviceSpeed, cfg, p, t);
       }
-      if (rec['arrived'] != true && _stopped(rec, cfg)) {
-        rec['arrived'] = true;
-        rec['status'] = 'visited';
-        out.add(_decision('stop_arrived', stops[k], t, 'arrived at ${_name(stops[k])}',
-            {'arrival': rec['entered_at'], 'distance_m': _r1(endD[k]), 'dwell_s': _dwell(rec), 'min_speed_mps': _r1(rec['min_speed'] as num?)}));
-        out.add(_visit(stops[k], 'visited', rec, rec['entered_at']));
-      }
+      final how = rec['arrived'] == true || stale ? null : _stopped(rec, cfg);
+      if (how != null) out.addAll(_arrive(stops[k], rec, t, endD[k]!, how, cfg));
       return out;
     }
     st['exit_count'] = ((st['exit_count'] as int?) ?? 0) + 1;
@@ -380,7 +543,7 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
     }
     if (target > k) out.add(_nextChanged(stops, st, t, 'reached ${_name(stops[target])}'));
     st['k'] = target;
-    out.addAll(_enter(st, stops, target, segD[target]![1] as DateTime, endD[target]!, speed, cfg));
+    out.addAll(_enter(st, stops, target, segD[target]![1] as DateTime, endD[target]!, speed, cfg, prevSpeed, dt, deviceSpeed));
     if (st['inside'] == stops[target]['id'] && endD[target]! > r + cfg['exit_hysteresis_m']!) {
       out.addAll(_closeStop(st, stops, target, t, cfg, 'drove through the stop radius between two fixes'));
       out.add(_nextChanged(stops, st, t, 'passed ${_name(stops[target])}'));
@@ -413,7 +576,7 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
   } else {
     away2['last_d'] = endD[k];
   }
-  out.addAll(_revisits(st, stops, p, t, speed, cfg));
+  out.addAll(_revisits(st, stops, p, t, speed, cfg, prevSpeed, dt, deviceSpeed));
   return out;
 }
 

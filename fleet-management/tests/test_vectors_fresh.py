@@ -43,6 +43,20 @@ class VectorsFresh(unittest.TestCase):
             acc, rej = gf.filter_fixes(vec["fixes"], trip_started_at=vec["trip_started_at"])
             self.assertEqual(len(rej), sum(1 for x in vec["expect"] if x != "ok"), vec["name"])
 
+    def test_pipeline_vectors_match_python(self):
+        v = _load()
+        for vec in v.get("pipeline", []):
+            acc, _ = gf.filter_fixes(vec["fixes"])
+            cfg = sp.config(vec["cfg"])
+            st = sp.new_state()
+            got = []
+            for f in acc:
+                st, ds = sp.step(st, vec["stops"], f, cfg)
+                got += [[d["type"], d.get("stop_id"), d.get("status")] for d in ds]
+            st, ds = sp.finalize(st, vec["stops"], vec["fixes"][-1]["recorded_at"], cfg)
+            got += [[d["type"], d.get("stop_id"), d.get("status")] for d in ds]
+            self.assertEqual(got, vec["expect"]["decisions"], vec["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

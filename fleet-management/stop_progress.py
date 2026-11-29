@@ -48,7 +48,7 @@ THE RULE
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 VERSION = 1
@@ -60,8 +60,15 @@ DEFAULTS = {
     "pass_radius_m": 150.0,
     "away_m": 100.0,
     "away_fixes": 2,
-    "stop_dwell_s": 20.0,
-    "stopped_mps": 1.5,
+    "stop_dwell_s": 20.0,     # speedless fixes only: inside this long = stopped (legacy rule)
+    "stopped_mps": 1.5,       # legacy (kept for org overrides / old states; see stand_mps)
+    # "Really stood still" (Part 5): consecutive fixes at <= stand_mps add up to
+    # >= min_stand_s. A crawl past the stop in traffic (5 km/h = 1.4 m/s) never
+    # qualifies — it used to count as a visit after 20 s inside the radius.
+    "stand_mps": 0.8,
+    "min_stand_s": 5.0,
+    "long_inside_s": 60.0,    # no progress inside the radius over this long = stopped,
+                              # whatever the phone says the speed is (bogus Doppler speed)
     "lookahead": 2,
     "max_interp_gap_s": 60.0,
     "road_factor": 1.25,
@@ -76,14 +83,45 @@ DEFAULTS = {
 }
 
 
+# Org-configurable thresholds (organizations.log_settings.stop_progress) and
+# their safe ranges. Anything outside is clamped; unknown keys are ignored.
+BOUNDS = {
+    "arrive_radius_m": (25.0, 300.0),
+    "exit_hysteresis_m": (10.0, 150.0),
+    "exit_fixes": (1.0, 5.0),
+    "pass_radius_m": (60.0, 600.0),
+    "away_m": (30.0, 500.0),
+    "away_fixes": (1.0, 5.0),
+    "stop_dwell_s": (5.0, 300.0),
+    "stand_mps": (0.3, 2.0),
+    "min_stand_s": (3.0, 120.0),
+    "long_inside_s": (20.0, 600.0),
+    "lookahead": (1.0, 5.0),
+    "max_interp_gap_s": (15.0, 300.0),
+    "road_factor": (1.0, 2.0),
+    "min_eta_speed_mps": (1.0, 20.0),
+    "near_radius_m": (100.0, 600.0),
+    "near_dwell_s": (20.0, 600.0),
+    "near_moving_mps": (1.0, 6.0),
+}
+
+
 def config(overrides: Optional[dict] = None) -> dict:
-    """Effective config. Only arrive_radius_m is org-configurable (25..300 m);
-    the pass radius follows it (>= 2.5 x radius, never below 150 m)."""
+    """Effective config. Every key in BOUNDS is org-configurable (clamped to its
+    range). The pass radius follows the arrive radius (>= 2.5 x radius, never
+    below 150 m) unless the org sets it explicitly (never below 1.5 x radius)."""
     cfg = dict(DEFAULTS)
-    r = (overrides or {}).get("arrive_radius_m")
-    if isinstance(r, (int, float)) and not isinstance(r, bool):
-        cfg["arrive_radius_m"] = float(min(300.0, max(25.0, r)))
-    cfg["pass_radius_m"] = max(DEFAULTS["pass_radius_m"], 2.5 * cfg["arrive_radius_m"])
+    ov = overrides or {}
+    for k, (lo, hi) in BOUNDS.items():
+        v = ov.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            cfg[k] = float(min(hi, max(lo, v)))
+    auto_pass = max(DEFAULTS["pass_radius_m"], 2.5 * cfg["arrive_radius_m"])
+    explicit = ov.get("pass_radius_m")
+    if isinstance(explicit, (int, float)) and not isinstance(explicit, bool):
+        cfg["pass_radius_m"] = max(cfg["pass_radius_m"], 1.5 * cfg["arrive_radius_m"])
+    else:
+        cfg["pass_radius_m"] = auto_pass
     return cfg
 
 
@@ -137,7 +175,8 @@ def _rec(state: dict, stop: dict) -> dict:
     return state["stops"].setdefault(stop["id"], {
         "status": None, "closest_m": None, "closest_at": None, "entered_at": None,
         "last_inside_at": None, "min_speed": None, "arrived": False, "decided_at": None,
-        "near_since": None, "near_dwell_s": 0.0, "near_m": None})
+        "near_since": None, "near_dwell_s": 0.0, "near_m": None,
+        "stand_s": 0.0, "stand_run": 0.0, "stand_n": 0, "speedless": False, "max_speed": None, "how": None, "win": None, "still_s": 0.0})
 
 
 def _name(stop: dict) -> str:
@@ -173,23 +212,30 @@ def _close_stop(state: dict, stops: list, i: int, at: datetime, cfg: dict, why: 
     closest = rec.get("closest_m")
     if rec.get("arrived"):
         rec["status"] = "visited"
-        out.append(_decision("stop_departed", s, at, f"left {_name(s)}",
+        conf = _confidence(rec, rec.get("how"), cfg)
+        rec["confidence"] = conf
+        out.append(_decision("stop_departed", s, at,
+                             f"left {_name(s)} after {round(_dwell(rec) or 0)} s (stood {round(rec.get('stand_s') or 0)} s, {conf} confidence)",
                              arrival=rec.get("entered_at"), departure=rec.get("last_inside_at"),
-                             dwell_s=_dwell(rec)))
+                             dwell_s=_dwell(rec), stand_s=_r1(rec.get("stand_s")), how=rec.get("how"), confidence=conf))
         out.append(_visit(s, "visited", rec, rec.get("entered_at"), rec.get("last_inside_at")))
     elif (closest is None or closest > cfg["arrive_radius_m"]) and (rec.get("near_dwell_s") or 0) >= cfg["near_dwell_s"]:
         rec["status"] = "visited"
         mins = rec["near_dwell_s"] / 60.0
+        rec["how"] = "near"
+        rec["confidence"] = "low"
         out.append(_decision("stop_arrived", s, at,
                              f"arrived near {_name(s)}: waited {mins:.1f} min about {round(rec['near_m'] or closest or 0)} m "
-                             f"from the stop pin (pin may be misplaced)",
+                             f"from the stop pin (pin may be misplaced; low confidence)",
                              near=True, near_dwell_s=_r1(rec["near_dwell_s"]), near_m=_r1(rec.get("near_m")),
-                             closest_m=_r1(closest), reason=why))
+                             closest_m=_r1(closest), reason=why, how="near", confidence="low"))
         out.append(_visit(s, "visited", rec, rec.get("closest_at") or _iso(at)))
     elif closest is not None and closest <= cfg["pass_radius_m"]:
         rec["status"] = "passed"
+        top = rec.get("max_speed")
         out.append(_decision("stop_passed", s, at,
-                             f"passed ~{round(closest)} m from {_name(s)} without stopping",
+                             f"passed ~{round(closest)} m from {_name(s)} without stopping"
+                             + (f" (fastest {round(top * 3.6)} km/h, stood {round(rec.get('stand_s') or 0)} s)" if top is not None else ""),
                              closest_m=_r1(closest), closest_at=rec.get("closest_at"), reason=why,
                              min_speed_mps=_r1(rec.get("min_speed"))))
         out.append(_visit(s, "passed", rec, rec.get("closest_at") or _iso(at)))
@@ -215,10 +261,98 @@ def _dwell(rec: dict) -> Optional[float]:
     return None
 
 
-def _stopped(rec: dict, cfg: dict) -> bool:
+def _stopped(rec: dict, cfg: dict) -> Optional[str]:
+    """Why the bus counts as having STOPPED at this stop, or None.
+    'stood'  — consecutive slow fixes add up to min_stand_s (device speed known)
+    'long'   — inside the radius for long_inside_s and still within half a radius
+               of where it entered (parked, but the phone's speed is unusable)
+    'dwell'  — legacy rule, only when some fix had no device speed"""
+    if (rec.get("stand_s") or 0.0) >= cfg["min_stand_s"]:
+        return "stood"
+    if (rec.get("still_s") or 0.0) >= cfg["long_inside_s"]:
+        return "long"
     d = _dwell(rec)
-    return (d is not None and d >= cfg["stop_dwell_s"]) or (
-        rec.get("min_speed") is not None and rec["min_speed"] <= cfg["stopped_mps"])
+    if rec.get("speedless") and d is not None and d >= cfg["stop_dwell_s"]:
+        return "dwell"
+    return None
+
+
+def _confidence(rec: dict, how: Optional[str], cfg: dict) -> str:
+    """How sure a VISITED verdict is (shown in Trip debug, never changes the verdict)."""
+    if how == "near":
+        return "low"
+    closest = rec.get("closest_m")
+    stand = rec.get("stand_s") or 0.0
+    if how == "stood" and stand >= 4 * cfg["min_stand_s"] and closest is not None and closest <= cfg["arrive_radius_m"] / 2:
+        return "high"
+    if how in ("stood", "long"):
+        return "medium"
+    return "low"
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _us(at: datetime) -> int:
+    return (at - _EPOCH) // timedelta(microseconds=1)
+
+
+def _track_still(rec: dict, p: dict, at: datetime, cfg: dict) -> None:
+    win = list(rec.get("win") or [])
+    now = _us(at)
+    win_us = int(cfg["long_inside_s"] * 1e6)
+    win.append([p["lat"], p["lng"], now])
+    while len(win) > 2 and now - win[1][2] >= win_us:
+        win.pop(0)
+    rec["win"] = win
+    rec["still_s"] = 0.0
+    span = now - win[0][2]
+    if span >= win_us and len(win) >= 6:
+        mid = win[0][2] + span // 2
+        a = [x for x in win if x[2] < mid]
+        b = [x for x in win if x[2] >= mid]
+        if a and b:
+            ca = (sum(x[0] for x in a) / len(a), sum(x[1] for x in a) / len(a))
+            cb = (sum(x[0] for x in b) / len(b), sum(x[1] for x in b) / len(b))
+            if haversine_m(ca[0], ca[1], cb[0], cb[1]) <= cfg["arrive_radius_m"] / 3:
+                rec["still_s"] = _r1(span / 1e6)
+
+
+def _track_stand(rec: dict, prev_speed, speed, dt, device_speed: bool, cfg: dict, p: Optional[dict] = None,
+                 at: Optional[datetime] = None) -> None:
+    """Accumulate standing time inside the radius (call for every inside fix).
+    `p`/`at` = this fix. STATIONARY CHECK (speed-independent): the inside fixes
+    of the last long_inside_s are split in two halves by time; when the centres
+    of the halves are within a third of the radius, the bus has not progressed
+    (parked, whatever speed the phone claims): still_s = the window length. A
+    5 km/h crawl moves ~40 m between the half centres over 60 s; GPS noise on a
+    parked bus averages out."""
+    if p is not None and at is not None:
+        _track_still(rec, p, at, cfg)
+    if not device_speed:
+        rec["speedless"] = True
+    if speed is not None:
+        rec["max_speed"] = speed if rec.get("max_speed") is None else max(rec["max_speed"], speed)
+    if dt is not None and speed is not None and prev_speed is not None:
+        # CONTINUOUS standing: speed is taken as linear between two fixes and the
+        # time spent at <= stand_mps is added to the current run; a fix above it
+        # ends the run. A run only counts once it holds >= 2 slow fixes in a row,
+        # so one noisy dip in a crawl, or a one-fix brake in stop-and-go traffic,
+        # is never "stood still". stand_s = the longest counted run.
+        thr = cfg["stand_mps"]
+        span = min(dt, cfg["max_interp_gap_s"])
+        lo, hi = min(prev_speed, speed), max(prev_speed, speed)
+        slow = span if hi <= thr else (0.0 if lo > thr else span * (thr - lo) / (hi - lo))
+        run = (rec.get("stand_run") or 0.0) + slow
+        if speed <= thr:
+            rec["stand_n"] = (rec.get("stand_n") or 0) + 1
+            rec["stand_run"] = run
+        else:
+            rec["stand_run"] = 0.0
+        if (rec.get("stand_n") or 0) >= 2:
+            rec["stand_s"] = max(rec.get("stand_s") or 0.0, run)
+        if speed > thr:
+            rec["stand_n"] = 0
 
 
 # ── the step ─────────────────────────────────────────────────────────────────
@@ -240,8 +374,36 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
     dt = (t - _parse(prev["t"])).total_seconds() if prev else None
     seg_a = {"lat": prev["lat"], "lng": prev["lng"]} if prev and dt is not None and dt <= cfg["max_interp_gap_s"] else p
     speed = fix.get("speed")
-    if speed is None or (isinstance(speed, float) and speed != speed) or speed < 0:
+    device_speed = not (speed is None or (isinstance(speed, float) and speed != speed) or speed < 0)
+    prev_speed = prev.get("speed") if prev else None
+    if not device_speed:
         speed = haversine_m(prev["lat"], prev["lng"], p["lat"], p["lng"]) / dt if prev and dt else None
+    # STALE FIX: the exact same coordinates as the previous fix = a cached or
+    # stuck position re-stamped by the phone. It says nothing about standing
+    # still, so it never adds stand time or triggers an arrival. When fresh fixes
+    # resume, the run is judged: little movement over the run -> the bus really
+    # stood (credit the time); a jump -> it was moving (log stale_fix_ignored).
+    stale = prev is not None and prev["lat"] == p["lat"] and prev["lng"] == p["lng"]
+    credit = None
+    run = state.get("stale_run")
+    if stale:
+        prev_speed = None
+        if run is None:
+            state["stale_run"] = {"since": prev["t"], "lat": p["lat"], "lng": p["lng"]}
+    elif run is not None:
+        state["stale_run"] = None
+        run_s = (t - _parse(run["since"])).total_seconds()
+        moved = haversine_m(run["lat"], run["lng"], p["lat"], p["lng"])
+        if run_s > 0 and moved / run_s <= 2 * cfg["stand_mps"]:
+            credit = run_s
+        else:
+            k0 = state["k"]
+            at_stop = stops[k0] if k0 < len(stops) and state.get("inside") == stops[k0]["id"] else None
+            out.append(_decision("stale_fix_ignored", at_stop, t,
+                                 f"GPS repeated one position for {round(run_s)} s while the bus moved {round(moved)} m "
+                                 f"(~{round(moved / max(run_s, 1.0) * 3.6)} km/h): not counted as standing still",
+                                 repeat_s=_r1(run_s), moved_m=_r1(moved)))
+    stand = (prev_speed, dt, device_speed)
     if speed is not None:
         ema = state.get("speed_ema")
         state["speed_ema"] = speed if ema is None else 0.7 * ema + 0.3 * speed
@@ -270,31 +432,34 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
         _track_near(rec, end_d[i], t, speed, cfg)
 
     if k >= n:
-        out += _revisits(state, stops, p, t, speed, cfg)
+        out += _revisits(state, stops, p, t, speed, cfg, stand)
         return state, out
 
     inside = state.get("inside")
     if inside is not None and inside == stops[k]["id"]:
         rec = _rec(state, stops[k])
-        # Stops close together: already inside the NEXT stop's radius and nearer to it.
-        if k + 1 < n and end_d.get(k + 1, 1e18) <= R and end_d[k + 1] < end_d[k]:
+        if credit and not rec["arrived"]:
+            rec["stand_run"] = (rec.get("stand_run") or 0.0) + credit
+            rec["stand_n"] = (rec.get("stand_n") or 0) + 2
+            rec["stand_s"] = max(rec.get("stand_s") or 0.0, rec["stand_run"])
+        # Stops close together: already inside the NEXT stop's radius and nearer
+        # to it — and MOVING (a standing bus whose GPS noise leans toward the next
+        # pin is still at this stop).
+        if k + 1 < n and end_d.get(k + 1, 1e18) <= R and end_d[k + 1] < end_d[k]                 and (speed is None or speed > cfg["stand_mps"]):
             out += _close_stop(state, stops, k, t, cfg, f"reached the next stop {_name(stops[k + 1])} right after it")
             out.append(_next_changed(stops, state, t, "stops close together"))
-            out += _enter(state, stops, k + 1, t, end_d[k + 1], speed, cfg)
+            out += _enter(state, stops, k + 1, t, end_d[k + 1], speed, cfg, stand)
             return state, out
         if end_d[k] <= R + cfg["exit_hysteresis_m"]:
             state["exit_count"] = 0
-            if end_d[k] <= R:
+            if end_d[k] <= R and not stale:
                 rec["last_inside_at"] = _iso(t)
                 if speed is not None:
                     rec["min_speed"] = speed if rec["min_speed"] is None else min(rec["min_speed"], speed)
-            if not rec["arrived"] and _stopped(rec, cfg):
-                rec["arrived"] = True
-                rec["status"] = "visited"
-                out.append(_decision("stop_arrived", stops[k], t, f"arrived at {_name(stops[k])}",
-                                     arrival=rec["entered_at"], distance_m=_r1(end_d[k]),
-                                     dwell_s=_dwell(rec), min_speed_mps=_r1(rec.get("min_speed"))))
-                out.append(_visit(stops[k], "visited", rec, rec["entered_at"]))
+                _track_stand(rec, prev_speed, speed, dt, device_speed, cfg, p, t)
+            how = None if rec["arrived"] or stale else _stopped(rec, cfg)
+            if how:
+                out += _arrive(stops[k], rec, t, end_d[k], how, cfg)
             return state, out
         state["exit_count"] = state.get("exit_count", 0) + 1
         if state["exit_count"] < int(cfg["exit_fixes"]):
@@ -344,7 +509,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             out.append(_next_changed(stops, state, t, f"reached {_name(stops[target])}"))
         state["k"] = target
         d_at = seg_d[target][1]
-        out += _enter(state, stops, target, d_at, end_d[target], speed, cfg)
+        out += _enter(state, stops, target, d_at, end_d[target], speed, cfg, stand)
         # Jumped through the whole radius within one segment (highway).
         if state.get("inside") == stops[target]["id"] and end_d[target] > R + cfg["exit_hysteresis_m"]:
             out += _close_stop(state, stops, target, t, cfg, "drove through the stop radius between two fixes")
@@ -369,7 +534,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             return state, out
     else:
         away["last_d"] = end_d[k]
-    out += _revisits(state, stops, p, t, speed, cfg)
+    out += _revisits(state, stops, p, t, speed, cfg, stand)
     return state, out
 
 
@@ -388,7 +553,23 @@ def _track_near(rec: dict, d: float, t: datetime, speed, cfg: dict) -> None:
         rec["near_since"] = None
 
 
-def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg: dict) -> list:
+def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> list:
+    rec["arrived"] = True
+    rec["status"] = "visited"
+    rec["how"] = how
+    conf = _confidence(rec, how, cfg)
+    rec["confidence"] = conf
+    why = {"stood": f"stood still {round(rec.get('stand_s') or 0)} s",
+           "long": f"did not move on for {round(rec.get('still_s') or 0)} s (phone speed unreliable)",
+           "dwell": f"inside the radius {round(_dwell(rec) or 0)} s (no device speed)"}[how]
+    return [_decision("stop_arrived", s, at, f"arrived at {_name(s)}: {why} ({conf} confidence)",
+                      arrival=rec["entered_at"], distance_m=_r1(d), dwell_s=_dwell(rec),
+                      stand_s=_r1(rec.get("stand_s")), min_speed_mps=_r1(rec.get("min_speed")),
+                      how=how, confidence=conf),
+            _visit(s, "visited", rec, rec["entered_at"])]
+
+
+def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg: dict, stand=(None, None, True)) -> list:
     s = stops[i]
     rec = _rec(state, s)
     state["inside"] = s["id"]
@@ -396,18 +577,22 @@ def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg:
     rec["entered_at"] = _iso(at)
     rec["last_inside_at"] = _iso(at)
     rec["min_speed"] = speed
+    rec["stand_s"] = 0.0
+    rec["stand_run"] = 0.0
+    rec["stand_n"] = 0
+    rec["win"] = None
+    rec["still_s"] = 0.0
     out = [_decision("stop_entered", s, at, f"entered {_name(s)} radius ({round(d)} m)",
                      distance_m=_r1(d), radius_m=cfg["arrive_radius_m"], speed_mps=_r1(speed))]
-    if speed is not None and speed <= cfg["stopped_mps"]:
-        rec["arrived"] = True
-        rec["status"] = "visited"
-        out.append(_decision("stop_arrived", s, at, f"arrived at {_name(s)}", arrival=rec["entered_at"],
-                             distance_m=_r1(d), min_speed_mps=_r1(speed)))
-        out.append(_visit(s, "visited", rec, rec["entered_at"]))
+    prev_speed, dt, device_speed = stand
+    _track_stand(rec, prev_speed, speed, dt, device_speed, cfg, state.get("last_fix"), at)
+    how = _stopped(rec, cfg)
+    if how:
+        out += _arrive(s, rec, at, d, how, cfg)
     return out
 
 
-def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict) -> list:
+def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, stand=(None, None, True)) -> list:
     """Earlier (decided) stops the bus is at again: upgrade skipped -> passed ->
     visited, log a re-entry once per visit. Never moves the pointer back."""
     out = []
@@ -422,12 +607,16 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict) 
         if d <= R + cfg["exit_hysteresis_m"]:
             if speed is not None:
                 rv["min_speed"] = speed if rv.get("min_speed") is None else min(rv["min_speed"], speed)
+            prev_speed, dt, device_speed = stand
+            if d <= R:
+                _track_stand(rv, prev_speed, speed, dt, device_speed, cfg)
             dwell = (t - _parse(rv["entered_at"])).total_seconds()
-            if rec["status"] == "passed" and (dwell >= cfg["stop_dwell_s"] or
-                                              (rv.get("min_speed") is not None and rv["min_speed"] <= cfg["stopped_mps"])):
+            how = _stopped({**rv, "entered_at": rv["entered_at"], "last_inside_at": _iso(t)}, cfg)
+            if rec["status"] == "passed" and how:
                 rec["status"] = "visited"
                 out.append(_decision("stop_upgraded", s, t, f"stopped at {_name(s)} on a later pass — now visited",
-                                     distance_m=_r1(d), was="passed", now="visited", dwell_s=_r1(dwell)))
+                                     distance_m=_r1(d), was="passed", now="visited", dwell_s=_r1(dwell),
+                                     stand_s=_r1(rv.get("stand_s")), how=how))
                 out.append(_visit(s, "visited", rec, rv["entered_at"], _iso(t)))
             return out
         state["revisit"] = None
@@ -439,7 +628,8 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict) 
         d = haversine_m(p["lat"], p["lng"], s["lat"], s["lng"])
         if d > R:
             continue
-        state["revisit"] = {"stop_id": s["id"], "entered_at": _iso(t), "min_speed": speed}
+        state["revisit"] = {"stop_id": s["id"], "entered_at": _iso(t), "min_speed": speed,
+                            "stand_s": 0.0, "stand_run": 0.0, "stand_n": 0, "speedless": False, "max_speed": None}
         if rec["status"] == "skipped":
             rec["status"] = "passed"
             rec["closest_m"] = d if rec["closest_m"] is None else min(rec["closest_m"], d)

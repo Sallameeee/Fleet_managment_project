@@ -119,10 +119,20 @@ def main():
     G.append(gate("low_accuracy_spike", [A, ("drive", g.offset(A, 0, 300), 30), ("spike", 400, 900.0), ("drive", g.offset(A, 0, 600), 30)], seed=8))
     G.append(gate("before_start", [g.offset(A, 0, 0), ("drive", g.offset(A, 0, 300), 30)], seed=9,
                   started_at=(T0 + timedelta(minutes=10)).isoformat()))
+    # PIPELINE: every scenario of tests/scenarios.py, raw noisy fixes through the
+    # gate AND the progression (the app: GpsGate -> stepProgress; the server:
+    # gps_filter -> stop_progress). Decisions must match one for one.
+    import scenarios as scn
+    vec["pipeline"] = []
+    for sc in scn.SCENARIOS:
+        r = scn.run(sc)
+        vec["pipeline"].append({"name": sc["id"], "cfg": sc.get("cfg") or {}, "stops": r["stops"], "fixes": r["fixes"],
+                                "expect": {"decisions": [[d["type"], d.get("stop_id"), d.get("status")] for d in r["decisions"]],
+                                           "statuses": r["statuses"]}})
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(vec, f, ensure_ascii=False)
-    print(f"wrote {OUT}: {len(P)} progression + {len(G)} gate vectors")
+    print(f"wrote {OUT}: {len(P)} progression + {len(G)} gate + {len(vec['pipeline'])} pipeline vectors")
 
 
 if __name__ == "__main__":
