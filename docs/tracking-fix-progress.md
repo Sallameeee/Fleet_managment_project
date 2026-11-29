@@ -287,3 +287,25 @@ Owner review → PR to main → apply 048 → merge → verify (see final report
   session2 fixtures (qa/out/session2_fixtures.json), qa_mgr_u manage_settings, qa_ Student s drop-off.
 
 ## Part 5 — smart driver algorithms (branch feat/smart-driver-algorithms, NOT merged/deployed)
+Full write-up: **docs/algorithms-report.md**. Status 2026-11-29 ~06:50 UTC:
+- Commits on the branch (pushed to origin): cf0222f (stand-time rule, stale-fix guard, confidence, 42-scenario
+  catalog), 4f7a5bd (replay-driven fixes: stale-repeat credit, stood-near), 955ee07 (anomalies gps_lost /
+  trip_not_started / off_route notify, app_event_text, Edit Logs notify), db3f2e2 (report), 111cf11 (stop_config
+  inside every progress summary).
+- Tests: backend 91 pass (`venv/Scripts/python.exe -m unittest discover -s tests`); Dart parity 60/60
+  (`cd shared/dart && dart run test/vectors_test.dart`); scenarios `python tests/scenarios.py --before`,
+  robustness `--seeds 25`; real trips `python qa/replay_trips.py` (READ-ONLY).
+- Migration 050 written, NOT applied. Dashboard Edit Logs got a "Notify admin" checkbox (tsc clean).
+- RouteMind-app: branch feat/smart-driver-algorithms (from main dc8ba6f) in a worktree at
+  scratchpad/app-p5: vendored stop_progress.dart + vectors.json copied, StopTracker.setStopConfig, pipeline
+  vector tests. Run `flutter test` there, commit, push the branch (no merge).
+- GOTCHA: the first release build froze inside R8 (gradle daemon 17324 became an unkillable zombie that still
+  holds android/.gradle/9.1.0/checksums/checksums.lock → `flutter build apk` times out on that lock until a
+  reboot). Workaround: `android\gradlew.bat assembleRelease --project-cache-dir <scratch>\gradle-pcache
+  -PskipDependencyChecks=true` with JAVA_HOME=G:\android\jbr; APK in build/app/outputs/apk/release/.
+- CLEANUP DONE 06:44 UTC (`QA_LEDGER=session2_fixtures.json python qa/cleanup_ledger.py --apply`, new targeted
+  script — never touches other qa_ fixtures): trips 58e195db 819fe8d6 a5829d7d 91bb4b5e e4f2fe3c (+pings,
+  alerts, stop events/visits, heartbeats, trip_events, notifications), 8 assignments, qa_Route s/u, 4 qa_BUS,
+  qa_ Student s/u, 10 qa_ users (profiles + auth). Non-qa counts identical before/after; trips 49 -> 44.
+  Evidence (trip_check summaries) saved first in qa/out/evidence/. Ledger renamed session2_fixtures.cleaned.json.
+  Kept: older qa_ fixtures in the same orgs (qa_as_*, qa_lr_*, qa_E2E trips) — not created this session.

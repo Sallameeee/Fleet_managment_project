@@ -70,7 +70,7 @@ Other changes:
   from X without stopping (fastest 29 km/h, stood 0 s)", "left X after 83 s (stood 77 s, high confidence)",
   "arrived near X: stood 180 s about 86 m from the pin, then drove past it (low confidence)".
 * **Every threshold configurable** per org (`organizations.log_settings.stop_progress`), each clamped to safe
-  bounds (`stop_progress.BOUNDS`, 17 keys), and sent to the app (`GET /trips/{id}/progress` -> `stop_config`).
+  bounds (`stop_progress.BOUNDS`, 17 keys), and sent to the app inside every progress summary (`progress.stop_config` on each ping upload and on `GET /trips/{id}/progress`); the app adopts it (`StopTracker.setStopConfig`), falling back to `arrive_radius_m` from older servers.
   The pass radius follows the arrive radius unless set explicitly. No admin UI for these yet (JSON only).
 * Nothing removed: GPS-gap jump, lookahead, exit hysteresis, near-stop, revisit/upgrade, never-downgrade merge,
   depot-loop guard, School/University separation all kept and still covered by the original 18 vectors
