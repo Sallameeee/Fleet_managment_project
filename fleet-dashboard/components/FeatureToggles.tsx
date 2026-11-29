@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getFeatureCatalog, type FeatureCatalog } from "@/lib/api";
+import Icon from "@/components/Icon";
 
 /** Super-admin feature toggles for an org, strictly scoped to the chosen module
  * (school/university feature sets never mix). Core features are shown LOCKED ON;
@@ -52,7 +53,7 @@ export default function FeatureToggles({
         <div className="flex flex-wrap gap-1.5">
           {cat.core.map((f) => (
             <span key={f.key} className="inline-flex items-center gap-1 rounded-full border border-ink-700 bg-ink-850 px-2.5 py-1 text-xs text-slate-400">
-              <span aria-hidden>🔒</span> {f.label}
+              <Icon name="lock" /> {f.label}
             </span>
           ))}
         </div>

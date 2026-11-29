@@ -18,6 +18,7 @@ import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import { fmt, timeAgo } from "@/components/PhoneReadiness";
+import Icon from "@/components/Icon";
 
 const ANDROID: Record<number, string> = {
   21: "5.0", 22: "5.1", 23: "6", 24: "7.0", 25: "7.1", 26: "8.0", 27: "8.1", 28: "9", 29: "10",
@@ -170,7 +171,7 @@ function ReleaseNode({ r, live, lang, onAct, onDelete }: {
         {notes.length > 0 && (
           <ul className="mt-3 space-y-1 text-sm text-slate-300" dir={lang === "ar" && r.notes_ar ? "rtl" : "ltr"}>
             {notes.slice(0, 4).map((n, i) => (
-              <li key={i} className="flex gap-2"><span className="text-brand-sage" aria-hidden>✓</span>{n}</li>
+              <li key={i} className="flex gap-2"><Icon name="check" className="mt-0.5 text-brand-sage" />{n}</li>
             ))}
           </ul>
         )}

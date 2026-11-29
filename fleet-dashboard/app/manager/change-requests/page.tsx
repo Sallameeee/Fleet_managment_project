@@ -13,6 +13,7 @@ import { useIsSchool } from "@/lib/module";
 import { useToast } from "@/lib/toast";
 import { useFocusHighlight } from "@/lib/useFocusHighlight";
 import Modal from "@/components/Modal";
+import Icon from "@/components/Icon";
 
 type Filter = "pending" | "approved" | "rejected" | "all";
 const FILTERS: Filter[] = ["pending", "approved", "rejected", "all"];
@@ -241,7 +242,7 @@ function BusPanel({ title, bus, tone }: { title: string; bus: ChangeRequestBus |
     <div className="rounded-lg border border-ink-700 bg-ink-850 p-3">
       <div className="flex items-center justify-between">
         <span className="text-sm font-semibold text-white">{bus.route_name ?? "—"}</span>
-        {bus.vehicle_bus_number ? <span className="text-xs text-slate-400">🚌 {bus.vehicle_bus_number}</span> : null}
+        {bus.vehicle_bus_number ? <span className="inline-flex items-center gap-1 text-xs text-slate-400"><Icon name="bus" />{bus.vehicle_bus_number}</span> : null}
       </div>
       <p className="mt-0.5 text-xs uppercase tracking-wide text-slate-500">{title}</p>
 
@@ -259,7 +260,7 @@ function BusPanel({ title, bus, tone }: { title: string; bus: ChangeRequestBus |
           <span className="text-slate-500">{t("cr.noCapacity")}</span>
         ) : bus.would_exceed ? (
           <span className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-0.5 font-semibold text-red-300">
-            ⚠ {t("cr.full")} ({bus.count_after}/{bus.capacity})
+            <Icon name="warning" className="me-1" />{t("cr.full")} ({bus.count_after}/{bus.capacity})
           </span>
         ) : (
           <span className="text-slate-400">

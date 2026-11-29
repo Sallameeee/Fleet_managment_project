@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import FeatureToggles from "@/components/FeatureToggles";
+import Icon from "@/components/Icon";
 
 /** A titled card that visually separates one section of the org form. */
 export function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -61,7 +62,7 @@ export function ModuleFeaturesSection({
         </label>
         {moduleChanged ? (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-            ⚠ {t("orgs.moduleChangedReset")}
+            <Icon name="warning" className="me-1" />{t("orgs.moduleChangedReset")}
           </div>
         ) : (
           <p className="text-xs text-slate-500">{t("orgs.moduleResetHint")}</p>

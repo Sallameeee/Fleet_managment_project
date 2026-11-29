@@ -13,6 +13,7 @@
 // and the shared palette).
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import Icon from "@/components/Icon";
 
 type Variant = "success" | "error" | "info";
 
@@ -85,7 +86,7 @@ function ToastCard({ toast, onClose }: { toast: ToastItemData; onClose: () => vo
     error: "border-red-500/50 bg-red-500/15 text-red-300",
     info: "border-ink-700 bg-ink-900/95 text-slate-200",
   };
-  const icon: Record<Variant, string> = { success: "✓", error: "✕", info: "ℹ" };
+  const icon: Record<Variant, "check" | "warning" | "info"> = { success: "check", error: "warning", info: "info" };
   return (
     <div
       role="status"
@@ -95,7 +96,7 @@ function ToastCard({ toast, onClose }: { toast: ToastItemData; onClose: () => vo
         styles[toast.variant]
       }
     >
-      <span className="mt-0.5 shrink-0 font-bold" aria-hidden>{icon[toast.variant]}</span>
+      <Icon name={icon[toast.variant]} className="mt-0.5" />
       <span className="min-w-0 flex-1 break-words">{toast.message}</span>
       <button onClick={onClose} className="shrink-0 text-current opacity-60 hover:opacity-100" aria-label="Dismiss">✕</button>
     </div>

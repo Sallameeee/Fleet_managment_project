@@ -5,6 +5,7 @@ import { getSchoolDirectory, getDriverLogs, type DirectoryPerson, type LogEvent 
 import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
 import EventList from "@/components/EventList";
+import Icon from "@/components/Icon";
 
 export default function ManagerDirectoryPage() {
   const { t } = useT();
@@ -119,7 +120,7 @@ function PersonCard({ p, withEvents = false }: { p: DirectoryPerson; withEvents?
           <div className="truncate font-semibold text-white">{p.name ?? "—"}</div>
           <div className="truncate text-xs text-slate-400">
             {route}
-            {p.vehicle_bus_number ? ` · 🚌 ${p.vehicle_bus_number}` : ""}
+            {p.vehicle_bus_number ? <span className="ms-1 inline-flex items-center gap-1">· <Icon name="bus" />{p.vehicle_bus_number}</span> : null}
           </div>
         </div>
       </div>

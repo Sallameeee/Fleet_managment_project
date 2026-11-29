@@ -23,6 +23,7 @@ import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
+import Icon from "@/components/Icon";
 
 // FRESH student bulk import with the CURRENT fields (parent email = login).
 const STUDENT_COLUMNS = [
@@ -314,7 +315,7 @@ export default function ManagerPassengersPage() {
                 <p className="mt-1 text-xs text-slate-300">{t("pax.loginNote")}</p>
                 <div className="mt-2 select-all font-mono text-base text-white">{created.email}</div>
                 <div className="mt-1 text-sm">{t("pax.tempPassword")}: <span className="select-all font-mono text-white">{created.default_password}</span></div>
-                <div className="mt-1 text-xs text-amber-300">⚠ {t("pax.mustChange")}</div>
+                <div className="mt-1 text-xs text-amber-300"><Icon name="warning" className="me-1" />{t("pax.mustChange")}</div>
               </div>
             )}
             <div className="flex justify-end gap-2">

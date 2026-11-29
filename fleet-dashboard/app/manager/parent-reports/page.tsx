@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
 import { useToast } from "@/lib/toast";
 import { useFocusHighlight } from "@/lib/useFocusHighlight";
+import Icon from "@/components/Icon";
 
 type Filter = "open" | "resolved" | "all";
 const FILTERS: Filter[] = ["open", "resolved", "all"];
@@ -109,12 +110,12 @@ export default function ManagerParentReportsPage() {
                   <h2 className="text-lg font-semibold text-white">{r.parent_name ?? "—"}</h2>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
                     {r.parent_phone ? (
-                      <a href={`tel:${r.parent_phone}`} className="font-medium text-brand-sage hover:underline">📞 {r.parent_phone}</a>
+                      <a href={`tel:${r.parent_phone}`} className="inline-flex items-center gap-1 font-medium text-brand-sage hover:underline" dir="ltr"><Icon name="phone" />{r.parent_phone}</a>
                     ) : (
-                      <span className="text-slate-600">📞 {t("prep.noPhone")}</span>
+                      <span className="inline-flex items-center gap-1 text-slate-600"><Icon name="phone" />{t("prep.noPhone")}</span>
                     )}
                     {r.parent_email && (
-                      <a href={`mailto:${r.parent_email}`} className="truncate text-slate-400 hover:text-brand-sage">✉ {r.parent_email}</a>
+                      <a href={`mailto:${r.parent_email}`} className="inline-flex min-w-0 items-center gap-1 truncate text-slate-400 hover:text-brand-sage"><Icon name="mail" />{r.parent_email}</a>
                     )}
                   </div>
                   {/* About a specific child → child name + the route they ride. */}
@@ -122,7 +123,7 @@ export default function ManagerParentReportsPage() {
                     <div className="mt-1.5 inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1 text-xs text-slate-300">
                       <span>{t("prep.about")} <span className="font-semibold text-white">{r.student_name}</span></span>
                       <span className="text-slate-600">·</span>
-                      <span>🚌 {t("prep.route")}: <span className="text-slate-200">{r.student_route_name ?? t("parents.noRoute")}</span></span>
+                      <span className="inline-flex items-center gap-1"><Icon name="bus" />{t("prep.route")}: <span className="text-slate-200">{r.student_route_name ?? t("parents.noRoute")}</span></span>
                     </div>
                   )}
                 </div>

@@ -148,7 +148,7 @@ def ar_minutes(n: int) -> str:
     if n == 2:
         return "دقيقتين"
     if 3 <= n <= 10:
-        return f"{ar_num(n)} دقايق"
+        return f"{ar_num(n)} دقائق"
     return f"{ar_num(n)} دقيقة"
 
 
@@ -186,13 +186,13 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
     at_en = f" at {place}" if place else ""
     at_ar = f" عند {place}" if place else ""
     if type_ == "trip_started":
-        return (f"Trip started {fmt_time_en(t)}{at_en}", f"الرحلة بدأت {fmt_time_ar(t)}{at_ar}")
+        return (f"Trip started {fmt_time_en(t)}{at_en}", f"بدأت الرحلة {fmt_time_ar(t)}{at_ar}")
     if type_ == "connection_lost":
         near_en = f" near {place}" if place else ""
         near_ar = f" قرب {place}" if place else ""
         alive = p.get("app_alive")
         tail_en = " — app still alive, GPS not reporting" if alive else ""
-        tail_ar = " — التطبيق شغّال لكن الـGPS لا يرسل" if alive else ""
+        tail_ar = " — التطبيق يعمل لكن الموقع لا يُرسَل" if alive else ""
         return (f"Connection lost {fmt_time_en(t)} (last known fix{near_en}){tail_en}",
                 f"انقطع الاتصال {fmt_time_ar(t)} (آخر موقع معروف{near_ar}){tail_ar}")
     if type_ == "connection_restored":

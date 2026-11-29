@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getBusesToday, type BusToday } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
+import Icon from "@/components/Icon";
 
 // Poll so a manager watching this page sees approved changes / trip starts appear.
 const POLL_MS = 20000;
@@ -121,7 +122,7 @@ export default function ManagerBusesTodayPage() {
                   <StatusPill status={b.trip_status} />
                 </div>
                 <div className="flex items-center gap-4 text-xs text-slate-400">
-                  {b.vehicle_bus_number && <span>🚌 {b.vehicle_bus_number}</span>}
+                  {b.vehicle_bus_number && <span className="inline-flex items-center gap-1"><Icon name="bus" />{b.vehicle_bus_number}</span>}
                   <span>{b.supervisor_name || t("busesToday.noSupervisor")}</span>
                   <span className="font-semibold text-slate-200">{b.onboard_count} {t("busesToday.onboard")}</span>
                 </div>
@@ -146,7 +147,7 @@ export default function ManagerBusesTodayPage() {
                           </div>
                           <div className="text-[11px] text-slate-500">
                             {s.class_name || s.grade ? `${s.class_name ?? ""}${s.class_name && s.grade ? " · " : ""}${s.grade ?? ""}` : ""}
-                            {s.drop_off_stop ? `${s.class_name || s.grade ? " · " : ""}📍 ${s.drop_off_stop}` : ""}
+                            {s.drop_off_stop ? <span className="ms-1 inline-flex items-center gap-0.5">{s.class_name || s.grade ? "· " : ""}<Icon name="pin" />{s.drop_off_stop}</span> : null}
                           </div>
                         </div>
                       </div>

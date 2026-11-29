@@ -14,6 +14,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
+import Icon from "@/components/Icon";
 
 type Scope = "all" | "student";
 type Fmt = "xlsx" | "pdf";
@@ -181,7 +182,7 @@ export default function ManagerAttendancePage() {
                   onClick={() => toggle(c.key)}
                   className={"rounded-full border px-3 py-1.5 text-sm transition-colors " + (on ? "border-brand bg-brand/15 text-brand-sage" : "border-ink-700 text-slate-400 hover:text-white")}
                 >
-                  {on ? "✓ " : ""}{c.label}
+                  {on ? <Icon name="check" className="me-1" /> : null}{c.label}
                 </button>
               );
             })}

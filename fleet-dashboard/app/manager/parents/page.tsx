@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { listParents, type ManagerParent, type ParentChild } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
+import Icon from "@/components/Icon";
 
 export default function ManagerParentsPage() {
   const { t } = useT();
@@ -99,10 +100,10 @@ function ParentCard({ p }: { p: ManagerParent }) {
           <div className="truncate text-lg font-semibold text-white">{p.name ?? "—"}</div>
           <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-400">
             {p.email && (
-              <a href={`mailto:${p.email}`} className="truncate hover:text-brand-sage">✉ {p.email}</a>
+              <a href={`mailto:${p.email}`} className="inline-flex min-w-0 items-center gap-1 truncate hover:text-brand-sage"><Icon name="mail" />{p.email}</a>
             )}
             {p.phone && (
-              <a href={`tel:${p.phone}`} className="hover:text-brand-sage">📞 {p.phone}</a>
+              <a href={`tel:${p.phone}`} className="inline-flex items-center gap-1 hover:text-brand-sage" dir="ltr"><Icon name="phone" />{p.phone}</a>
             )}
           </div>
         </div>
@@ -134,11 +135,11 @@ function ChildRow({ c }: { c: ParentChild }) {
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
         <span className="inline-flex items-center gap-1">
-          🚌 {c.route_name ?? <span className="text-slate-600">{t("common.notDefined")}</span>}
+          <Icon name="bus" />{c.route_name ?? <span className="text-slate-600">{t("common.notDefined")}</span>}
         </span>
         <span className="text-slate-600">·</span>
         <span className="inline-flex items-center gap-1">
-          🏁 {c.drop_off_stop ?? <span className="text-slate-600">{t("parents.noDropOff")}</span>}
+          <Icon name="flag" />{c.drop_off_stop ?? <span className="text-slate-600">{t("parents.noDropOff")}</span>}
         </span>
       </div>
     </div>

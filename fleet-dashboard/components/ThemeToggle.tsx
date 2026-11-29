@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Icon from "@/components/Icon";
+import { useT } from "@/lib/i18n";
 
 // Global theme toggle: flips the `light` class on <html>, persisted in
 // localStorage. Default is dark. Applies to the WHOLE app (manager + super-admin).
 export default function ThemeToggle() {
+  const { t } = useT();
   const [light, setLight] = useState(false);
 
   useEffect(() => {
@@ -25,10 +28,10 @@ export default function ThemeToggle() {
   return (
     <button
       onClick={toggle}
-      title="Toggle light / dark"
+      title={t("theme.toggle")}
       className="rounded-lg border border-ink-700 px-2.5 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white"
     >
-      {light ? "☀ Light" : "🌙 Dark"}
+      <span className="inline-flex items-center gap-1.5"><Icon name={light ? "sun" : "moon"} />{t(light ? "theme.light" : "theme.dark")}</span>
     </button>
   );
 }
