@@ -67,7 +67,7 @@ DEFAULTS = {
     # qualifies — it used to count as a visit after 20 s inside the radius.
     "stand_mps": 0.8,
     "min_stand_s": 5.0,
-    "long_inside_s": 60.0,    # no progress inside the radius over this long = stopped,
+    "long_inside_s": 45.0,    # no progress inside the radius over this long = stopped,
                               # whatever the phone says the speed is (bogus Doppler speed)
     "lookahead": 2,
     "max_interp_gap_s": 60.0,
@@ -175,7 +175,7 @@ def _rec(state: dict, stop: dict) -> dict:
     return state["stops"].setdefault(stop["id"], {
         "status": None, "closest_m": None, "closest_at": None, "entered_at": None,
         "last_inside_at": None, "min_speed": None, "arrived": False, "decided_at": None,
-        "near_since": None, "near_dwell_s": 0.0, "near_m": None,
+        "near_since": None, "near_dwell_s": 0.0, "near_m": None, "near_stand_since": None, "near_stand_s": 0.0, "near_stand_m": None,
         "stand_s": 0.0, "stand_run": 0.0, "stand_n": 0, "speedless": False, "max_speed": None, "how": None, "win": None, "still_s": 0.0})
 
 
@@ -228,6 +228,16 @@ def _close_stop(state: dict, stops: list, i: int, at: datetime, cfg: dict, why: 
                              f"arrived near {_name(s)}: waited {mins:.1f} min about {round(rec['near_m'] or closest or 0)} m "
                              f"from the stop pin (pin may be misplaced; low confidence)",
                              near=True, near_dwell_s=_r1(rec["near_dwell_s"]), near_m=_r1(rec.get("near_m")),
+                             closest_m=_r1(closest), reason=why, how="near", confidence="low"))
+        out.append(_visit(s, "visited", rec, rec.get("closest_at") or _iso(at)))
+    elif (rec.get("near_stand_s") or 0) >= cfg["near_dwell_s"]:
+        rec["status"] = "visited"
+        rec["how"] = "near"
+        rec["confidence"] = "low"
+        out.append(_decision("stop_arrived", s, at,
+                             f"arrived near {_name(s)}: stood {round(rec['near_stand_s'])} s about "
+                             f"{round(rec.get('near_stand_m') or 0)} m from the pin, then drove past it (low confidence)",
+                             near=True, near_stand_s=_r1(rec["near_stand_s"]), near_m=_r1(rec.get("near_stand_m")),
                              closest_m=_r1(closest), reason=why, how="near", confidence="low"))
         out.append(_visit(s, "visited", rec, rec.get("closest_at") or _iso(at)))
     elif closest is not None and closest <= cfg["pass_radius_m"]:
@@ -392,9 +402,12 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             state["stale_run"] = {"since": prev["t"], "lat": p["lat"], "lng": p["lng"]}
     elif run is not None:
         state["stale_run"] = None
-        run_s = (t - _parse(run["since"])).total_seconds()
+        # The repeats cover [since, last repeat]; the bus may have pulled away
+        # only in the last interval (up to ~15 m/s), so: still during the run
+        # (<= 2 x stand_mps on average) plus a normal departure since.
+        run_s = (_parse(prev["t"]) - _parse(run["since"])).total_seconds()
         moved = haversine_m(run["lat"], run["lng"], p["lat"], p["lng"])
-        if run_s > 0 and moved / run_s <= 2 * cfg["stand_mps"]:
+        if run_s > 0 and moved <= 2 * cfg["stand_mps"] * run_s + 15.0 * min(dt, cfg["max_interp_gap_s"]):
             credit = run_s
         else:
             k0 = state["k"]
@@ -403,7 +416,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
                                  f"GPS repeated one position for {round(run_s)} s while the bus moved {round(moved)} m "
                                  f"(~{round(moved / max(run_s, 1.0) * 3.6)} km/h): not counted as standing still",
                                  repeat_s=_r1(run_s), moved_m=_r1(moved)))
-    stand = (prev_speed, dt, device_speed)
+    stand = (prev_speed, dt, device_speed, stale, credit)
     if speed is not None:
         ema = state.get("speed_ema")
         state["speed_ema"] = speed if ema is None else 0.7 * ema + 0.3 * speed
@@ -442,6 +455,9 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             rec["stand_run"] = (rec.get("stand_run") or 0.0) + credit
             rec["stand_n"] = (rec.get("stand_n") or 0) + 2
             rec["stand_s"] = max(rec.get("stand_s") or 0.0, rec["stand_run"])
+            how = _stopped(rec, cfg)
+            if how:  # decided now, even if this fresh fix is already leaving the radius
+                out += _arrive(stops[k], rec, t, end_d[k], how, cfg)
         # Stops close together: already inside the NEXT stop's radius and nearer
         # to it — and MOVING (a standing bus whose GPS noise leans toward the next
         # pin is still at this stop).
@@ -551,6 +567,19 @@ def _track_near(rec: dict, d: float, t: datetime, speed, cfg: dict) -> None:
         rec["near_dwell_s"] = max(rec.get("near_dwell_s") or 0.0, dwell)
     else:
         rec["near_since"] = None
+    # STOOD NEAR (Part 5): a real stand (<= stand_mps) within two radii of the
+    # pin. A bus that waited just before the pin and then rolled through it is
+    # still a visit (low confidence); a crawl past never stands.
+    R = cfg["arrive_radius_m"]
+    if d <= 2 * R and speed is not None and speed <= cfg["stand_mps"]:
+        if rec.get("near_stand_since") is None:
+            rec["near_stand_since"] = _iso(t)
+            rec["near_stand_m"] = d
+        else:
+            rec["near_stand_m"] = min(rec.get("near_stand_m") or d, d)
+        rec["near_stand_s"] = max(rec.get("near_stand_s") or 0.0, (t - _parse(rec["near_stand_since"])).total_seconds())
+    else:
+        rec["near_stand_since"] = None
 
 
 def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> list:
@@ -584,7 +613,7 @@ def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg:
     rec["still_s"] = 0.0
     out = [_decision("stop_entered", s, at, f"entered {_name(s)} radius ({round(d)} m)",
                      distance_m=_r1(d), radius_m=cfg["arrive_radius_m"], speed_mps=_r1(speed))]
-    prev_speed, dt, device_speed = stand
+    prev_speed, dt, device_speed = stand[:3]
     _track_stand(rec, prev_speed, speed, dt, device_speed, cfg, state.get("last_fix"), at)
     how = _stopped(rec, cfg)
     if how:
@@ -607,11 +636,17 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, 
         if d <= R + cfg["exit_hysteresis_m"]:
             if speed is not None:
                 rv["min_speed"] = speed if rv.get("min_speed") is None else min(rv["min_speed"], speed)
-            prev_speed, dt, device_speed = stand
-            if d <= R:
-                _track_stand(rv, prev_speed, speed, dt, device_speed, cfg)
+            prev_speed, dt, device_speed = stand[:3]
+            stale = len(stand) > 3 and stand[3]
+            credit = stand[4] if len(stand) > 4 else None
+            if d <= R and not stale:
+                _track_stand(rv, prev_speed, speed, dt, device_speed, cfg, p, t)
+            if credit:
+                rv["stand_run"] = (rv.get("stand_run") or 0.0) + credit
+                rv["stand_n"] = (rv.get("stand_n") or 0) + 2
+                rv["stand_s"] = max(rv.get("stand_s") or 0.0, rv["stand_run"])
             dwell = (t - _parse(rv["entered_at"])).total_seconds()
-            how = _stopped({**rv, "entered_at": rv["entered_at"], "last_inside_at": _iso(t)}, cfg)
+            how = None if stale else _stopped({**rv, "entered_at": rv["entered_at"], "last_inside_at": _iso(t)}, cfg)
             if rec["status"] == "passed" and how:
                 rec["status"] = "visited"
                 out.append(_decision("stop_upgraded", s, t, f"stopped at {_name(s)} on a later pass — now visited",
@@ -629,7 +664,8 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, 
         if d > R:
             continue
         state["revisit"] = {"stop_id": s["id"], "entered_at": _iso(t), "min_speed": speed,
-                            "stand_s": 0.0, "stand_run": 0.0, "stand_n": 0, "speedless": False, "max_speed": None}
+                            "stand_s": 0.0, "stand_run": 0.0, "stand_n": 0, "speedless": False, "max_speed": None,
+                            "win": None, "still_s": 0.0}
         if rec["status"] == "skipped":
             rec["status"] = "passed"
             rec["closest_m"] = d if rec["closest_m"] is None else min(rec["closest_m"], d)
