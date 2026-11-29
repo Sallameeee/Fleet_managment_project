@@ -981,7 +981,7 @@ export const dict: Record<string, { en: string; ar: string }> = {
   "today.callDriver": { en: "Call driver", ar: "الاتصال بالسائق" },
   "today.viewTrip": { en: "View trip", ar: "عرض الرحلة" },
   "today.details": { en: "Details", ar: "التفاصيل" },
-  "today.stops": { en: "stops", ar: "محطات" },
+  "today.stopsOf": { en: "{done} of {total} stops", ar: "{done} من {total} محطات" },
   "today.progress": { en: "Trip progress", ar: "تقدم الرحلة" },
   "today.phoneNotReady": { en: "Phone not ready", ar: "الهاتف غير جاهز" },
   "today.phoneNotReadyHelp": { en: "The driver's last phone check found a setting that stops tracking.", ar: "وجد آخر فحص لهاتف السائق إعدادًا يمنع تتبع الرحلة." },

@@ -14,6 +14,7 @@ import {
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import Icon from "@/components/Icon";
+import { fmt } from "@/components/PhoneReadiness";
 
 // Same cadence as the other live pages (Buses today): a manager glancing at the
 // screen sees a trip start, finish or need attention within ~20 s.
@@ -50,8 +51,10 @@ function fmtNum(n: number, lang: string): string {
 /** "Bus 14, driver Ahmed Ali" — one plain line, nothing technical. */
 function who(r: TodayRow, t: (k: string) => string): string {
   const parts: string[] = [];
-  if (r.bus_number) parts.push(`${t("today.bus")} ${r.bus_number}`);
-  if (r.driver_name) parts.push(`${t("today.driver")} ${r.driver_name}`);
+  // U+2068/U+2069 isolate each name: an Arabic name in an English line (and the
+  // other way round) keeps its own direction.
+  if (r.bus_number) parts.push(`${t("today.bus")} ⁨${r.bus_number}⁩`);
+  if (r.driver_name) parts.push(`${t("today.driver")} ⁨${r.driver_name}⁩`);
   return parts.join(t("today.comma"));
 }
 
@@ -226,9 +229,11 @@ function Empty({ t }: { t: (k: string) => string }) {
 
 function Title({ r }: { r: TodayRow }) {
   return (
-    <p className="text-[0.95rem] font-semibold text-white">
-      {r.route_name ?? "—"}
-      {r.shift_label && <span className="ms-2 text-sm font-normal text-slate-500">{r.shift_label}</span>}
+    // Separate flex items: each name keeps its own direction (Arabic names in the
+    // English UI and the other way round never run into each other).
+    <p className="flex flex-wrap items-baseline gap-x-2 text-[0.95rem] font-semibold text-white">
+      <bdi>{r.route_name ?? "—"}</bdi>
+      {r.shift_label && <bdi className="text-sm font-normal text-slate-500">{r.shift_label}</bdi>}
     </p>
   );
 }
@@ -261,11 +266,14 @@ function Actions({ r, t, canDebug, primary }: { r: TodayRow; t: (k: string) => s
 }
 
 function AttentionRow({ r, text, t, canDebug }: { r: TodayRow; text: string; t: (k: string) => string; canDebug: boolean }) {
-  const rule = r.tone === "red" ? "border-s-red-500" : "border-s-amber-500";
+  // The tone rule is its own element: the list's divide-* border colour would
+  // override a border-inline-start colour on every row after the first.
+  const rule = r.tone === "red" ? "bg-red-500" : "bg-amber-500";
   const textTone = r.tone === "red" ? "text-red-300" : "text-amber-300";
   const callFirst = !r.trip_id || r.problem === "no_location" || r.problem === "moved_without_start";
   return (
-    <li className={`border-s-[3px] ${rule} px-4 py-4 sm:px-5`}>
+    <li className="relative px-4 py-4 sm:px-5">
+      <span aria-hidden className={`absolute inset-y-0 start-0 w-[3px] ${rule}`} />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <Title r={r} />
@@ -303,7 +311,7 @@ function RunningRow({ r, text, t, lang, canDebug }: { r: TodayRow; text: string;
                 <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
               </div>
               <span className="shrink-0 text-xs tabular-nums text-slate-500">
-                {fmtNum(r.stops_done ?? 0, lang)} / {fmtNum(total, lang)} {t("today.stops")}
+                {fmt(t("today.stopsOf"), { done: fmtNum(r.stops_done ?? 0, lang), total: fmtNum(total, lang) })}
               </span>
             </div>
           )}
@@ -324,18 +332,18 @@ function ScheduledRow({ r, text, t, lang }: { r: TodayRow; text: string; t: (k: 
         {r.start_at ? fmtTime(r.start_at, lang) : "—"}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-slate-200">
-          {r.route_name ?? "—"}
-          {r.shift_label && <span className="ms-2 font-normal text-slate-500">{r.shift_label}</span>}
+        <p className="flex min-w-0 items-baseline gap-x-2 text-sm font-medium text-slate-200">
+          <bdi className="truncate">{r.route_name ?? "—"}</bdi>
+          {r.shift_label && <bdi className="truncate font-normal text-slate-500">{r.shift_label}</bdi>}
         </p>
         <p className="truncate text-xs text-slate-500">{r.start_at ? who(r, t) : text}</p>
+        {r.phone_not_ready && (
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-amber-300" title={t("today.phoneNotReadyHelp")}>
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden />
+            {t("today.phoneNotReady")}
+          </p>
+        )}
       </div>
-      {r.phone_not_ready && (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-amber-300" title={t("today.phoneNotReadyHelp")}>
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden />
-          {t("today.phoneNotReady")}
-        </span>
-      )}
       {r.phone_not_ready && tel && (
         <a href={tel} className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand" aria-label={t("today.callDriver")}>
           <Icon name="phone" size={15} />
@@ -349,9 +357,9 @@ function CompletedRow({ r, text, t, canDebug }: { r: TodayRow; text: string; t: 
   return (
     <li className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-slate-300">
-          <span className="font-medium text-slate-200">{r.route_name ?? "—"}</span>
-          {r.bus_number && <span className="ms-2 text-slate-500">{t("today.bus")} {r.bus_number}</span>}
+        <p className="flex min-w-0 items-baseline gap-x-2 text-sm text-slate-300">
+          <bdi className="truncate font-medium text-slate-200">{r.route_name ?? "—"}</bdi>
+          {r.bus_number && <span className="shrink-0 text-slate-500">{t("today.bus")} <bdi>{r.bus_number}</bdi></span>}
         </p>
         <p className={`text-xs ${r.punctuality === "late" ? "text-amber-300" : "text-slate-500"}`}>{text}</p>
       </div>

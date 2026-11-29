@@ -44,6 +44,13 @@ READY_ITEM_TEXT = {
 }
 
 
+def _n(name) -> str:
+    """A place name inside a sentence, wrapped in Unicode direction isolates
+    (FSI ... PDI): an Arabic stop name in an English sentence, or a Latin one in
+    an Arabic sentence, keeps its own direction and never flips its digits."""
+    return f"⁨{name}⁩"
+
+
 def _mins(a: datetime, b: datetime) -> int:
     return max(0, int((a - b).total_seconds() // 60))
 
@@ -106,13 +113,13 @@ def classify(*, now: datetime, start: Optional[datetime], end: Optional[datetime
         if nxt and nxt.get("name"):
             eta = nxt.get("eta_s")
             if nxt.get("at_stop"):
-                en, ar = f"At {nxt['name']}.", f"في محطة {nxt['name']}."
+                en, ar = f"At {_n(nxt['name'])}.", f"في محطة {_n(nxt['name'])}."
             elif eta is not None:
                 m = max(1, int(round(float(eta) / 60)))
-                en, ar = (f"Next stop: {nxt['name']}, in about {en_minutes(m)}.",
-                          f"المحطة التالية: {nxt['name']}، بعد حوالي {ar_minutes(m)}.")
+                en, ar = (f"Next stop: {_n(nxt['name'])}, in about {en_minutes(m)}.",
+                          f"المحطة التالية: {_n(nxt['name'])}، بعد حوالي {ar_minutes(m)}.")
             else:
-                en, ar = f"Next stop: {nxt['name']}.", f"المحطة التالية: {nxt['name']}."
+                en, ar = f"Next stop: {_n(nxt['name'])}.", f"المحطة التالية: {_n(nxt['name'])}."
         elif total and decided >= total:
             en, ar = "All stops completed.", "اكتملت جميع المحطات."
         else:
