@@ -23,6 +23,7 @@ import gps_filter
 import live_status
 import anomalies
 import app_event_text
+import auto_trip
 import progress_runtime
 import trip_events
 import notifications_logic as notify
@@ -136,6 +137,23 @@ class TripStart(BaseModel):
     # Optional: the driver confirms the ACTUAL bus they're driving. If omitted,
     # we fall back to the vehicle named on the assignment.
     vehicle_id: Optional[str] = None
+    # 'auto' = the driver app's departure watch saw the bus leave stop 1 inside
+    # the window around the scheduled start (auto_trip.py; org setting, off by
+    # default). started_at = the watch's first fix (clamped into the window), so
+    # the uploaded watch fixes credit stop 1. evidence = what the app saw, for
+    # the decision log (stop, distance, speed, times).
+    start_mode: str = Field("manual", pattern="^(manual|auto)$")
+    started_at: Optional[datetime] = None
+    evidence: Optional[dict] = None
+
+
+class DepartureNoticeIn(BaseModel):
+    """The driver app's departure watch saw the bus leave stop 1 while the trip
+    was not started (automatic start off, or refused). One per assignment/day."""
+    assignment_id: str = Field(..., min_length=1)
+    detected_at: Optional[datetime] = None
+    distance_m: Optional[float] = Field(None, ge=0, le=100000)
+    stop_name: Optional[str] = Field(None, max_length=200)
 
 
 class PingIn(BaseModel):
@@ -311,6 +329,23 @@ def my_assignments(current_user: dict = Depends(require_role("driver"))):
         ):
             first_stops.setdefault(st["route_id"], st)  # ordered asc -> first wins
 
+    # Today's trip per assignment (newest first) — the app shows the next
+    # assignment not yet run, and reminders / the departure watch skip the rest.
+    trips_by_a = _trips_today_by_assignment(org_id, [r["id"] for r in rows])
+    # The route's stops (for the departure watch around the scheduled start).
+    stops_by_route: dict = {}
+    if route_ids:
+        try:
+            for st in (supabase.table("route_stops").select("id, route_id, name, lat, lng, stop_order, dwell_minutes")
+                       .in_("route_id", route_ids).order("stop_order", desc=False).execute().data or []):
+                if st.get("lat") is not None and st.get("lng") is not None:
+                    stops_by_route.setdefault(st["route_id"], []).append(
+                        {"id": st["id"], "name": st.get("name"), "lat": st["lat"], "lng": st["lng"],
+                         "stop_order": st.get("stop_order"), "dwell_minutes": st.get("dwell_minutes") or 0})
+        except Exception:
+            stops_by_route = {}
+    at_cfg = auto_trip.org_config(org_id)
+
     assignments = []
     for r in rows:
         route = routes.get(r.get("route_id")) or {}
@@ -329,6 +364,22 @@ def my_assignments(current_user: dict = Depends(require_role("driver"))):
             "route_total_km": route.get("total_km"),
             "route_est_minutes": route.get("est_minutes"),
         }
+        # Automatic trips (both modules): the scheduled start as an instant, the
+        # trip already run for it today (if any), and the stops for the watch.
+        t_start = _parse_hhmm(r.get("start_time") or route.get("start_time"))
+        sched_local = None
+        if t_start is not None and r.get("trip_date"):
+            try:
+                sched_local = datetime.combine(date.fromisoformat(str(r["trip_date"])[:10]), t_start, tzinfo=LOCAL_TZ)
+            except ValueError:
+                sched_local = None
+        tt = trips_by_a.get(r["id"]) or {}
+        item.update({
+            "scheduled_start_at": sched_local.isoformat() if sched_local else None,
+            "trip_status": tt.get("status") or "none",
+            "trip_id": tt.get("id"),
+            "stops": stops_by_route.get(r.get("route_id"), []),
+        })
         if is_school:
             # Scheduled start = the ASSIGNMENT's start_time (per-day), falling back
             # to the ROUTE's default start_time. The 15-min gate is computed from
@@ -369,7 +420,27 @@ def my_assignments(current_user: dict = Depends(require_role("driver"))):
         "enabled_features": sorted(feature_flags.org_enabled_features(org_id)),
         "assignments": assignments,
         "active_trip": active_trip,
+        # What the phone needs for reminders, the departure watch and auto-start.
+        "auto_trip": {k: at_cfg[k] for k in ("reminders", "reminder_repeat_min", "watch_before_min",
+                                              "watch_after_min", "auto_start", "leave_m", "auto_end")},
     }
+
+
+def _trips_today_by_assignment(org_id: str, assignment_ids: list) -> dict:
+    """{assignment_id: newest trip started today (Cairo day)} — id, status."""
+    if not assignment_ids:
+        return {}
+    day_start = datetime.combine(datetime.now(LOCAL_TZ).date(), time(0, 0), tzinfo=LOCAL_TZ).astimezone(timezone.utc)
+    try:
+        rows = (supabase.table("trips").select("id, assignment_id, status, started_at")
+                .eq("org_id", org_id).in_("assignment_id", assignment_ids)
+                .gte("started_at", day_start.isoformat()).order("started_at", desc=True).execute().data) or []
+    except Exception:
+        return {}
+    out: dict = {}
+    for t in rows:
+        out.setdefault(t["assignment_id"], t)
+    return out
 
 
 @router.post("/start", status_code=status.HTTP_201_CREATED)
@@ -411,6 +482,22 @@ def start_trip(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This assignment belongs to another driver. You can only start your own.",
         )
+
+    # --- 2a. AUTOMATIC start (auto_trip.py, both modules): only when the org
+    # switched it on, and only inside THIS assignment's window around its own
+    # scheduled start — so with several assignments a day the watch can never
+    # start the wrong one. A refusal is logged nowhere (no trip exists); the app
+    # falls back to the "moved without starting" reminder. ---
+    auto_started_at = None
+    start_mode = body.start_mode if body.start_mode in ("manual", "auto") else "manual"
+    if start_mode == "auto":
+        cfg = auto_trip.org_config(org_id)
+        sched = _scheduled_start_local(assignment, org_id)
+        ok, why, auto_started_at = auto_trip.check_auto_start(datetime.now(timezone.utc), sched, cfg, body.started_at)
+        if ok and _trips_today_by_assignment(org_id, [assignment["id"]]).get(assignment["id"]):
+            ok, why = False, "A trip was already run for this assignment today."
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"message": why, "code": "auto_start_refused"})
 
     # --- 2b. Time gate (SCHOOL only): no starting more than 15 min before the
     # scheduled start. Scheduled start = the assignment's start_time, falling back
@@ -514,8 +601,10 @@ def start_trip(
         "route_id": assignment["route_id"],  # from the assignment
         "vehicle_id": vehicle["id"],  # confirmed or assignment's
         "status": "active",
-        "started_at": _now_iso(),
+        "started_at": auto_started_at.isoformat() if auto_started_at else _now_iso(),
     }
+    if start_mode == "auto" and lifecycle.has_col("trips", "start_mode"):
+        payload["start_mode"] = "auto"
     try:
         result = supabase.table("trips").insert(payload).execute()
     except Exception as exc:
@@ -557,7 +646,9 @@ def start_trip(
     # that "<child>'s bus has started" (deduped per trip+parent).
     notify.trip_started(trip)
     # Trip-lifecycle log point (shared): TRIP STARTED — marker patched in by the first accepted fix.
-    lifecycle.on_trip_started(trip)
+    lifecycle.on_trip_started(trip, start_mode=start_mode)
+    if start_mode == "auto":
+        _log_auto_start(trip, body.evidence or {}, route_name)
     return _enrich(
         trip,
         driver_name=current_user.get("name"),
@@ -565,6 +656,74 @@ def start_trip(
         vehicle_bus_number=vehicle["bus_number"],
         share_token=vehicle["share_token"],
     )
+
+
+def _scheduled_start_local(assignment: dict, org_id: str) -> Optional[datetime]:
+    """The assignment's scheduled start (its own start_time, else the route's
+    default) as an Africa/Cairo datetime on its trip_date; None without one."""
+    t = _parse_hhmm(assignment.get("start_time"))
+    if t is None and assignment.get("route_id"):
+        try:
+            r = (supabase.table("routes").select("start_time").eq("id", assignment["route_id"])
+                 .eq("org_id", org_id).limit(1).execute().data)
+            t = _parse_hhmm(r[0].get("start_time")) if r else None
+        except Exception:
+            t = None
+    if t is None or not assignment.get("trip_date"):
+        return None
+    try:
+        day = date.fromisoformat(str(assignment["trip_date"])[:10])
+    except ValueError:
+        return None
+    return datetime.combine(day, t, tzinfo=LOCAL_TZ)
+
+
+def _log_auto_start(trip: dict, ev: dict, route_name: Optional[str]) -> None:
+    """Decision log line for an automatic start, in plain words, with what the
+    phone saw (bounded: only known numeric/text fields are kept)."""
+    keep = {}
+    for k in ("stop_name", "distance_m", "speed_mps", "left_at", "first_fix_at", "fixes", "stop1_status", "watch_from", "watch_until"):
+        v = ev.get(k)
+        if isinstance(v, (int, float, str)) and not isinstance(v, bool):
+            keep[k] = v if not isinstance(v, str) else v[:120]
+    stop = keep.get("stop_name") or "the first stop"
+    dist = keep.get("distance_m")
+    spd = keep.get("speed_mps")
+    left = lifecycle.parse_dt(keep.get("left_at"))
+    msg = (f"Trip started automatically: the bus left {stop}"
+           + (f" at {lifecycle.fmt_time_en(left)}" if left else "")
+           + (f" and was {round(float(dist))} m away" if dist is not None else "")
+           + (f", moving at {round(float(spd) * 3.6)} km/h" if spd is not None else "")
+           + ". The driver was notified.")
+    trip_events.emit(trip, "auto_start", msg, {**keep, "route": route_name, "started_at": trip.get("started_at")})
+
+
+@router.post("/departure-notice", status_code=status.HTTP_200_OK)
+def departure_notice(body: DepartureNoticeIn, current_user: dict = Depends(require_role("driver"))):
+    """The app's departure watch saw the bus leave stop 1 while the trip was not
+    started. Recorded once per assignment per day as a `trip_not_started` log
+    point (meta.event = moved_without_start) — Logs, the Today screen, and a
+    manager notification (School only, like every anomaly). Only inside the
+    assignment's window and only while no trip was run for it today."""
+    org_id = current_user["org_id"]
+    rows = (supabase.table("assignments").select("id, org_id, driver_id, route_id, trip_date, start_time, shift_label")
+            .eq("id", body.assignment_id).eq("org_id", org_id).limit(1).execute().data)
+    if not rows or rows[0]["driver_id"] != current_user["id"]:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such assignment for you.")
+    a = rows[0]
+    now = datetime.now(timezone.utc)
+    sched = _scheduled_start_local(a, org_id)
+    cfg = auto_trip.org_config(org_id)
+    if not auto_trip.in_watch_window(now, sched, cfg):
+        return {"recorded": False, "reason": "outside_window"}
+    if _trips_today_by_assignment(org_id, [a["id"]]).get(a["id"]):
+        return {"recorded": False, "reason": "trip_exists"}
+    detected = body.detected_at or now
+    if detected.tzinfo is None:
+        detected = detected.replace(tzinfo=timezone.utc)
+    detected = min(detected, now)
+    made = anomalies.moved_without_start(a, sched, detected, stop_name=body.stop_name, distance_m=body.distance_m)
+    return {"recorded": bool(made)}
 
 
 class EndTripIn(BaseModel):
@@ -847,7 +1006,13 @@ def trip_status(trip_id: str, current_user: dict = Depends(require_role("driver"
                         "auto_closed_at": row.get("ended_at")}
         except Exception:
             pass
-    return {"id": row["id"], "status": row["status"], "ended_at": row.get("ended_at")}
+    end_reason = None
+    if row["status"] == "completed":
+        try:
+            end_reason = lifecycle.load_signals(trip_id).get("end_reason")
+        except Exception:
+            end_reason = None
+    return {"id": row["id"], "status": row["status"], "ended_at": row.get("ended_at"), "end_reason": end_reason}
 
 
 def _load_own_active_trip(trip_id: str, current_user: dict) -> dict:
@@ -1154,6 +1319,10 @@ def post_pings(
     detection = _process_pings(trip, accepted, anchor=anchor) if accepted else {"skipped": "no new accepted fixes"}
     # Shared stop progression (next stop / arrived / passed / skipped).
     progress = progress_runtime.apply_fixes(trip, accepted) if accepted else None
+    # Automatic end (auto_trip.py): stayed at the last stop / parked after the
+    # route — decided from the progression just updated. The app learns it from
+    # trip_status / end_reason below.
+    auto_end = auto_trip.maybe_auto_end(trip, source="pings") if (accepted and trip["status"] == "active") else None
 
     # Trip lifecycle (shared): close an open connection-loss episode (CONNECTION
     # RESTORED), give TRIP STARTED its marker on the first fix, record the
@@ -1175,6 +1344,10 @@ def post_pings(
         "detection": detection,
         # Shared stop progression after this batch (None when unchanged/unavailable).
         "progress": progress,
+        # Trip state after this batch: 'completed' + end_reason 'auto_completed'
+        # when it was ended automatically just now.
+        "trip_status": "completed" if auto_end else trip["status"],
+        "end_reason": "auto_completed" if auto_end else None,
     }
 
 
@@ -1286,7 +1459,8 @@ def post_heartbeat(
         lifecycle.on_signal_after_close(trip, kind="heartbeat", at=now)
         trip_events.emit(trip, "heartbeat_after_end", f"heartbeat received for a {trip['status']} trip — the app is told to reset",
                          {"beats": len(norm), "status": trip["status"]}, occurred_at=now)
-    return {"trip_id": trip_id, "status": trip["status"], "stored": stored}
+    return {"trip_id": trip_id, "status": trip["status"], "stored": stored,
+            "end_reason": (prev_sig or lifecycle.load_signals(trip_id)).get("end_reason") if trip["status"] != "active" else None}
 
 
 def _log_heartbeats(trip: dict, beats: list, prev_sig: dict, now: datetime, stored: int) -> None:

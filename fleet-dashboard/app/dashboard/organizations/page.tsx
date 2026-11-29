@@ -151,7 +151,7 @@ export default function OrganizationsPage() {
       const res = await impersonateOrganization(org.id);
       startImpersonation(res.access_token, res.impersonation);
       // Full navigation so the manager layout reads the new session cleanly.
-      window.location.assign("/manager");
+      window.location.assign("/manager/today");
     } catch (e) {
       alert(e instanceof Error ? e.message : t("common.failed"));
       setImpersonatingId(null);

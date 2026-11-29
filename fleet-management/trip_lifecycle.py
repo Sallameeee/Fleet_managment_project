@@ -50,7 +50,8 @@ from log_settings_logic import effective_log_settings
 log = logging.getLogger("trip_lifecycle")
 
 EVENT_TYPES = ("trip_started", "trip_ended", "connection_lost", "connection_restored")
-END_REASONS = ("normal", "cancelled", "driver_deactivated", "app_closed", "network_lost_resumed", "device_power", "uncertain")
+END_REASONS = ("normal", "cancelled", "driver_deactivated", "app_closed", "network_lost_resumed", "device_power", "uncertain",
+               "auto_completed")  # auto_completed: auto_trip.py (migration 052)
 INFERRED_REASONS = ("app_closed", "device_power", "uncertain")  # can be revised to network_lost_resumed
 # Guessed ends that the driver's own (late-delivered) End Trip replaces with "normal".
 REVISABLE_BY_DRIVER_END = INFERRED_REASONS + ("network_lost_resumed",)
@@ -186,6 +187,9 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
     at_en = f" at {place}" if place else ""
     at_ar = f" عند {place}" if place else ""
     if type_ == "trip_started":
+        if p.get("start_mode") == "auto":
+            return (f"Trip started automatically {fmt_time_en(t)}{at_en}: the bus left the first stop",
+                    f"بدأت الرحلة تلقائيًا {fmt_time_ar(t)}{at_ar}: غادرت الحافلة المحطة الأولى")
         return (f"Trip started {fmt_time_en(t)}{at_en}", f"بدأت الرحلة {fmt_time_ar(t)}{at_ar}")
     if type_ == "connection_lost":
         near_en = f" near {place}" if place else ""
@@ -215,6 +219,10 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
             tail_ar = f" (دون إنترنت، ووصل الإنهاء {fmt_time_ar(rep)} بعد عودة الاتصال)" if rep else ""
             return (f"Trip ended normally {fmt_time_en(t)}{at_en} — driver pressed End Trip{tail_en}",
                     f"انتهت الرحلة {fmt_time_ar(t)}{at_ar}: أنهى السائق الرحلة{tail_ar}")
+        if r == "auto_completed":
+            if p.get("auto_en") and p.get("auto_ar"):
+                return (p["auto_en"], p["auto_ar"])
+            return (f"Trip ended automatically {fmt_time_en(t)}{at_en}", f"انتهت الرحلة تلقائيًا {fmt_time_ar(t)}{at_ar}")
         if r == "cancelled":
             return (f"Trip cancelled by the manager {fmt_time_en(t)}", f"تم إلغاء الرحلة من الإدارة {fmt_time_ar(t)}")
         if r == "driver_deactivated":
@@ -365,10 +373,10 @@ def store_heartbeats(trip: dict, beats: list) -> int:
 
 
 # ── lifecycle hooks ──────────────────────────────────────────────────────────
-def on_trip_started(trip: dict) -> None:
+def on_trip_started(trip: dict, *, start_mode: str = "manual") -> None:
     started = parse_dt(trip.get("started_at")) or now_utc()
     record_signal(trip["id"], at=started)
-    log_event(trip, "trip_started", occurred_at=started)
+    log_event(trip, "trip_started", occurred_at=started, params={"start_mode": start_mode} if start_mode != "manual" else None)
 
 
 def on_first_fix(trip: dict, lat, lng, recorded_dt: datetime) -> None:
@@ -454,6 +462,9 @@ def on_trip_ended(trip: dict, reason: str, *, at: Optional[datetime] = None, det
               "battery": sig.get("last_battery"), "net_state": sig.get("last_net_state"), "gap_min": gap_min}
     if late:
         params["reported_at"] = reported_at.isoformat()
+    if reason == "auto_completed" and isinstance(detail, dict):
+        params["auto_en"], params["auto_ar"] = detail.get("message_en"), detail.get("message_ar")
+        params["rule"] = detail.get("rule")
     log_event(trip, "trip_ended", occurred_at=at, lat=fx.get("lat"), lng=fx.get("lng"), params=params)
 
 
@@ -637,6 +648,20 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
                         out["gps_lost"] = out.get("gps_lost", 0) + 1
                 except Exception as exc:
                     log.warning("sweep: gps_lost %s: %s", trip.get("id"), str(exc)[:120])
+
+            # 1d. automatic end (auto_trip.py): stayed at the last stop / parked
+            #     after the route. Only while fixes are fresh (nothing to decide
+            #     otherwise); the stale auto-close below stays the fallback.
+            if live_cols:
+                lf_at = parse_dt(trip.get("last_fix_at"))
+                if lf_at and (now - lf_at).total_seconds() <= 180:
+                    try:
+                        import auto_trip
+                        if auto_trip.maybe_auto_end(trip, now=now, source="sweeper"):
+                            out["auto_ended"] = out.get("auto_ended", 0) + 1
+                            continue
+                    except Exception as exc:
+                        log.warning("sweep: auto-end %s: %s", trip.get("id"), str(exc)[:120])
 
             # 2. stale auto-close: no signal of ANY kind for > threshold.
             limit = timedelta(minutes=stale_min) if full else timedelta(hours=PRE_MIGRATION_STALE_CLOSE_H)

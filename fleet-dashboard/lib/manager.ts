@@ -1828,3 +1828,87 @@ export async function downloadTripDebug(tripId: string, format: "json" | "csv"):
   a.remove();
   window.URL.revokeObjectURL(url);
 }
+
+// --- Today screen (both modules) -----------------------------------------------
+
+export type TodayGroup = "attention" | "running" | "scheduled" | "completed";
+
+export interface TodayRow {
+  group: TodayGroup;
+  problem: string | null;
+  tone: "red" | "amber" | null;
+  sentence_en: string;
+  sentence_ar: string;
+  assignment_id: string;
+  trip_id: string | null;
+  route_name: string | null;
+  shift_label: string | null;
+  bus_number: string | null;
+  driver_name: string | null;
+  driver_phone: string | null;
+  start_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  start_mode: string | null;
+  next_stop: { name: string | null; eta_s: number | null; at_stop?: boolean } | null;
+  progress_pct?: number;
+  stops_done?: number;
+  stops_total?: number;
+  stops_served?: number;
+  punctuality?: "on_time" | "late";
+  auto_ended?: boolean;
+  phone_not_ready?: boolean;
+}
+
+export interface TodayData {
+  date: string;
+  now: string;
+  counts: Record<TodayGroup, number>;
+  rows: TodayRow[];
+}
+
+export class ForbiddenError extends Error {}
+
+export async function getToday(): Promise<TodayData> {
+  const res = await managerFetch("/today");
+  if (res.status === 403) throw new ForbiddenError("forbidden");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load today's trips."));
+  return (await res.json()) as TodayData;
+}
+
+// --- Automatic trips (Settings) -------------------------------------------------
+
+export interface AutoTripSettings {
+  reminders: boolean;
+  reminder_repeat_min: number;
+  watch_before_min: number;
+  watch_after_min: number;
+  auto_start: boolean;
+  leave_m: number;
+  auto_end: boolean;
+  end_wait_min: number;
+  end_parked_min: number;
+  parked_radius_m: number;
+}
+
+export interface AutoTripView {
+  settings: AutoTripSettings;
+  defaults: AutoTripSettings;
+  bounds: Record<string, { min: number; max: number }>;
+}
+
+export async function getAutoTrip(): Promise<AutoTripView> {
+  const res = await managerFetch("/log-settings/auto-trip");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load the automatic trip settings."));
+  return (await res.json()) as AutoTripView;
+}
+
+export async function saveAutoTrip(patch: Partial<AutoTripSettings>): Promise<AutoTripView> {
+  const res = await managerFetch("/log-settings/auto-trip", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await extractError(res, "Could not save the automatic trip settings."));
+  return (await res.json()) as AutoTripView;
+}

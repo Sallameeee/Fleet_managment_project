@@ -22,7 +22,7 @@ export default function OrgLoginPage() {
     setLoading(true);
     try {
       await managerLogin(username, slug, password);
-      router.push("/manager");
+      router.push("/manager/today"); // Today is the landing page (it falls back to /manager without view_tracking)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed.");
     } finally {

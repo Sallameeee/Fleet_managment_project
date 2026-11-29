@@ -25,7 +25,7 @@ UNIQUE = {
 SERIAL = {"location_pings", "trip_heartbeats", "trip_events"}
 DEFAULTS = {
     "trip_events": {"payload": {}, "message": ""},
-    "trips": {"progress_version": 0},
+    "trips": {"progress_version": 0, "ended_at": None, "start_mode": "manual"},
     "location_pings": {"is_outlier": False},
 }
 _ids = itertools.count(1)

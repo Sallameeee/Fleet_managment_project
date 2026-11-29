@@ -288,3 +288,51 @@ def off_route_detected(trip: dict, detail: str, occurred_dt: datetime) -> bool:
     except Exception as exc:
         log.warning("off_route notify %s failed: %s", trip.get("id"), str(exc)[:160])
         return False
+
+
+# ── moved without starting (driver app's departure watch, auto_trip.py) ─────
+def _today_not_started_rows(driver_id: str, day_start_utc: datetime) -> list:
+    try:
+        cols = "id, occurred_at" + (", meta" if lc.has_col("alerts", "meta") else "")
+        return (supabase.table("alerts").select(cols).eq("type", "trip_not_started").eq("driver_id", driver_id)
+                .gte("occurred_at", day_start_utc.isoformat()).execute().data) or []
+    except Exception:
+        return []
+
+
+def moved_without_start(a: dict, start_local: Optional[datetime], detected: datetime, *,
+                        stop_name: Optional[str] = None, distance_m: Optional[float] = None) -> bool:
+    """The bus left stop 1 inside the window and no trip was started. One
+    `trip_not_started` row per assignment per day (meta.event =
+    moved_without_start), manager notification for School orgs. True if new."""
+    try:
+        from capacity_logic import LOCAL_TZ
+        local = detected.astimezone(LOCAL_TZ)
+        day_start = datetime(local.year, local.month, local.day, tzinfo=LOCAL_TZ).astimezone(timezone.utc)
+        for r in _today_not_started_rows(a["driver_id"], day_start):
+            m = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+            if m.get("assignment_id") == a["id"] and m.get("event") == "moved_without_start":
+                return False
+        route = _route_name(a.get("route_id")) or "route"
+        stop = stop_name or "the first stop"
+        en = (f"The bus left {stop} at {_hm(detected)} but the trip of {route} was not started in the driver app."
+              + (f" Scheduled start {start_local.strftime('%H:%M')}." if start_local else ""))
+        ar = (f"تحركت الحافلة من {stop_name or 'المحطة الأولى'} الساعة {lc.fmt_time_ar(detected)} دون بدء رحلة {route} في تطبيق السائق.")
+        key = f"moved_without_start:{a['id']}:{local.date().isoformat()}"
+        if types_available():
+            new = _insert_alert({"org_id": a["org_id"], "trip_id": None, "driver_id": a["driver_id"], "type": "trip_not_started",
+                                 "lat": None, "lng": None, "detail": en, "occurred_at": detected.isoformat(),
+                                 "meta": {"event": "moved_without_start", "assignment_id": a["id"], "route_id": a.get("route_id"),
+                                          "due_at": start_local.isoformat() if start_local else None,
+                                          "stop_name": stop_name, "distance_m": distance_m,
+                                          "message_en": en, "message_ar": ar}})
+        else:
+            new = not _episode_logged({}, key)
+        if new:
+            _settings_ok = _settings(a["org_id"], "trip_not_started", DEFAULT_NOT_STARTED_MIN)
+            if _settings_ok[2]:
+                _notify_manager(a["org_id"], "trip_not_started", "Bus moved without starting the trip", en, a["id"], key)
+        return bool(new)
+    except Exception as exc:
+        log.warning("moved_without_start %s failed: %s", a.get("id"), str(exc)[:160])
+        return False

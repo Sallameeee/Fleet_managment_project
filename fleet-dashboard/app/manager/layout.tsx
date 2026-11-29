@@ -29,6 +29,8 @@ import ReauthModal, { SessionStrip } from "@/components/ReauthModal";
 // the permission passes). `schoolOnly` is kept as belt-and-suspenders alongside the
 // feature gate (a school feature can never surface for a university org either way).
 const MANAGER_NAV: { href: string; key: string; perm?: string; group: string; schoolOnly?: boolean; feature?: string }[] = [
+  // Today = the managers' landing page (org-login and impersonation open it).
+  { href: "/manager/today", key: "nav.today", perm: "view_tracking", group: "nav.grpMonitoring" },
   { href: "/manager", key: "nav.dashboard", group: "nav.grpMonitoring" },
   { href: "/manager/full-view", key: "nav.fullView", perm: "view_tracking", group: "nav.grpMonitoring" },
   { href: "/manager/history", key: "nav.history", perm: "view_tracking", group: "nav.grpMonitoring" },

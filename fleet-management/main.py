@@ -135,3 +135,6 @@ def health_check():
 from routers import log_settings as _log_settings  # noqa: E402
 
 app.include_router(_log_settings.router)
+from routers import today as _today  # noqa: E402
+
+app.include_router(_today.router)

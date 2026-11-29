@@ -19,6 +19,8 @@ import { useT } from "@/lib/i18n";
 import LogoUploader from "@/components/LogoUploader";
 import { managerMe, removeMyLogo, uploadMyLogo, type ManagerProfile } from "@/lib/manager";
 import { useIsSchool } from "@/lib/module";
+import { getAutoTrip, saveAutoTrip, type AutoTripView } from "@/lib/manager";
+import { fmt } from "@/components/PhoneReadiness";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
@@ -75,7 +77,7 @@ export default function ManagerSettingsPage() {
         ))}
       </div>
 
-      {tab === "tracking" ? <TrackingTab /> : tab === "users" ? <UsersTab /> : tab === "school" ? <SchoolTab /> : <CentersManager />}
+      {tab === "tracking" ? <div className="space-y-6"><TrackingTab /><AutoTripSection /></div> : tab === "users" ? <UsersTab /> : tab === "school" ? <SchoolTab /> : <CentersManager />}
     </div>
   );
 }
@@ -463,5 +465,101 @@ function BrandingSection() {
         onChanged={(url) => window.dispatchEvent(new CustomEvent("routemind:branding", { detail: url }))}
       />
     </section>
+  );
+}
+
+
+/** Automatic trips: reminders, automatic start (off by default), automatic end. */
+function AutoTripSection() {
+  const { t } = useT();
+  const [view, setView] = useState<AutoTripView | null>(null);
+  const [form, setForm] = useState({ reminders: true, repeat: 5, autoStart: false, autoEnd: true, endWait: 5 });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const adopt = (v: AutoTripView) => {
+    setView(v);
+    const st = v.settings;
+    setForm({ reminders: st.reminders, repeat: st.reminder_repeat_min, autoStart: st.auto_start, autoEnd: st.auto_end, endWait: st.end_wait_min });
+  };
+
+  useEffect(() => {
+    getAutoTrip().then(adopt).catch((e) => setError(e instanceof Error ? e.message : t("common.loadFailed")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      adopt(await saveAutoTrip({
+        reminders: form.reminders,
+        reminder_repeat_min: Number(form.repeat),
+        auto_start: form.autoStart,
+        auto_end: form.autoEnd,
+        // One number for the manager: the same wait applies at the last stop and when parked after the route.
+        end_wait_min: Number(form.endWait),
+        end_parked_min: Number(form.endWait),
+      }));
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.failed"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!view) return error ? <div className="max-w-xl rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div> : null;
+  const b = view.bounds;
+  const toggle = (checked: boolean, onChange: (v: boolean) => void, label: string, help?: string) => (
+    <label className="flex items-start gap-3 text-sm text-slate-200">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#3AA76D]" />
+      <span>
+        <span className="font-medium">{label}</span>
+        {help && <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{help}</span>}
+      </span>
+    </label>
+  );
+  const number = (value: number, onChange: (v: number) => void, label: string, key: string, disabled: boolean) => (
+    <label className={"ms-7 block max-w-[16rem] " + (disabled ? "opacity-50" : "")}>
+      <span className="mb-1.5 block text-xs font-medium text-slate-400">{label}</span>
+      <input
+        type="number"
+        min={b[key]?.min}
+        max={b[key]?.max}
+        step={1}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-28 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-slate-100 focus:border-brand focus:outline-none"
+      />
+    </label>
+  );
+
+  return (
+    <form onSubmit={handleSave} className="max-w-xl space-y-5 rounded-xl border border-ink-800 bg-ink-900/50 p-5">
+      <div>
+        <h2 className="text-lg font-semibold text-white">{t("autotrip.title")}</h2>
+        <p className="mt-1 text-sm text-slate-400">{t("autotrip.subtitle")}</p>
+      </div>
+      <div className="space-y-3">
+        {toggle(form.reminders, (v) => setForm({ ...form, reminders: v }), t("autotrip.reminders"), t("autotrip.remindersHelp"))}
+        {number(form.repeat, (v) => setForm({ ...form, repeat: v }), t("autotrip.repeat"), "reminder_repeat_min", !form.reminders)}
+      </div>
+      <div className="space-y-3 border-t border-ink-800 pt-4">
+        {toggle(form.autoStart, (v) => setForm({ ...form, autoStart: v }), t("autotrip.autoStart"),
+          fmt(t("autotrip.autoStartHelp"), { b: view.settings.watch_before_min, a: view.settings.watch_after_min }))}
+      </div>
+      <div className="space-y-3 border-t border-ink-800 pt-4">
+        {toggle(form.autoEnd, (v) => setForm({ ...form, autoEnd: v }), t("autotrip.autoEnd"), t("autotrip.autoEndHelp"))}
+        {number(form.endWait, (v) => setForm({ ...form, endWait: v }), t("autotrip.endWait"), "end_wait_min", !form.autoEnd)}
+      </div>
+      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>}
+      {saved && <div className="rounded-lg border border-brand/30 bg-brand/10 px-3 py-2 text-sm text-brand-sage">{t("settings.saved")}</div>}
+      <Button type="submit" loading={saving} className="w-auto px-6">{t("common.save")}</Button>
+    </form>
   );
 }

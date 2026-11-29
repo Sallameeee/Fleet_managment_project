@@ -110,3 +110,43 @@ def _sync_legacy_rules(org_id: str, merged: dict) -> None:
             supabase.table("alert_rules").update(upd).eq("id", r["id"]).execute()
     except Exception:
         pass
+
+
+# ── Automatic trips (auto_trip.py): reminders, automatic start / end ─────────
+# Stored in organizations.log_settings.auto_trip; same permission as Edit Logs.
+import auto_trip  # noqa: E402
+
+
+def _auto_view(org_id: str) -> dict:
+    try:
+        rows = supabase.table("organizations").select("log_settings").eq("id", org_id).limit(1).execute().data
+        ls = (rows[0].get("log_settings") or {}) if rows else {}
+    except Exception:
+        ls = {}
+    saved = ls.get("auto_trip") if isinstance(ls, dict) and isinstance(ls.get("auto_trip"), dict) else {}
+    return {"settings": auto_trip.config(saved), "defaults": auto_trip.DEFAULTS,
+            "bounds": {k: {"min": lo, "max": hi} for k, (lo, hi) in auto_trip.BOUNDS.items()}}
+
+
+@router.get("/auto-trip")
+def get_auto_trip(current_user: dict = Depends(require_permission("manage_settings"))):
+    return _auto_view(current_user["org_id"])
+
+
+@router.patch("/auto-trip")
+def patch_auto_trip(body: Dict[str, object], current_user: dict = Depends(require_permission("manage_settings"))):
+    org_id = current_user["org_id"]
+    try:
+        rows = supabase.table("organizations").select("log_settings").eq("id", org_id).limit(1).execute().data
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not load settings: {exc}")
+    ls = dict((rows[0].get("log_settings") or {}) if rows else {})
+    try:
+        ls["auto_trip"] = auto_trip.validate_patch(ls.get("auto_trip") if isinstance(ls.get("auto_trip"), dict) else {}, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    try:
+        supabase.table("organizations").update({"log_settings": ls}).eq("id", org_id).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not save settings: {exc}")
+    return _auto_view(org_id)
