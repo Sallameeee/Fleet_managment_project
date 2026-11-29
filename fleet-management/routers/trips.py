@@ -1386,7 +1386,13 @@ def post_app_events(
             at = now
         rows.append(trip_events.make(trip, e.type, e.message or e.type, {**(e.data or {}), "_app": build},
                                      source="app", occurred_at=at, client_event_id=e.id))
-    written = trip_events.write(rows)
+    try:
+        written = trip_events.write(rows, strict=True)
+    except trip_events.WriteFailed:
+        # Never answer 200 for events that were not stored: the app deletes a
+        # batch on 2xx. 503 = keep it and retry (the batch is idempotent).
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="The trip decision log could not store these events right now; retry later.")
     return {"trip_id": trip_id, "received": len(rows), "stored": written, "status": trip["status"],
             "log_available": trip_events.available()}
 

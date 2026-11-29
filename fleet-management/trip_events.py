@@ -129,9 +129,16 @@ def make(trip: dict, type_: str, message: str, payload: Optional[dict] = None, *
     }
 
 
-def write(rows: Iterable[dict]) -> int:
-    """Best-effort bulk insert. Returns rows written (0 when 048 is missing or on
-    any error — logging must never break tracking). App rows with a
+class WriteFailed(Exception):
+    """write(..., strict=True) could not store the rows (the caller should ask
+    for a retry)."""
+
+
+def write(rows: Iterable[dict], *, strict: bool = False) -> int:
+    """Bulk insert. Returns rows written (0 when 048 is missing). Best-effort by
+    default — logging must never break tracking — so a database error is logged
+    and swallowed; with strict=True it raises WriteFailed instead (the app-event
+    endpoint answers 503 so the phone keeps the batch). App rows with a
     client_event_id are idempotent (re-sent batches are ignored)."""
     rows = [r for r in rows if r]
     if not rows or not available():
@@ -151,6 +158,8 @@ def write(rows: Iterable[dict]) -> int:
                 written += len(res.data or [])
     except Exception as exc:
         log.warning("trip_events write failed: %s", str(exc)[:200])
+        if strict:
+            raise WriteFailed(str(exc)[:200]) from exc
     return written
 
 
