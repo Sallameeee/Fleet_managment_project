@@ -22,6 +22,7 @@ PLATFORM_PERMISSION_KEYS = [
     "manage_orgs_status",
     "view_finance",
     "manage_platform_users",
+    "manage_app_releases",  # driver-app releases (in-app updates)
     "view_all",  # root/owner flag: bypasses individual checks
 ]
 

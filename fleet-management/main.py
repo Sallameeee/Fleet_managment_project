@@ -6,6 +6,7 @@ from routers import (
     admin,
     alert_rules,
     alerts,
+    app_updates,
     assignments,
     attendance,
     auth,
@@ -66,6 +67,8 @@ app.include_router(auth.router)
 app.include_router(branding.router)
 app.include_router(organizations.router)
 app.include_router(drivers.router)
+# Driver-app releases (platform, super admin) + phone readiness (org-scoped, both modules).
+app.include_router(app_updates.router)
 # FEATURE-GATED routers: a disabled feature's endpoints 403 for that org (legacy
 # orgs have everything on, so nothing existing breaks). Applied at include-time so
 # each cleanly-mapped router is gated in ONE place. Mixed routers (school,

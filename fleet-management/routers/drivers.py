@@ -11,6 +11,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+import readiness_logic
 from auth import require_permission
 from database import supabase
 import live_status
@@ -244,13 +245,19 @@ def list_drivers(
     # Shared live-state rule (live_status): app alive on an active trip.
     online_ids = live_status.online_driver_ids(supabase, active_trip_ids)
 
+    # Phone readiness (latest check per driver, migration 051; {} before it).
+    from routers.app_updates import latest_release_build, readiness_rows
+
+    ready = readiness_rows(org_id)
+    latest = latest_release_build()
     for d in drivers:
         trip = trip_by_driver.get(d["id"])
         veh_id = trip["vehicle_id"] if trip else None
         d["online"] = d["id"] in online_ids
         d["current_vehicle"] = bus.get(veh_id) if veh_id else None
+        d["readiness"] = readiness_logic.summary_for_list(ready.get(d["id"]), latest and latest["build_number"])
 
-    return {"count": len(drivers), "drivers": drivers}
+    return {"count": len(drivers), "drivers": drivers, "latest_release": latest}
 
 
 class DriverUpdate(BaseModel):
