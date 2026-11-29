@@ -223,6 +223,55 @@ export interface ManagerDriver {
   license_expiry_date?: string | null;
   /** SCHOOL supervisors use this instead of a driving licence. */
   national_id?: string | null;
+  /** Latest phone readiness check from the driver app (migration 051). */
+  readiness?: ReadinessSummary;
+}
+
+export type ReadinessState = "ready" | "warnings" | "not_ready" | "stale" | "never";
+
+export interface ReadinessSummary {
+  state: ReadinessState;
+  checked_at?: string | null;
+  ready?: boolean;
+  blocking_count?: number;
+  warning_count?: number;
+  app_version?: string | null;
+  app_build?: number | null;
+  outdated?: boolean;
+  phone_model?: string | null;
+}
+
+export interface ReadinessItem {
+  key: string;
+  status: "ok" | "fix" | "warn" | "confirmed" | "unknown" | "skipped";
+  blocking: boolean;
+  detail?: string;
+}
+
+export interface DriverReadiness {
+  driver_id: string;
+  readiness: {
+    checked_at: string;
+    ready: boolean;
+    blocking_count: number;
+    warning_count: number;
+    items: ReadinessItem[];
+    context: "pre_trip" | "menu" | "trip" | "launch";
+    manufacturer: string | null;
+    phone_model: string | null;
+    android_version: string | null;
+    sdk_int: number | null;
+    app_version: string | null;
+    app_build: number | null;
+  } | null;
+  summary: ReadinessSummary;
+  latest_release: { build_number: number; version: string } | null;
+}
+
+export async function getDriverReadiness(driverId: string): Promise<DriverReadiness> {
+  const res = await managerFetch(`/drivers/${driverId}/readiness`);
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load the phone check."));
+  return (await res.json()) as DriverReadiness;
 }
 
 export async function listDrivers(): Promise<ManagerDriver[]> {

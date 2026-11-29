@@ -25,6 +25,7 @@ const ADMIN_NAV: { href: string; key: string; perm: string }[] = [
   { href: "/dashboard/vehicles", key: "nav.vehicles", perm: "manage_orgs" },
   { href: "/dashboard/drivers", key: "nav.drivers", perm: "manage_orgs" },
   { href: "/dashboard/users", key: "nav.users", perm: "manage_platform_users" },
+  { href: "/dashboard/app-releases", key: "nav.appReleases", perm: "manage_app_releases" },
 ];
 
 export default function DashboardLayout({

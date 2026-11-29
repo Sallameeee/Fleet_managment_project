@@ -391,6 +391,7 @@ export const PLATFORM_PERMISSIONS = [
   "manage_orgs_status",
   "view_finance",
   "manage_platform_users",
+  "manage_app_releases",
   "view_all",
 ] as const;
 
@@ -477,4 +478,150 @@ export async function adminRemoveOrgLogo(orgId: string): Promise<AdminOrgBrandin
   const res = await apiFetch(`/branding/orgs/${orgId}/logo`, { method: "DELETE" });
   if (!res.ok) throw new Error(await brandingError(res, "Could not remove the logo."));
   return (await res.json()) as AdminOrgBranding;
+}
+
+// --- Driver app releases (in-app updates; platform level) ---------------------
+
+export interface ReleaseOutcomes {
+  offered: number;
+  downloaded: number;
+  installed: number;
+  failed: number;
+  last_failure: string | null;
+}
+
+export interface AppRelease {
+  id: string;
+  platform: string;
+  package_name: string;
+  version: string;
+  build_number: number;
+  min_supported_build: number;
+  mandatory: boolean;
+  notes_ar: string;
+  notes_en: string;
+  sha256: string;
+  size_bytes: number;
+  signer_sha256: string | null;
+  status: "draft" | "published";
+  published_at: string | null;
+  created_at: string;
+  part_count: number;
+  drivers_on_build: number;
+  outcomes: ReleaseOutcomes | null;
+}
+
+export interface ReleaseDriver {
+  driver_id: string;
+  name: string | null;
+  username: string | null;
+  org_name: string | null;
+  module: string | null;
+  app_version: string | null;
+  app_build: number | null;
+  phone_model: string | null;
+  manufacturer: string | null;
+  android_version: string | null;
+  checked_at: string | null;
+  up_to_date: boolean;
+}
+
+export interface ReleasesOverview {
+  available: boolean;
+  releases: AppRelease[];
+  adoption: { app_build: number | null; app_version: string | null; drivers: number }[];
+  drivers: ReleaseDriver[];
+  latest_build: number | null;
+  package_name: string;
+}
+
+export interface UploadPlan {
+  upload_id: string;
+  part_size: number;
+  parts: { index: number; path: string; url: string; start: number; end: number }[];
+}
+
+export interface ApkInspection {
+  sha256: string;
+  size_bytes: number;
+  package_name: string;
+  version_name: string;
+  version_code: number;
+  min_sdk: number | null;
+  signer_sha256: string | null;
+  signature_scheme: string | null;
+  package_ok: boolean;
+  expected_package: string;
+  build_exists: boolean;
+  previous: { version: string; build_number: number; signer_sha256: string | null } | null;
+  signer_status: "first" | "match" | "different" | "unsigned";
+  newer_than_previous: boolean;
+  inspection_token: string;
+  parts: { index: number; size: number; sha256: string }[];
+}
+
+export interface NewRelease {
+  inspection_token: string;
+  notes_ar: string;
+  notes_en: string;
+  mandatory: boolean;
+  min_supported_build: number;
+  publish: boolean;
+  confirm_signer_change?: boolean;
+}
+
+export async function listAppReleases(): Promise<ReleasesOverview> {
+  const res = await apiFetch("/admin/app-releases");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load app releases."));
+  return (await res.json()) as ReleasesOverview;
+}
+
+export async function planApkUpload(size: number, filename: string): Promise<UploadPlan> {
+  const res = await apiFetch("/admin/app-releases/upload-urls", { method: "POST", body: JSON.stringify({ size, filename }) });
+  if (!res.ok) throw new Error(await extractError(res, "Could not start the upload."));
+  return (await res.json()) as UploadPlan;
+}
+
+/** PUT one slice straight to Storage (signed URL), reporting bytes sent. */
+export function uploadApkPart(url: string, blob: Blob, onProgress: (sent: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("x-upsert", "true");
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload failed (HTTP ${xhr.status}).`)));
+    xhr.onerror = () => reject(new Error("Upload failed — check the connection and try again."));
+    xhr.send(blob);
+  });
+}
+
+export async function inspectApkUpload(uploadId: string, partCount: number): Promise<ApkInspection> {
+  const res = await apiFetch("/admin/app-releases/inspect", { method: "POST", body: JSON.stringify({ upload_id: uploadId, part_count: partCount }) });
+  if (!res.ok) throw new Error(await extractError(res, "Could not read the APK."));
+  return (await res.json()) as ApkInspection;
+}
+
+export async function cancelApkUpload(uploadId: string, partCount: number): Promise<void> {
+  await apiFetch(`/admin/app-releases/uploads/${uploadId}?part_count=${partCount}`, { method: "DELETE" }).catch(() => undefined);
+}
+
+export async function createAppRelease(body: NewRelease): Promise<AppRelease> {
+  const res = await apiFetch("/admin/app-releases", { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await extractError(res, "Could not save the release."));
+  return (await res.json()) as AppRelease;
+}
+
+export async function updateAppRelease(
+  id: string,
+  patch: Partial<Pick<AppRelease, "notes_ar" | "notes_en" | "mandatory" | "min_supported_build" | "status">>,
+): Promise<AppRelease> {
+  const res = await apiFetch(`/admin/app-releases/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  if (!res.ok) throw new Error(await extractError(res, "Could not update the release."));
+  return (await res.json()) as AppRelease;
+}
+
+export async function deleteAppRelease(id: string): Promise<void> {
+  const res = await apiFetch(`/admin/app-releases/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await extractError(res, "Could not delete the release."));
 }

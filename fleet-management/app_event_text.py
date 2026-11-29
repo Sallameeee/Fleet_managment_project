@@ -42,6 +42,45 @@ LIFECYCLE = {
 }
 
 
+# Phone readiness items (driver app, before / during the trip).
+READY = {
+    "location_on": "location switched on",
+    "location_permission": "location access for the app",
+    "location_accuracy": "Google Location Accuracy",
+    "location_always": "location 'Allow all the time'",
+    "notifications": "notifications",
+    "battery_optimization": "no battery limits for the app",
+    "autostart": "the phone's Autostart switch",
+    "battery_saver": "battery saver off",
+    "battery_level": "enough battery",
+    "internet": "internet",
+    "auto_time": "automatic clock",
+    "app_update": "the latest app version",
+}
+TRIP_BROKEN = {
+    "location_on": "the driver's location was turned OFF",
+    "location_permission": "the app lost location access",
+    "battery_saver": "battery saver turned ON",
+}
+CONTEXT = {"pre_trip": "before starting the trip", "menu": "from the menu", "trip": "during the trip", "launch": "when the app opened"}
+UPDATE = {
+    "offered": "The app was offered a new version",
+    "later": "Driver chose 'Later' for the new version",
+    "download_started": "Driver started downloading the new version",
+    "downloaded": "New version downloaded and its SHA-256 checked",
+    "verify_failed": "Downloaded update failed its SHA-256 check (deleted, will download again)",
+    "install_started": "Driver started installing the new version",
+    "installed": "New version installed",
+    "failed": "Update failed",
+    "blocked_start": "Start trip blocked: a mandatory update is not installed yet",
+}
+
+
+def _labels(keys) -> str:
+    ks = [READY.get(str(k), str(k)) for k in (keys or [])]
+    return ", ".join(ks) if ks else "none"
+
+
 def describe(type_: str, data: Optional[dict] = None, message: Optional[str] = None) -> str:
     d = data or {}
     t = type_ or ""
@@ -106,6 +145,36 @@ def describe(type_: str, data: Optional[dict] = None, message: Optional[str] = N
         text = LIFECYCLE.get(tail, f"App state: {tail}.")
     elif t == "progress.save_error":
         text = "Could not save stop progress on the phone."
+    elif t == "ready.check":
+        where = CONTEXT.get(str(d.get("context")), "")
+        text = (f"Phone readiness check {where}: {_n(d.get('ready_count'))} of {_n(d.get('total'))} ready. "
+                f"Must fix: {_labels(d.get('blocking'))}. Warnings: {_labels(d.get('warnings'))}.").replace("check :", "check:")
+        return text  # the app's message only repeats the numbers
+    elif t == "ready.fix":
+        text = f"Driver tapped 'Fix it' for {READY.get(str(d.get('key')), d.get('key'))}."
+        return text
+    elif t == "ready.fixed":
+        return f"Phone readiness: {READY.get(str(d.get('key')), d.get('key'))} is ready now."
+    elif t == "ready.confirmed":
+        return f"Driver confirmed turning on {READY.get(str(d.get('key')), d.get('key'))} (Android cannot check it)."
+    elif t == "ready.skip":
+        return f"Driver started the trip with warnings not fixed: {_labels(d.get('keys'))}."
+    elif t == "ready.override":
+        return (f"Driver pressed 'Start anyway' (emergency) with must-fix items not fixed: {_labels(d.get('keys'))}"
+                + (f"; warnings: {_labels(d.get('warnings'))}." if d.get("warnings") else "."))
+    elif t == "ready.trip_broken":
+        return f"During the trip {TRIP_BROKEN.get(str(d.get('key')), str(d.get('key')))} — the driver was alerted (banner + notification)."
+    elif t == "ready.trip_restored":
+        return f"Fixed during the trip: {READY.get(str(d.get('key')), d.get('key'))} is fine again."
+    elif t == "ready.no_tracking":
+        return "Trip started anyway WITHOUT location access — no tracking until the driver allows location."
+    elif t == "ready.tracking_started_late":
+        return "Driver allowed location after starting anyway — tracking started."
+    elif head == "update":
+        base = UPDATE.get(tail, f"App update: {tail}")
+        to = d.get("version") or d.get("to_build")
+        suffix = f" ({to})" if to and tail != "blocked_start" else ""
+        text = f"{base}{suffix}."
     if text is None:
         return message or t
     if message and message not in text:

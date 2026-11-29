@@ -19,6 +19,7 @@ import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
+import { ReadinessCell, ReadinessModal, fmt } from "@/components/PhoneReadiness";
 
 // Supervisors log into the app, so bulk rows include login credentials.
 const SUPERVISOR_COLUMNS = [
@@ -56,6 +57,9 @@ export default function ManagerDriversPage() {
   const [eForm, setEForm] = useState({ name: "", phone: "", is_active: true, license_number: "", license_start_date: "", license_expiry_date: "", national_id: "" });
   const [saving, setSaving] = useState(false);
   const [eError, setEError] = useState<string | null>(null);
+  // Phone readiness (latest check from the driver app).
+  const [readyFor, setReadyFor] = useState<ManagerDriver | null>(null);
+  const attention = drivers.filter((d) => d.is_active && d.readiness?.state === "not_ready").length;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -163,7 +167,15 @@ export default function ManagerDriversPage() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-white">{isSchool ? t("nav.supervisors") : t("nav.drivers")}</h1>
-          <p className="text-sm text-slate-400">{loading ? t("common.loading") : `${drivers.length}`}</p>
+          <p className="text-sm text-slate-400">
+            {loading ? t("common.loading") : `${drivers.length}`}
+            {!loading && attention > 0 && (
+              <span className="ms-3 inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-xs font-semibold text-red-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
+                {fmt(t("ready.attention"), { n: attention })}
+              </span>
+            )}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           {/* Bulk import is school-only (supervisors). University drivers unchanged. */}
@@ -186,7 +198,7 @@ export default function ManagerDriversPage() {
       )}
 
       <div className="table-scroll rounded-xl border border-ink-800">
-        <table className="w-full min-w-[760px] text-left text-sm">
+        <table className="w-full min-w-[880px] text-start text-sm">
           <thead className="bg-ink-900/70 text-xs uppercase tracking-wide text-slate-400">
             <tr>
               <th className="px-4 py-3">{isSchool ? t("common.supervisor") : t("common.driver")}</th>
@@ -195,15 +207,19 @@ export default function ManagerDriversPage() {
               <th className="px-4 py-3">{t("common.status")}</th>
               <th className="px-4 py-3">{t("summary.online")}</th>
               <th className="px-4 py-3">{t("drivers.currentVehicle")}</th>
+              <th className="px-4 py-3">{t("ready.col")}</th>
               <th className="px-4 py-3 text-right">{t("common.actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-800">
             {!loading && drivers.length === 0 && !error && (
-              <tr><td colSpan={isSchool ? 7 : 6} className="px-4 py-8 text-center text-slate-500">—</td></tr>
+              <tr><td colSpan={isSchool ? 8 : 7} className="px-4 py-8 text-center text-slate-500">—</td></tr>
             )}
             {drivers.map((d) => (
-              <tr key={d.id} className="hover:bg-ink-900/40">
+              <tr
+                key={d.id}
+                className={`hover:bg-ink-900/40 ${d.is_active && d.readiness?.state === "not_ready" ? "bg-red-500/[0.04] shadow-[inset_3px_0_0_0_rgb(248_113_113/0.7)] rtl:shadow-[inset_-3px_0_0_0_rgb(248_113_113/0.7)]" : ""}`}
+              >
                 <td className="px-4 py-3 font-medium text-white">{d.name}</td>
                 <td className="px-4 py-3 text-slate-400">{d.username}</td>
                 {isSchool && <td className="px-4 py-3 text-slate-400">{d.national_id || "—"}</td>}
@@ -218,6 +234,9 @@ export default function ManagerDriversPage() {
                   )}
                 </td>
                 <td className="px-4 py-3 text-slate-300">{d.current_vehicle ?? "—"}</td>
+                <td className="px-4 py-3">
+                  <ReadinessCell summary={d.readiness} onOpen={() => setReadyFor(d)} />
+                </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
                     <button onClick={() => openEdit(d)} title={dt("drivers.editDriver", "drivers.editSupervisor")} aria-label={dt("drivers.editDriver", "drivers.editSupervisor")} className="rounded-md border border-ink-700 p-1.5 text-slate-300 hover:border-brand hover:text-white"><EditIcon /></button>
@@ -273,6 +292,8 @@ export default function ManagerDriversPage() {
           </form>
         )}
       </Modal>
+
+      <ReadinessModal driverId={readyFor?.id ?? null} driverName={readyFor?.name ?? ""} open={readyFor !== null} onClose={() => setReadyFor(null)} />
 
       <Modal open={editDriver !== null} onClose={() => setEditDriver(null)} title={dt("drivers.editDriver", "drivers.editSupervisor")}>
         {editDriver && (
