@@ -16,19 +16,20 @@ docs/tracking-fix-progress.md (PUB_CACHE, flutter 3.50.1, MSYS_NO_PATHCONV, mapb
   cert SHA-256 7B:82:A7:F9:…:A0:0D) + key.properties (same folder, copied to android/key.properties,
   gitignored). Release builds FAIL without it (gradle taskGraph check), no debug fallback.
 
-## Status
+## Status (final, 2026-11-29 22:45 local)
 | Step | State |
 |---|---|
-| Pull both repos | done (up to date) |
-| Keystore + signing config | done (build.gradle.kts); README.txt written |
-| Backend | done — Fleet f94f137 (pushed on feat/readiness-and-updates): 051 migration (dry run OK on prod, NOT applied yet), apk_inspect, releases_logic, readiness_logic, routers/app_updates.py, /drivers readiness column. 110/110 backend tests. |
-| App readiness + updates | done — RouteMind-app 3afa542 + d9fa1c0 (pushed). 336 tests pass (20 render-only skipped). 88 screenshots: `flutter test test/readiness_screenshots_test.dart --update-goldens` → test/screens_readiness/ (needs FLUTTER_ROOT=G:/toolbox/flutter-3.50.1). |
-| Release build | first 1.3.0+4 build (pre-test-fixes) OK, signer 7b82a7f9…; rebuilding after the fixes |
-| Dashboard | pending: App releases page (super admin), readiness column + driver panel |
-| Trip debug text for ready.* / update.* events | pending (app_event_text.py) |
-| Device run | pending |
-| Merge / deploy / migrate | pending |
-| Final APK + first release | pending |
+| Pull both repos | done |
+| Keystore + signing config | done; guard verified: release build without android/key.properties stops after 30 s with "RELEASE SIGNING KEY MISSING"; no key file tracked or in history |
+| Backend | done, on main 7cb6090: migration 051 APPLIED to prod, app_updates router (+9 API paths → 126), readiness in /drivers, Trip debug text for ready.* / update.* |
+| Dashboard | done, on main 7cb6090: App releases page (super admin, manage_app_releases), Phone column + readiness panel in Drivers |
+| App | done, RouteMind-app main e7cf251 (fast-forward of feat/readiness-and-updates): readiness screen + in-trip alerts, in-app updates (40 MB parts, Range resume, SHA-256, PackageInstaller), Xiaomi/HyperOS "Danger" guide, formal MSA/English copy. 342 tests pass (20 render-only skipped). |
+| Deploy | Railway GET / commit 7cb60900035f; Vercel Production 7cb6090 success; CI green |
+| Device run (Redmi 12, HyperOS) | readiness 7/12 → 12/12, trip with location-off alert, full in-app update 1.3.0 → 1.3.1 incl. interrupted download resume; test release deleted |
+| Final APK | 1.3.0 build 4, release key 7B82…A00D, SHA-256 3ee768fc…; C:/Users/ibrah/RouteMind_DEMO/RouteMind_Fleet_Driver_v1.3.0+4_release.apk; installed on the Redmi |
+| First real release | 1.3.0 build 4 PUBLISHED (optional, 3 parts) via the App releases page; /app/update: build 3 → offered, 4/5 → none |
+| Smoke | qa/smoke.py 13/13 PASS (EXPECTED_PATHS 126; super admin without password skipped) |
+| Cleanup | session4 ledger fixtures + trip a7a11874 deleted (real data untouched: 44 trips same id checksum, 8352 pings, 7 orgs); temporary qa_ super admin deleted (release created_by set to null); _qa files, launch.json, exclude lines, dev servers removed |
 
 ## Gotchas this session
 - Laptop restarted once (2026-11-29 ~19:30): nothing lost; commit redone. Push branches early.
@@ -56,3 +57,12 @@ docs/tracking-fix-progress.md (PUB_CACHE, flutter 3.50.1, MSYS_NO_PATHCONV, mapb
   session is served from fleet-dashboard/public/_qa/ (git-excluded via .git/info/exclude) — delete after.
 - Old debug app uninstalled from the Redmi (owner's instruction).
 
+- Final (22:20–22:45): final 1.3.0+4 built from e7cf251 and checked with apk_inspect; adb install on the
+  Redmi needed the uninstall of the 1.3.1 test build (newer versionCode). Published as the first real release
+  through the local dashboard (qa_ admin session), then the qa_ admin was deleted.
+- NOTE for drivers on 1.2.0+3: that APK was signed with the DEBUG key (b17be293…), so 1.3.0 cannot install over
+  it: uninstall 1.2.0 once, install 1.3.0 by hand; from 1.3.0 on, updates come from inside the app.
+- Machine: qa/db.py runs with C:/Python314/python.exe WITHOUT -I (psycopg is in the user site); API scripts
+  with fleet-management/venv/Scripts/python.exe.
+- Standing qa harness kept (created 2026-11-24, not by this session): orgs qa-longrun-uni / qa-auth-school with
+  10 qa_ profiles, and qa_superadmin_longrun@example.com.

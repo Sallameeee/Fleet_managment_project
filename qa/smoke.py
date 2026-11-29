@@ -19,8 +19,11 @@ FAILS = []
 # /branding/logo, /branding/orgs/{org_id}, /branding/orgs/{org_id}/logo,
 # /trips/my-schedule), then +5 in 3358b95 (/trips/{trip_id}/events,
 # /trips/{trip_id}/progress, /trip-debug/trips, /trip-debug/{trip_id},
-# /trip-debug/{trip_id}/export).
-EXPECTED_PATHS = 117
+# /trip-debug/{trip_id}/export), then +9 in 7cb6090 (/admin/app-releases,
+# /admin/app-releases/upload-urls, /admin/app-releases/inspect,
+# /admin/app-releases/{release_id}, /admin/app-releases/uploads/{upload_id},
+# /app/update, /app/update-events, /drivers/me/readiness, /drivers/{driver_id}/readiness).
+EXPECTED_PATHS = 126
 
 
 def check(name, ok, ev, warn=False):
@@ -43,7 +46,8 @@ def accounts():
         if p.get("email"):
             acc.append({"kind": "passenger", "label": f"{slug} passenger", "email": p["email"], "password": p["default_password"]})
     sa = led.get("super_admin") or {}
-    if sa.get("email"):
+    # A super admin without a password (e.g. a magic-link session) has nothing to log in with.
+    if sa.get("email") and sa.get("password"):
         acc.append({"kind": "super", "label": "super-admin", "email": sa["email"], "password": sa["password"]})
     return acc
 
