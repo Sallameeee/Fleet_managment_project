@@ -151,7 +151,7 @@ def describe(type_: str, data: Optional[dict] = None, message: Optional[str] = N
                 f"Must fix: {_labels(d.get('blocking'))}. Warnings: {_labels(d.get('warnings'))}.").replace("check :", "check:")
         return text  # the app's message only repeats the numbers
     elif t == "ready.fix":
-        text = f"Driver tapped 'Fix it' for {READY.get(str(d.get('key')), d.get('key'))}."
+        text = f"Driver started fixing: {READY.get(str(d.get('key')), d.get('key'))}."
         return text
     elif t == "ready.fixed":
         return f"Phone readiness: {READY.get(str(d.get('key')), d.get('key'))} is ready now."

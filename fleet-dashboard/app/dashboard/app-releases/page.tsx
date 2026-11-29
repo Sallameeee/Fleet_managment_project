@@ -466,7 +466,7 @@ function WhoRunsWhat({ data, lang }: { data: ReleasesOverview | null; lang: stri
       {total > 0 && (
         <ul className="mt-4 space-y-3">
           {data!.adoption.map((a) => {
-            const current = latest !== null && a.app_build !== null && a.app_build >= latest;
+            const current = latest === null || (a.app_build !== null && a.app_build >= latest);
             return (
               <li key={`${a.app_build}`}>
                 <div className="flex items-baseline justify-between text-sm">
