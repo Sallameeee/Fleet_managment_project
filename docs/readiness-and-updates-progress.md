@@ -37,3 +37,22 @@ docs/tracking-fix-progress.md (PUB_CACHE, flutter 3.50.1, MSYS_NO_PATHCONV, mapb
   2.24.3 lock for building.
 - http `Response.body` may decode as Latin-1: the update client decodes `bodyBytes` as UTF-8.
 - Test overrides: tests/test_releases.py installs its fake auth per test class (shared FastAPI app).
+
+## Session log (continued after the restart, 2026-11-29 evening)
+- Fleet main = bf1adc0 deployed (Railway GET / commit bf1adc0, Vercel Production bf1adc0, CI green).
+- Migration 051 APPLIED to prod (dry run → apply → apply again). Checksums of trips / location_pings /
+  stop_visits / profiles / organizations / alerts / super_admins identical; only storage.buckets +1 (app-releases).
+- Real Storage probe: signed-URL raw PUT of a 40 MB part = 200, Range GET = 206 (object deleted).
+- OWNER REQUEST mid-way: all user-facing text → simplified MSA + formal English, no emojis, one term per
+  concept (الحافلة / الهاتف / المسار / النظام). Done in app (ce0ab4a, test/copy_standard_test.dart guards
+  every string in lib/) and dashboard (86c9a96 on the feature branch: SVG icons replace emoji, formal EN).
+  Screenshots regenerated → C:/Users/ibrah/RouteMind_DEMO/screens_readiness/app (88).
+- qa_ fixtures: qa/out/session4_fixtures.json (orgs qa-longrun-uni + qa-auth-school), PLUS a temporary qa_
+  super admin (qa_release_admin@example.com, manage_app_releases only; session via admin magic link, no
+  password) recorded in the same ledger under "super_admin" — DELETE at cleanup (super_admins row + auth user).
+- Phone test without typing a password: lib/main_qa.dart (test-only entrypoint) + --dart-define token minted
+  for qa_drv1_u (8 h). The shipped APK is built from lib/main.dart.
+- Local dashboard for the release upload: `npx next dev -p 3011` with NEXT_PUBLIC_API_URL=prod; the qa_ admin
+  session is served from fleet-dashboard/public/_qa/ (git-excluded via .git/info/exclude) — delete after.
+- Old debug app uninstalled from the Redmi (owner's instruction).
+
