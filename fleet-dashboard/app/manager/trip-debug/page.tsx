@@ -86,6 +86,7 @@ export default function TripDebugPage() {
   const [from, setFrom] = useState(weekAgo);
   const [to, setTo] = useState(today);
   const [trips, setTrips] = useState<TripDebugListItem[]>([]);
+  const [listError, setListError] = useState<string | null>(null);
   const [tripId, setTripId] = useState<string>("");
   const [data, setData] = useState<TripDebug | null>(null);
   const [loading, setLoading] = useState(false);
@@ -103,9 +104,16 @@ export default function TripDebugPage() {
   }, []);
 
   useEffect(() => {
+    setListError(null);
     listDebugTrips(from, to)
       .then(setTrips)
-      .catch((e: Error) => toast.error(e.message));
+      .catch((e: Error) => {
+        // Keep the reason on screen (e.g. the account lacks the Settings
+        // permission the Trip debug API requires) — "no trips" would mislead.
+        setTrips([]);
+        setListError(e.message);
+        toast.error(e.message);
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to]);
 
@@ -257,6 +265,7 @@ export default function TripDebugPage() {
               </option>
             ))}
           </select>
+          {listError && <span className="mt-1 block text-xs text-red-300" role="alert">{listError}</span>}
         </label>
         <div className="flex gap-2">
           <button type="button" disabled={!data} onClick={() => exportAs("json")} className="rounded-md border border-white/10 px-3 py-1.5 text-sm disabled:opacity-40">

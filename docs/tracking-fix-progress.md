@@ -1,5 +1,49 @@
 # Real-world tracking fix — progress log
 
+# Session 2 (2026-11-28, continuation) — ship it
+
+Owner OK given: apply migrations to prod, deploy Railway, merge to main (both repos).
+App source now at `G:\RouteMind-app` (github.com/Sallameeee/RouteMind-app), one Flutter
+app `fleet_driver_app` 1.0.0+1 (driver + school supervisor/staff + parent + student roles).
+
+| Step | State |
+|---|---|
+| P1 Supabase access | DONE. `python qa/db.py -c "..."` / `--file x.sql [--dry-run]`; DATABASE_URL (Session pooler URI) in `.secrets/db.env` (gitignored, never printed). psycopg needs gssencmode=disable on Windows (built in). |
+| P1 Railway | DONE. CLI logged in (device code: `railway login --browserless`), linked: project easygoing-wonder (Khaled Sallam's workspace) / production / service Fleet_managment_project (id ce5e8be3). Source = GitHub Sallameeee/Fleet_managment_project, branch main, root /fleet-management, Railpack. deploymentTriggers = [] (NO auto-deploy) ⇒ pushes never deployed; last deploy 24 Nov 0609b8a (manual). |
+| P2 048 | DONE on prod 2026-11-28: real enum = owner, manager, dispatcher, viewer, driver, passenger. Whitelist owner/manager as text. Applied twice (idempotent). Verified: table, RLS on, policy, purge exec only service_role, columns, constraints; row checksums of trips/location_pings/stop_visits/profiles/organizations identical before/after; RLS simulated (owner same org 1, driver 0, other org owner 0, anon 0, rolled back). Commits 4293aa5 + 2c79c39 pushed to main. |
+| P3 Flutter | Flutter 3.50.1 at `G:	oolboxlutter-3.50.1`, run as `flutter.bat` with PUB_CACHE=`G:	oolbox\pub-cache` (G:\dev-cache\pub refused writes). System Flutter 3.41.7 untouched. |
+| P3 app | branch `fix/real-world-tracking` (RouteMind-app) commit 29c46a6: tracking rewrite + tracking_core + tests (flutter test: all pass; screenshot suite is golden-generation, run with --update-goldens: 8/8 render). |
+| P3 backend | branch `fix/app-tracking-merge` (Fleet) commit 71f5b94 (on top of main 2c79c39): gap jump, never-downgrade stop visits, server visit → child_arrived. 68 tests pass. docs/stop-logic-merge.md = merge table. |
+| P3 build blockers | android/gradle.properties (MAPBOX_DOWNLOADS_TOKEN, gitignored) MISSING → mapbox 11.25.1 not downloadable. Emulator test build uses a LOCAL uncommitted pubspec_overrides.yaml (mapbox_maps_flutter 2.24.3, SDK 11.24.3 cached in GRADLE_USER_HOME=G:\grad_all\.gradle-home). Release APK needs the token. Release signing = debug keys (build.gradle), no keystore needed. |
+| P3 emulator | AVD Pixel_4 (G:\grad_all\maps-mobile-application\.avd) needs system-images;android-34;google_apis;x86_64 — not installed; downloading official x86_64-34_r14.zip to G:	oolboxndroid-sysimg (use emulator -sysdir). |
+| Local backend | port 8001, LIFECYCLE_SWEEP=0, prod Supabase, qa_ fixtures in qa/out/session2_fixtures.json (orgs qa-longrun-uni / qa-auth-school). NOTE: a leftover `uvicorn --reload` (PID 8180, started 11:58 today, sweeper ON, prod DB) serves port 8000 — not started this session; ask owner before stopping. |
+| Deploy cause | GitHub workflow "Deploy verified image to Railway" is disabled_manually (last run 18 Sep); Railway service has deploymentTriggers=[] (source GitHub repo, Railpack). Plan: Railway native trigger on main with checkSuites (wait for CI). |
+
+## P3 root cause (app) — evidence so far
+- 24 Nov heartbeats: 97, ALL `net_state=online`. In `tracking_service.dart` net_state is
+  computed from the PING upload result (`online=false` on any failed /pings POST). So no
+  ping upload ever failed ⇒ the buffer never held a ping ⇒ `pingOnce()` threw before
+  `PingBuffer.enqueue` on every tick (the `catch (_) {}` swallowed it).
+- Suspect: commit 0406db6 (22 Nov) — fused `getCurrentPosition` in the background isolate
+  (no Activity) fails whenever the location-settings check is "resolvable"
+  (geolocator_android FusedLocationClient: `activity == null → locationServicesDisabled`),
+  e.g. Google Location Accuracy off, or just the 8 s timeLimit at a cold start; then
+  `useLocationManager = true` is cleared ONLY by a successful upload, which never happens
+  without a fix. Verification on the emulator pending.
+
+## P3 merge inventory (keep every scenario)
+- App (old evaluate): forward scan to ANY later stop within 50 m (skips in between),
+  per-stop dwell countdown (waiting phase, notification "At X · mm:ss left"), leave-early
+  at 70 m, never backwards, live plausible fixes only, progress persisted/resumed,
+  POST /stop-visits arrival+departure (drives school parents' child_arrived) and skipped.
+- Server old: geofence stop_events 75 m + short_stop alert, long_stop, off_route,
+  speeding, offline gap (unchanged). record_stop_visit upsert (can DOWNGRADE — to fix).
+- Server/shared new: stop_progress (segment closest approach, visited/passed/skipped,
+  lookahead 2 + movement advance, exit hysteresis, upgrades, near-stop wait, ETA).
+- Gaps found: server-decided visits never fire child_arrived; app far-jump (GPS gap) not
+  in shared rule.
+
+
 Branch: `fix/real-world-tracking` (from `main` @ 38dd99c, 2026-11-28).
 Rules: University/School separation; real trips read-only; qa_ accounts only; UTC stored,
 `ZoneInfo("Africa/Cairo")` for display; no deploy / merge / prod migration without the owner's OK.
@@ -145,3 +189,56 @@ did, and "OFFLINE" instead of "online, no GPS".
 ## Next
 
 Owner review → PR to main → apply 048 → merge → verify (see final report).
+
+## Session 2 — real phone (2026-11-29 00:00 Cairo)
+
+- Owner's phone on USB: Redmi 12 `23053RN02Y`, Android 15 (HyperOS/MediaTek), serial `32db220c7d74`.
+  Owner enabled Install via USB + USB debugging (Security settings) + Stay awake, no screen lock.
+  Shell has `android:mock_location`; mock GPS = Android test providers gps/network/fused via
+  `qa/emu_gps_drive.py --phone 32db220c7d74` (noise, accuracy, red lights, spikes, dwell).
+  UI driving: `qa/phone_ui.py` (login from the qa_ ledger, tap, screenshot). Wi-Fi was OFF → turned on
+  (`cmd wifi set-wifi-enabled enabled`, joined saved network). Battery was 13–14 % (charging).
+- The phone had the OLD app `com.fleet.fleet_driver_app` 1.0.0+1, lastUpdateTime 2026-11-24 17:38 (30 min
+  before the zero-fix trips) → almost certainly the 24 Nov phone. All location perms were granted.
+  Data cleared (`pm clear`, removes the real driver's session) to reproduce with the qa_ driver.
+- Repro with the OLD build, qa_drv1_u / qa-longrun-uni, production Railway (old code), trip 819fe8d6:
+  screen ON, app foreground, mock GPS ready → fixes DO arrive (5 in 35 s, fused HIGH_ACCURACY every 5 s).
+  Logcat shows HyperOS `GnssBackgroundUsageOpt` intercepting the app's GPS requests. Next: screen OFF.
+- Leftover backend PID 8180 (port 8000, sweeper ON vs prod) STOPPED with owner's OK.
+- OLD-build repro result (trip 819fe8d6, qa_, prod): 37 fixes in 6 min incl. 3 min SCREEN LOCKED; heartbeats online.
+  ⇒ with GPS available immediately + Google Location Accuracy ON the old build works. The 24 Nov zero is a
+  CONDITIONAL failure in the old code path (fused one-shot read fails once → useLocationManager stuck on;
+  every error swallowed). Not reproduced live: could not toggle GLA (needs an unlocked phone). Trip cancelled
+  via the API as the qa_ owner; mock providers removed.
+- PHONE IS PIN/PATTERN-LOCKED (deviceLocked=1) after I pressed POWER at 00:18 — the owner's "screen lock = None"
+  did not apply. Everything needing taps on the phone (install new build, log in, end trip) is BLOCKED until the
+  owner unlocks it. NEVER press POWER on it again. Fallback: emulator Pixel_4 (sysdir
+  G:\toolbox\android-sysimg\system-images\android-34\google_apis\x86_64), emulator-5554.
+- Port-8000 backend was RE-STARTED at 00:10 by the other Claude session "Project setup on local machine"
+  (local_99a41424…); stopped again; that session acked: it won't restart it and won't touch either repo.
+- Debug build needs `--android-skip-build-dependency-validation` (Flutter 3.50.1 wants Gradle ≥ 9.3.1; project pins 9.1.0).
+- ROOT-CAUSE REPRO (same phone, exact 24 Nov build, qa_ driver, prod): Google "Location Accuracy" OFF →
+  the app's own foreground screen shows Google's "turn on Location Accuracy" dialog (driver taps "No, thanks").
+  Trip a5829d7d started 00:31:05 Cairo: logcat shows geolocator's **LocationManagerClient** (= the 0406db6
+  fallback is active, the fused read already failed) registering on the platform fused provider and being
+  REMOVED EVERY 10 s (one-shot timeLimit) then re-requested 5 s later. Server: **0 fixes, heartbeats all
+  'online'** — identical to trips 32dfac81 / e491bc37.
+  Then mock GPS (gps test provider) delivered a fix EVERY SECOND for > 2 min (dumpsys: `gps … mock`) and the
+  old build still stored **0 fixes, 7 heartbeats all 'online'** → reproduced on the same phone with the same
+  build. Trip a5829d7d cancelled via API. GLA is still OFF on the phone — restore ON after the new-build tests.
+  Note: with GLA off, GMS's platform fused provider ignores test-provider gps fixes, so new-build tests mock
+  gps+network+fused (= a phone with a real GPS lock).
+- App build recipe on this machine (8 GB RAM): PUB_CACHE=G:\toolbox\pub-cache, flutter.bat 3.50.1,
+  `--android-skip-build-dependency-validation`, android/gradle.properties (gitignored) has
+  org.gradle.jvmargs=-Xmx2560m; LOCAL pubspec_overrides.yaml (mapbox_maps_flutter 2.24.3, uncommitted) and the
+  cached mapbox_maps_flutter-2.24.3/android/build.gradle patched compileSdk 35→36 (same patch the teammate
+  applied to 2.25.1). First full build ≈ 1 h. Test build: --debug --dart-define=API_BASE=http://127.0.0.1:8001
+  + `adb reverse tcp:8001 tcp:8001` (local backend, LIFECYCLE_SWEEP=0, prod DB, qa_ only).
+- Old app 1.0.0+1 (signer d8cda4b) UNINSTALLED from the phone at 23:44 UTC (owner's instruction; the new debug
+  build is signed by this machine's debug key).
+- GOTCHA: from Git Bash, `--dart-define=API_BASE=http://...` is mangled by MSYS path conversion (APK held
+  `\127.0.0.1`, login "couldn't reach the server"). Always export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+  (or build from PowerShell). Verify: unzip kernel_blob.bin and grep the URL.
+- Xiaomi "Install via USB" dialog auto-denies after a countdown: tap "Remember my choice" (166,2122) then
+  Install (310,2251) while focus = com.miui.securitycenter/...AdbInstallActivity (done once; remembered).
+- New debug build 1.1.0+2 installed (all location perms granted, battery-opt whitelisted, adb reverse 8001).

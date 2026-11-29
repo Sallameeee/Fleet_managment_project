@@ -1,6 +1,10 @@
 # Driver app ↔ backend tracking contract (real-world tracking fix)
 
-The driver app (`com.fleet.fleet_driver_app`, Flutter) is **not in this repository**.
+> **Status (2026-11-29): implemented** in `github.com/Sallameeee/RouteMind-app` branch
+> `fix/real-world-tracking` (lib/tracking_service.dart, lib/ping_buffer.dart, lib/app_events.dart,
+> lib/tracking_core/). Merge record: docs/stop-logic-merge.md.
+
+The driver app (`com.fleet.fleet_driver_app`, Flutter) lives in its own repository (RouteMind-app).
 This document is the exact contract the backend on `fix/real-world-tracking`
 expects, and the changes the app needs. Everything here is additive: an old APK
 keeps working against the new backend (it just sends no app events).
