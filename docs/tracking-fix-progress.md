@@ -266,3 +266,24 @@ Owner review → PR to main → apply 048 → merge → verify (see final report
   App fixes: after-midnight School start lock; "N stops stops" text (dc8ba6f).
 - Phone restored: mock providers removed, Google Location Accuracy back ON, qa_ trips cancelled. Autostart left ON for
   our app (harmless). Old app uninstalled earlier (owner's instruction).
+
+## Part 4 — ship (2026-11-29 ~02:20–UTC)
+- RouteMind-app: fix/real-world-tracking fast-forwarded into main → dc8ba6f, pushed (committed pubspec.lock keeps
+  mapbox_maps_flutter 2.25.1; the 2.24.3 override is local-only, saved at scratch pubspec.lock.override).
+- Fleet: fix/app-tracking-merge fast-forwarded into main → ada2e2b, pushed. GOTCHA: `git push` hung on Git Credential
+  Manager (invisible prompt); push with `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push`.
+- Railway: deploymentTrigger created (id 4df27726…, provider github, Sallameeee/Fleet_managment_project, branch main,
+  checkSuites=true = waits for GitHub CI). GitHub workflow "Deploy verified image to Railway" stays disabled (no double
+  deploys). Script: scratch railway_trigger.py (show / --create).
+- Migrations on prod: 048 + 049 applied (verified).
+- DEPLOYED: Railway deployment 9633c1c5 (auto, via the new trigger) = ada2e2b, SUCCESS 02:35:29 UTC. NOTE: Railway
+  started it ~30 s after the push, while GitHub CI was still running → "wait for CI" (checkSuites) did NOT visibly hold;
+  CI then passed (Build/test/publish + Python↔Dart parity: success). Vercel production = ada2e2b.
+- VERIFIED prod: GET / commit ada2e2bd143c; qa/smoke.py 13/13 PASS (QA_LEDGER=session2_fixtures.json); production
+  /trip-debug/91bb4b5e → 200, 296 decisions (server 201 / app 95), diagnosis explains the kill gap; live page
+  /manager/trip-debug redirects to /org-login when signed out (no credentials typed on production).
+- Release APK: building (1.1.0+2, default API = Railway prod, mapbox 2.24.3 local override, debug signing).
+- Cleanup still TODO at the very end: tonight's qa_ trips 819fe8d6 a5829d7d 91bb4b5e e4f2fe3c 58e195db (+children),
+  session2 fixtures (qa/out/session2_fixtures.json), qa_mgr_u manage_settings, qa_ Student s drop-off.
+
+## Part 5 — smart driver algorithms (branch feat/smart-driver-algorithms, NOT merged/deployed)
