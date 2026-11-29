@@ -26,14 +26,14 @@ class Describe(unittest.TestCase):
     def test_readiness_and_update_events(self):
         s = T.describe("ready.check", {"context": "pre_trip", "ready_count": 10, "total": 12, "blocking": ["location_on"],
                                        "warnings": ["battery_saver"]}, "10/12 ready (pre trip, open)")
-        self.assertEqual(s, "Phone readiness check before starting the trip: 10 of 12 ready. Must fix: location switched on. "
-                            "Warnings: battery saver off.")
+        self.assertEqual(s, "Phone readiness check before starting the trip: 10 of 12 ready. Must fix: location services. "
+                            "Warnings: power saving mode off.")
         self.assertIn("'Start anyway'", T.describe("ready.override", {"keys": ["location_permission"], "warnings": []}))
         self.assertIn("location access for the app", T.describe("ready.override", {"keys": ["location_permission"]}))
-        self.assertIn("location was turned OFF", T.describe("ready.trip_broken", {"key": "location_on"}))
+        self.assertIn("location services were turned OFF", T.describe("ready.trip_broken", {"key": "location_on"}))
         self.assertIn("is fine again", T.describe("ready.trip_restored", {"key": "battery_saver"}))
-        self.assertIn("Autostart", T.describe("ready.confirmed", {"key": "autostart"}))
-        self.assertIn("warnings not fixed: enough battery", T.describe("ready.skip", {"keys": ["battery_level"]}))
+        self.assertIn("auto-start", T.describe("ready.confirmed", {"key": "autostart"}))
+        self.assertIn("warnings not fixed: battery level", T.describe("ready.skip", {"keys": ["battery_level"]}))
         self.assertEqual(T.describe("update.downloaded", {"version": "1.3.1"}), "New version downloaded and its SHA-256 checked (1.3.1).")
         self.assertEqual(T.describe("update.failed", {"version": "1.3.1"}, "cancelled by driver"), "Update failed (1.3.1). — cancelled by driver")
 

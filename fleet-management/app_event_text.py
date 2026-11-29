@@ -44,23 +44,23 @@ LIFECYCLE = {
 
 # Phone readiness items (driver app, before / during the trip).
 READY = {
-    "location_on": "location switched on",
+    "location_on": "location services",
     "location_permission": "location access for the app",
-    "location_accuracy": "Google Location Accuracy",
-    "location_always": "location 'Allow all the time'",
+    "location_accuracy": "location accuracy",
+    "location_always": "location access at all times",
     "notifications": "notifications",
-    "battery_optimization": "no battery limits for the app",
-    "autostart": "the phone's Autostart switch",
-    "battery_saver": "battery saver off",
-    "battery_level": "enough battery",
-    "internet": "internet",
-    "auto_time": "automatic clock",
+    "battery_optimization": "exclusion from battery saving",
+    "autostart": "auto-start",
+    "battery_saver": "power saving mode off",
+    "battery_level": "battery level",
+    "internet": "internet connection",
+    "auto_time": "automatic phone time",
     "app_update": "the latest app version",
 }
 TRIP_BROKEN = {
-    "location_on": "the driver's location was turned OFF",
+    "location_on": "location services were turned OFF",
     "location_permission": "the app lost location access",
-    "battery_saver": "battery saver turned ON",
+    "battery_saver": "power saving mode was turned ON",
 }
 CONTEXT = {"pre_trip": "before starting the trip", "menu": "from the menu", "trip": "during the trip", "launch": "when the app opened"}
 UPDATE = {
