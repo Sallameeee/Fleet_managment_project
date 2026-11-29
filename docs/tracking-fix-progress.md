@@ -1,5 +1,23 @@
 # Real-world tracking fix — progress log
 
+# Session 3 (2026-11-29 ~05:10–06:15 UTC) — Part 5 merged, deployed, APK 1.2.0+3
+
+| Step | State |
+|---|---|
+| Pull | Fleet up to date; RouteMind-app up to date. App remote = `https://Sallameeee@github.com/...`: fetch/push only via the default Git Credential Manager (stored Sallameeee login) with `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never`; the `gh` helper is ibrahim212-wq, which cannot see RouteMind-app ("Repository not found"). Fleet push still via the `gh` helper. |
+| App Part 5 | Worktree (old session scratchpad) `.../3041d8e3.../scratchpad/app-p5`. `flutter test` first run: 3 stop_tracker failures + 8 screenshot failures. stop_tracker: the test parked on EXACTLY identical coordinates = stale/stuck fix to the new shared rule; helper now jitters 1 m like a real receiver + new test "phone repeats one position while parked → credited on resume". Screenshots: render-only suite, PNGs gitignored → now skipped unless `--update-goldens` (verified: 8/8 render with the flag). Version 1.2.0+3 (pubspec + kAppVersion/kAppBuild). Result: 288 pass, 8 skipped; analyze: infos only. Commit ce7f65a. NOTE: `analysis_options.yaml` in that worktree was modified by something else during the run (analyzer exclude build/android/ios) — not committed. |
+| Tests before merge | backend 91 OK; Dart parity 60/60; scenarios 42/42; dashboard `tsc` clean + `next build` OK; flutter test 288/0 (8 skipped). |
+| Merge | Fleet main fast-forwarded → **f136baa** (pushed). RouteMind-app main fast-forwarded → **ce7f65a** (pushed). Both feat branches pushed too. |
+| Migration 050 | Applied to prod 05:4x UTC: dry run (rolled back) → apply → apply again (idempotent). alert_type now has gps_lost, trip_not_started. Row checksums of alerts / trips / location_pings / stop_visits / profiles / organizations identical before, after, and after cleanup. |
+| Deploy | Railway auto-deployed f136baa (deployment 1a6643e2, SUCCESS) via the native trigger; GitHub CI (backend image + parity) success. Vercel Production deployment for f136baa success; production bundle has the new Edit Logs "Notify admin" control. GET / → commit f136baac4720, sweeper running. |
+| Verify | `QA_LEDGER=session3_fixtures.json python qa/smoke.py` (venv python): **13/13 PASS** (117 paths). Live qa_ run (scratch s3_live.py): School trip with heartbeats only → `gps_lost` alert + "Bus GPS lost" manager notification + Trip debug `anomaly_gps_lost` + diagnosis; drv2 assignments (no trip) → `trip_not_started` in BOTH orgs, notification School only (separation kept); University trace → Trip debug: A "stood still 5 s", B "passed ~1 m … without stopping (fastest 40 km/h)", C/D visited, departures "high confidence". /manager/trip-debug serves 200. Credentials were NOT typed into the production dashboard (API checks with an owner impersonation token). |
+| APK | `flutter build apk --release --android-skip-build-dependency-validation` (PUB_CACHE=G:\toolbox\pub-cache, GRADLE_USER_HOME=G:\grad_all\.gradle-home, local mapbox 2.24.3 override) worked after the reboot (~20 min, no lock). `C:\Users\ibrah\RouteMind_DEMO\RouteMind_Fleet_Driver_v1.2.0+3_release.apk` (118.9 MB, sha256 280415275d5e…). versionCode 3 / 1.2.0, API = Railway prod, signed with this machine's Android Debug key (SHA-256 b17be293…) → phones with the old build must uninstall first. |
+| Cleanup | `QA_LEDGER=session3_fixtures.json python qa/cleanup_ledger.py --apply`: 2 trips (+children), 4 assignments, 2 routes, 4 buses, 2 students, 10 qa_ users; non-qa counts identical, trips 46 → 44. One leftover trip_not_started notification (related_id = assignment) deleted by id; cleanup_ledger.py now deletes assignment-linked notifications. Ledger renamed session3_fixtures.cleaned.json. |
+| Python | `qa/db.py` needs the system `python` (has psycopg, not with `-I`); API scripts (`smoke.py`, `setup_fixtures.py`, `cleanup_ledger.py`) need `fleet-management/venv/Scripts/python.exe` (system python lacks idna). |
+
+Still missing (owner actions): Mapbox DOWNLOADS token (secret `sk.`) for SDK 11.25.1 — builds use the local
+2.24.3 override; a release keystore (APK is debug-signed); Google Cloud billing for Places search.
+
 # Session 2 (2026-11-28, continuation) — ship it
 
 Owner OK given: apply migrations to prod, deploy Railway, merge to main (both repos).
@@ -286,7 +304,7 @@ Owner review → PR to main → apply 048 → merge → verify (see final report
 - Cleanup still TODO at the very end: tonight's qa_ trips 819fe8d6 a5829d7d 91bb4b5e e4f2fe3c 58e195db (+children),
   session2 fixtures (qa/out/session2_fixtures.json), qa_mgr_u manage_settings, qa_ Student s drop-off.
 
-## Part 5 — smart driver algorithms (branch feat/smart-driver-algorithms, NOT merged/deployed)
+## Part 5 — smart driver algorithms (MERGED + DEPLOYED in session 3: Fleet f136baa, app ce7f65a, 050 applied)
 Full write-up: **docs/algorithms-report.md**. Status 2026-11-29 ~06:50 UTC:
 - Commits on the branch (pushed to origin): cf0222f (stand-time rule, stale-fix guard, confidence, 42-scenario
   catalog), 4f7a5bd (replay-driven fixes: stale-repeat credit, stood-near), 955ee07 (anomalies gps_lost /

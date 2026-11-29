@@ -114,7 +114,10 @@ def main():
             sb("DELETE", f"trips?id=eq.{tid}")
     if a.apply:
         if plan["assignments"]:
-            sb("DELETE", f"assignments?id=in.{inl([x['id'] for x in plan['assignments']])}")
+            aids = inl([x["id"] for x in plan["assignments"]])
+            # trip_not_started manager notifications point at the assignment (anomalies.py)
+            safe_delete(f"notifications?related_id=in.{aids}", True)
+            sb("DELETE", f"assignments?id=in.{aids}")
         for s in plan["passengers"]:
             safe_delete(f"attendance?student_id=eq.{s['id']}", True)
             safe_delete(f"change_requests?student_id=eq.{s['id']}", True)

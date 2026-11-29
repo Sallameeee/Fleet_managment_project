@@ -1,7 +1,9 @@
 # Smart stop / driver algorithms — Part 5 report
 
 Branch `feat/smart-driver-algorithms` (Fleet repo; the app copy is on the same branch name in
-RouteMind-app). **Not merged, not deployed, migration 050 not applied.** Written 2026-11-29 for review.
+RouteMind-app). Written 2026-11-29 for review. **Update 2026-11-29 06:10 UTC: merged to main in both repos
+(Fleet f136baa, app ce7f65a), deployed (Railway + Vercel), migration 050 applied; APK 1.2.0+3 built** — see
+tracking-fix-progress.md, Session 3.
 
 ## 1. Every algorithm that decides something about a bus
 
