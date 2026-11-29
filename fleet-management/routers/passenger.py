@@ -183,6 +183,7 @@ def _build_track(org_id: str, subject: dict, effective_route_id, effective_stop,
         "bus_driver": None,
         "position": None,
         "online": False,
+        "live_state": "offline",  # online | online_no_gps | offline (live_status)
     }
     if not effective_route_id:
         return result
@@ -252,6 +253,7 @@ def _build_track(org_id: str, subject: dict, effective_route_id, effective_stop,
     if entry:
         result["position"] = entry.get("position")
         result["online"] = entry.get("online", False)
+        result["live_state"] = entry.get("live_state", "offline")
     result["trip"] = _trip_events_today(org_id, effective_route_id, supervisor_driver_id)
     return result
 
