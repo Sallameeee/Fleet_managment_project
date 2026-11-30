@@ -625,3 +625,49 @@ export async function deleteAppRelease(id: string): Promise<void> {
   const res = await apiFetch(`/admin/app-releases/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await extractError(res, "Could not delete the release."));
 }
+
+
+// --- ETA accuracy (super admins; routers/eta.py) -------------------------------
+
+export interface EtaStat {
+  n: number;
+  within_2min_pct: number | null;
+  mae_s: number | null;
+  bias_s: number | null;
+}
+
+export type EtaSources = Record<"mapbox" | "history" | "live" | "blended", EtaStat>;
+
+export interface EtaRouteRow {
+  route_id: string;
+  route_name: string | null;
+  org_id: string | null;
+  org_name: string | null;
+  module: "school" | "university" | null;
+  h10: EtaSources;
+  all: EtaSources;
+  stops: ({ stop_id: string; name: string | null; stop_order: number | null } & EtaSources)[];
+  learning: { trips_learned: number; samples: number; model_at: string | null; trips_seen: number; trips_excluded: number;
+    excluded_reasons: Record<string, number> };
+}
+
+export interface EtaAccuracy {
+  days: number;
+  generated_at: string;
+  within_s: number;
+  h10: EtaSources;
+  horizons: Record<string, EtaSources>;
+  weekly: ({ week: string } & EtaSources)[];
+  routes: EtaRouteRow[];
+  learning: { trips_learned: number; trips_excluded: number; excluded_reasons: Record<string, number>;
+    reason_text: Record<string, { en: string; ar: string }> };
+  orgs: { id: string; name: string; module: string | null }[];
+}
+
+export async function getEtaAccuracy(days = 56, orgId?: string): Promise<EtaAccuracy> {
+  const p = new URLSearchParams({ days: String(days) });
+  if (orgId) p.set("org_id", orgId);
+  const res = await apiFetch(`/eta/accuracy?${p.toString()}`);
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load the ETA accuracy."));
+  return (await res.json()) as EtaAccuracy;
+}

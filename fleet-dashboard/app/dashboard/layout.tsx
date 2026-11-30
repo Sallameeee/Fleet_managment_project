@@ -26,6 +26,8 @@ const ADMIN_NAV: { href: string; key: string; perm: string }[] = [
   { href: "/dashboard/drivers", key: "nav.drivers", perm: "manage_orgs" },
   { href: "/dashboard/users", key: "nav.users", perm: "manage_platform_users" },
   { href: "/dashboard/app-releases", key: "nav.appReleases", perm: "manage_app_releases" },
+  // Every platform admin may read it (the API checks super admin only).
+  { href: "/dashboard/eta-accuracy", key: "nav.etaAccuracy", perm: "" },
 ];
 
 export default function DashboardLayout({
@@ -145,7 +147,7 @@ export default function DashboardLayout({
   // backfilled `view_all` keeps existing admins full; limited staff get gated.
   const hasPerms = !!admin.permissions && Object.keys(admin.permissions).length > 0;
   const items: NavItem[] = ADMIN_NAV.filter(
-    (n) => !hasPerms || canSuper(admin, n.perm),
+    (n) => !hasPerms || !n.perm || canSuper(admin, n.perm),
   ).map((n) => ({ href: n.href, label: t(n.key) }));
 
   return (

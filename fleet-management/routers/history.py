@@ -82,6 +82,8 @@ def get_history(
     _trip_cols = "id, driver_id, vehicle_id, route_id, status, started_at, ended_at"
     if lifecycle.has_col("trips", "end_reason"):
         _trip_cols += ", end_reason"
+    if lifecycle.has_col("trips", "is_test"):
+        _trip_cols += ", is_test"
     q = (
         supabase.table("trips")
         .select(_trip_cols)
@@ -233,6 +235,7 @@ def get_history(
                 "stop_visits": visits,
                 "events": events_by_trip.get(t["id"], []),
                 "end_reason": t.get("end_reason"),
+                "is_test": bool(t.get("is_test")),
                 # School trip log: pickup / school-arrival / home-arrival, derived.
                 "school_log": _derive_school_log(t, visits) if is_school else None,
             }

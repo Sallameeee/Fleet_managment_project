@@ -15,6 +15,7 @@ import {
   downloadTripDebug,
   getTripDebug,
   listDebugTrips,
+  setTripTest,
   type TripDebug,
   type TripDebugEvent,
   type TripDebugFix,
@@ -358,6 +359,8 @@ export default function TripDebugPage() {
             </section>
           )}
 
+          <EtaSection data={data} tripId={tripId} />
+
           <section className="rounded-xl border border-white/10 p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <h2 className="me-auto text-sm font-semibold uppercase tracking-wide text-slate-400">
@@ -418,5 +421,81 @@ function Legend({ color, label }: { color: string; label: string }) {
       <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />
       {label}
     </span>
+  );
+}
+
+
+/** Predicted vs actual arrival per stop (plain words) + the "test trip" switch. */
+function EtaSection({ data, tripId }: { data: TripDebug; tripId: string }) {
+  const { t, lang } = useT();
+  const toast = useToast();
+  const eta = data.eta;
+  const [isTest, setIsTest] = useState<boolean>(Boolean(eta?.is_test ?? data.trip.is_test));
+  const [saving, setSaving] = useState(false);
+  const [learning, setLearning] = useState(eta?.learning ?? null);
+  useEffect(() => {
+    setIsTest(Boolean(eta?.is_test ?? data.trip.is_test));
+    setLearning(eta?.learning ?? null);
+  }, [eta, data.trip.is_test]);
+  if (!eta) return null;
+  const ar = lang === "ar";
+
+  async function toggle() {
+    setSaving(true);
+    try {
+      const r = await setTripTest(tripId, !isTest);
+      setIsTest(r.is_test);
+      setLearning((l) => ({ eligible: r.learns, reasons: r.reasons.map((x) => x.code), samples: l?.samples ?? 0,
+        learned_at: new Date().toISOString(), reason_text: r.reasons }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-white/10 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">{t("eta.tripSection")}</h2>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input type="checkbox" checked={isTest} disabled={saving} onChange={toggle}
+            className="h-4 w-4 rounded border-ink-700 accent-amber-500" />
+          {saving ? t("eta.saving") : t("eta.testTrip")}
+        </label>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">{t("eta.testTripHint")}</p>
+      <p className="mt-2 text-sm text-slate-300">
+        {learning == null
+          ? t("eta.learnsPending")
+          : learning.eligible
+            ? t("eta.learnsYes")
+            : `${t("eta.learnsNo")} ${learning.reason_text.map((r) => (ar ? r.ar : r.en)).join(ar ? "، " : "; ")}`}
+      </p>
+      {eta.stops.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500">{t("eta.tripNone")}</p>
+      ) : (
+        <ol className="mt-3 space-y-3 text-sm">
+          {eta.stops.map((s) => (
+            <li key={s.stop_id} className="border-t border-white/5 pt-3 first:border-0 first:pt-0">
+              <p className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-slate-500">{s.stop_order}.</span>
+                <bdi className="font-medium text-slate-100">{s.name}</bdi>
+                <span className="text-xs text-slate-500">
+                  {t("eta.actual")} {cairo(s.actual_at).slice(0, 5)}
+                </span>
+              </p>
+              <ul className="mt-1 space-y-0.5 text-slate-300">
+                {s.predictions.map((p) => (
+                  <li key={p.horizon_min} className={Math.abs(p.error_s) <= 120 ? "" : "text-amber-300"}>
+                    {ar ? p.text_ar : p.text_en}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

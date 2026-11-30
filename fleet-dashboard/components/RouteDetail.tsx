@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
-import { deleteRoute, type ManagerRoute } from "@/lib/manager";
+import { deleteRoute, getRouteQuality, type ManagerRoute, type RouteQuality } from "@/lib/manager";
 import { getDirections, routeColor, addArrowLayer } from "@/lib/mapbox";
 import { parseHM, fmtDur } from "@/lib/routeTime";
 import { useT } from "@/lib/i18n";
@@ -19,8 +19,18 @@ export default function RouteDetail({
   onEdit: () => void;
   onDeleted: () => void;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const stops = [...route.stops].sort((a, b) => a.stop_order - b.stop_order);
+  // Route line quality for tracking (stop pins far from the line, missing line).
+  const [quality, setQuality] = useState<RouteQuality | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (route.id) getRouteQuality(route.id).then((q) => live && setQuality(q)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [route.id]);
+  const stopIssue = (id?: string) => quality?.issues.find((i) => i.stop_id && i.stop_id === id);
   const color = routeColor(route.color);
 
   const mapRef = useRef<MapboxMap | null>(null);
@@ -183,6 +193,28 @@ export default function RouteDetail({
             <span className="font-medium text-white">{(route.start_time ?? "").slice(0, 5) || "—"}</span>
           </div>
 
+          {quality && (
+            <div
+              className={
+                "rounded-lg border px-3 py-2 text-xs " +
+                (quality.quality === "good" ? "border-ink-800 bg-ink-900/40" : "border-amber-500/40 bg-amber-500/10")
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">{t("eta.quality")}</span>
+                <span className={quality.quality === "good" ? "font-medium text-brand-sage" : "font-medium text-amber-300"}>
+                  {t(`eta.quality.${quality.quality}`)}
+                </span>
+              </div>
+              {quality.quality !== "good" && (
+                <p className="mt-1 text-slate-300">{lang === "ar" ? quality.summary_ar : quality.summary_en}</p>
+              )}
+              {quality.issues.filter((i) => !i.stop_id).map((i) => (
+                <p key={i.code} className="mt-1 text-amber-300">{lang === "ar" ? i.text_ar : i.text_en}</p>
+              ))}
+            </div>
+          )}
+
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t("routes.stops")} ({stops.length})
           </h3>
@@ -225,6 +257,15 @@ export default function RouteDetail({
                         {t("routes.dwell")}: {s.dwell_minutes}m
                       </span>
                     </div>
+                    {stopIssue(s.id) && (
+                      <p className="mt-1 ps-7 text-[11px] text-amber-300">
+                        {(() => {
+                          const iss = stopIssue(s.id)!;
+                          const txt = lang === "ar" ? iss.text_ar : iss.text_en;
+                          return txt.includes(": ") ? txt.slice(txt.indexOf(": ") + 2) : txt;
+                        })()}
+                      </p>
+                    )}
                   </div>
                   {badge && (
                     <div className="flex items-center gap-2 py-1 ps-2.5 text-[10px]">

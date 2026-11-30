@@ -14,6 +14,8 @@ import {
   type ManagerVehicle,
   type ManagerDriver,
   type ReportSchedule,
+  getEtaOrgLine,
+  type EtaOrgLine,
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 
@@ -178,6 +180,8 @@ export default function ManagerReportsPage() {
         <h1 className="text-2xl font-semibold text-white">{t("nav.reports")}</h1>
         <p className="text-sm text-slate-400">{t("reports.subtitle")}</p>
       </div>
+
+      <EtaLine />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(320px,380px)_1fr]">
         {/* ---- Selection panel ---- */}
@@ -417,4 +421,38 @@ function Table({ head, children }: { head: string[]; children: React.ReactNode }
 function Td({ children, accent }: { children: React.ReactNode; accent?: "pos" | "neg" }) {
   const cls = accent === "neg" ? "text-amber-300" : accent === "pos" ? "text-brand-sage" : "text-slate-300";
   return <td className={`px-4 py-2.5 ${cls}`}>{children}</td>;
+}
+
+
+/** ONE line: how accurate the predicted arrival times were (hidden while the
+ *  data is still being collected). Details are for the platform team. */
+function EtaLine() {
+  const { t, lang } = useT();
+  const [line, setLine] = useState<EtaOrgLine | null>(null);
+  useEffect(() => {
+    getEtaOrgLine().then(setLine).catch(() => setLine(null));
+  }, []);
+  if (!line) return null;
+  const nf = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB");
+  const arrow = line.trend === "up" ? "↑" : line.trend === "down" ? "↓" : "→";
+  const trendKey = line.trend === "up" ? "eta.trendUp" : line.trend === "down" ? "eta.trendDown" : "eta.trendFlat";
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-y border-ink-800 py-3 text-[0.95rem]">
+      <span className="text-slate-300">{t("eta.reportLine")}:</span>
+      {line.status === "ready" ? (
+        <>
+          <span className="font-semibold tabular-nums text-white">{nf.format(line.pct ?? 0)}%</span>
+          <span
+            className={`text-sm ${line.trend === "up" ? "text-brand-sage" : line.trend === "down" ? "text-amber-300" : "text-slate-400"}`}
+            title={t(trendKey)}
+          >
+            <span aria-hidden>{arrow}</span> {t(trendKey)}
+          </span>
+          <span className="w-full text-xs text-slate-500 sm:w-auto">{t("eta.reportHint")}</span>
+        </>
+      ) : (
+        <span className="text-slate-400">{t("eta.collecting")}</span>
+      )}
+    </div>
+  );
 }

@@ -5,6 +5,7 @@ import mapboxgl from "mapbox-gl";
 import {
   cachedManagerProfile,
   canAccess,
+  setTripTest,
   getHistory,
   listDrivers,
   listVehicles,
@@ -128,6 +129,10 @@ export default function ManagerHistoryPage() {
   const isAdmin = useMemo(() => {
     const p = cachedManagerProfile();
     return !!p && canAccess(p, "manage_settings");
+  }, []);
+  const canFlag = useMemo(() => {
+    const p = cachedManagerProfile();
+    return !!p && canAccess(p, "manage_trips");
   }, []);
   selectedRef.current = selected;
 
@@ -433,6 +438,9 @@ export default function ManagerHistoryPage() {
             </div>
           )}
 
+          {/* Test trip ("رحلة تجريبية"): never teaches the arrival-time predictions. */}
+          {selected && canFlag && <TestTripSwitch key={selected.trip_id} tripId={selected.trip_id} initial={!!selected.is_test} />}
+
           {/* Admins: open this trip's decision log (why no path / OFFLINE / wrong stop). */}
           {selected && isAdmin && (
             <a href={`/manager/trip-debug?trip=${selected.trip_id}`} className="block text-xs text-sky-400 hover:underline">
@@ -522,6 +530,35 @@ export default function ManagerHistoryPage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function TestTripSwitch({ tripId, initial }: { tripId: string; initial: boolean }) {
+  const { t } = useT();
+  const [on, setOn] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function toggle() {
+    setBusy(true);
+    setErr(null);
+    try {
+      setOn((await setTripTest(tripId, !on)).is_test);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-xl border border-ink-800 bg-ink-900/50 p-3">
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+        <input type="checkbox" checked={on} disabled={busy} onChange={toggle} className="h-4 w-4 rounded border-ink-700 accent-amber-500" />
+        {busy ? t("eta.saving") : t("eta.testTrip")}
+      </label>
+      <p className="mt-1 text-xs text-slate-500">{t("eta.testTripHint")}</p>
+      {err && <p role="alert" className="mt-1 text-xs text-red-300">{err}</p>}
     </div>
   );
 }

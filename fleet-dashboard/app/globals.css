@@ -17,6 +17,13 @@
   --c-slate-500: 100 116 139;
   --c-strong: 255 255 255;
   --c-brand-sage: 98 196 146; /* #62C492 */
+  /* ETA accuracy chart */
+  --eta-blended: #62c492;
+  --eta-history: #8fb8f0;
+  --eta-mapbox: #94a3b8;
+  --eta-live: #d6a25a;
+  --eta-grid: rgba(148, 163, 184, 0.14);
+  --eta-axis: #64748b;
 }
 
 /* Light mode: flip surfaces to light, text to dark, brand-sage to a darker green
@@ -35,6 +42,12 @@ html.light {
   --c-slate-500: 148 163 184; /* faint */
   --c-strong: 15 23 42; /* text-white -> dark in light mode */
   --c-brand-sage: 44 130 85; /* #2c8255 */
+  --eta-blended: #2c8255;
+  --eta-history: #2f62b0;
+  --eta-mapbox: #7c8798;
+  --eta-live: #a86a14;
+  --eta-grid: rgba(100, 116, 139, 0.18);
+  --eta-axis: #64748b;
 }
 
 html,

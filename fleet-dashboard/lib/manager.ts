@@ -1540,6 +1540,7 @@ export interface HistoryTrip {
   status: string | null;
   started_at: string | null;
   ended_at: string | null;
+  is_test?: boolean;
   pings: HistoryPing[];
   stop_visits: HistoryStopVisit[];
   events?: HistoryEvent[]; // trip-lifecycle log points → map markers
@@ -1786,6 +1787,85 @@ export interface TripDebug {
   stop_visits: { stop_id: string; stop_order: number; status: string; arrival_time: string; closest_m?: number | null; decided_by?: string | null }[];
   log_available: boolean;
   retention_days: number;
+  eta?: TripEtaSection;
+}
+
+// --- Learning ETA (routers/eta.py) ------------------------------------------
+
+export interface TripEtaPrediction {
+  horizon_min: number;
+  predicted_at: string;
+  error_s: number;
+  text_en: string;
+  text_ar: string;
+}
+
+export interface TripEtaSection {
+  available: boolean;
+  is_test: boolean;
+  learning: { eligible: boolean; reasons: string[]; samples: number; learned_at: string;
+    reason_text: { code: string; en: string; ar: string }[] } | null;
+  stops: { stop_id: string; name: string | null; stop_order: number; actual_at: string;
+    predictions: TripEtaPrediction[]; sources_h10: Record<string, number> }[];
+}
+
+export interface EtaOrgLine {
+  status: "collecting" | "ready";
+  pct?: number;
+  n: number;
+  needed?: number;
+  trend?: "up" | "down" | "flat";
+  previous_pct?: number | null;
+}
+
+/** The one line on the Reports page (hidden while data is being collected). */
+export async function getEtaOrgLine(): Promise<EtaOrgLine | null> {
+  const res = await managerFetch("/eta/accuracy/org");
+  if (!res.ok) return null;
+  return (await res.json()) as EtaOrgLine;
+}
+
+export interface TripTestFlag {
+  trip_id: string;
+  is_test: boolean;
+  learns: boolean;
+  reasons: { code: string; en: string; ar: string }[];
+}
+
+/** Mark / unmark a trip as a test trip: it never teaches the ETA. */
+export async function setTripTest(tripId: string, isTest: boolean): Promise<TripTestFlag> {
+  const res = await managerFetch(`/eta/trips/${encodeURIComponent(tripId)}/test`, {
+    method: "PATCH",
+    body: JSON.stringify({ is_test: isTest }),
+  });
+  if (!res.ok) throw new Error(await extractError(res, "Could not update the trip."));
+  return (await res.json()) as TripTestFlag;
+}
+
+export interface RouteQualityIssue {
+  code: string;
+  stop_id: string | null;
+  stop_name: string | null;
+  stop_order: number | null;
+  offset_m: number | null;
+  text_en: string;
+  text_ar: string;
+}
+
+export interface RouteQuality {
+  route_id: string;
+  quality: "good" | "fair" | "poor" | "missing";
+  usable: boolean;
+  length_m: number;
+  summary_en: string;
+  summary_ar: string;
+  issues: RouteQualityIssue[];
+}
+
+export async function getRouteQuality(routeId: string): Promise<RouteQuality | null> {
+  const res = await managerFetch(`/eta/routes/${encodeURIComponent(routeId)}/quality`);
+  if (!res.ok) return null;
+  return (await res.json()) as RouteQuality;
 }
 
 export interface TripDebugListItem {

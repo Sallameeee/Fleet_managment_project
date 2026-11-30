@@ -22,7 +22,8 @@ are few.
 BLENDING — never a fixed rule. Each source carries an error model
 sigma = rel_err x seconds + 30 s, where rel_err is that source's MEASURED median
 relative error on this route (eta_accuracy rows, prior blended in until there are
-enough of them). Weights are inverse variances, so the source that has been more
+enough of them). Weights are sigma^-4 (inverse variance, sharpened because the sources' errors
+are correlated), so the source that has been more
 accurate on this route automatically counts more: as the route's history grows
 and beats Mapbox on its recurring patterns, the blend moves to it by itself.
 A source measured more than twice as wrong as the best one on this stop is left
@@ -53,6 +54,10 @@ DEFAULT_DWELL_S = 60.0
 LIVE_MIN_MPS, LIVE_MAX_MPS = 4.0, 15.0
 CUR_MIN_MPS = 1.0           # floor for the stretch being driven (a jam)
 APPROX_SPREAD_S = 120.0
+# The sources' errors are correlated (they share the bus position and the same
+# road), so plain inverse variance (power 2) under-rewards the better source;
+# power 4 lets a source that is measurably better clearly lead.
+WEIGHT_POWER = 4
 
 
 def _shrink(m: Optional[dict], key: str, parent: float) -> float:
@@ -186,11 +191,12 @@ def predict(ctx: dict, model: Optional[dict], mapbox: Optional[dict], route_acc:
         best = min(rels.values())
         est = {s: v for s, v in est.items() if rels[s] <= 2.0 * best}
         rels = {s: rels[s] for s in est}
-        ws = {s: 1.0 / (_sigma(rels[s], est[s]) ** 2) for s in est}
+        ws = {s: 1.0 / (_sigma(rels[s], est[s]) ** WEIGHT_POWER) for s in est}
         tw = sum(ws.values())
         blend = sum(ws[s] * est[s] for s in est) / tw if tw else 0.0
         dis = sum(ws[s] * (est[s] - blend) ** 2 for s in est) / tw if tw else 0.0
-        spread = math.sqrt((1.0 / tw if tw else 0.0) + dis)
+        sig_b = min((_sigma(rels[s], est[s]) for s in est), default=0.0)
+        spread = math.sqrt(sig_b * sig_b + dis)
         here = j == k and at_stop
         if here:
             blend, spread = 0.0, 0.0
