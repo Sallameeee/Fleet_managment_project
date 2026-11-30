@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 
 import gps_filter as gf  # noqa: E402
 import gps_sim as g  # noqa: E402
+import route_match as rmatch  # noqa: E402
 import stop_progress as sp  # noqa: E402
 
 T0 = datetime(2026, 11, 24, 6, 30, tzinfo=timezone.utc)
@@ -68,10 +69,14 @@ SCENARIOS = [
     dict(id="A5", group="Stop geometry", title="Misplaced pin (MSA, 174 m off the road): bus waits 4 min beside it",
          stops=[LINE3[0], o(174, 1500), LINE3[2]],
          ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[1], 40), ("dwell", 240),
-              ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, V, V], how={1: "near"}, conf={1: "low"}),
+              ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, V, V], how={1: "near"}, conf={1: "low"},
+         # On the route the bus stood AT the stop's place (the pin is off the road):
+         # a normal arrival, confidence capped at medium because the pin is flagged.
+         road=LINE3, how_route={1: "stood"}, conf_route={1: "medium"}),
     dict(id="A6", group="Stop geometry", title="Misplaced pin 174 m off the road: bus drives by without waiting",
          stops=[LINE3[0], o(174, 1500), LINE3[2]],
-         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, (S, P), V]),
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, (S, P), V],
+         road=LINE3),
     dict(id="A7", group="Stop geometry", title="Quick pickup: stands still only ~10 s at the pin",
          stops=LINE3, ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[1], 40), ("dwell", 10),
                            ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, V, V], how={1: "stood"}),
@@ -190,6 +195,48 @@ SCENARIOS = [
     dict(id="F5", group="Driver behaviour", title="Phone reports a bogus ~1.5 m/s speed while parked 90 s at stop 2",
          stops=LINE3, ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[1], 40), ("dwell_speed", 90, 1.5),
                            ("drive", LINE3[2], 40), ("dwell", 45)], expect=[V, V, V], how={1: "long"}, seed=29, sigma=5),
+
+    # -- G. Route-aware (need the route line; run in route mode only) ---------
+    # "2D" for these = the same rule without the route line.
+    dict(id="G1", group="Route-aware", title="Overlapping sections: one road driven twice; red light at a 2nd-pass stop on the 1st pass",
+         road=[o(0, 0), o(0, 2000), o(600, 2000), o(600, 0), o(0, 0), o(0, 3000)],
+         stops=[o(0, 0), o(0, 1000), o(600, 1000), o(0, 1600), o(0, 3000)],
+         ops=[o(0, -300), ("drive", o(0, 0), 30), ("dwell", 40), ("drive", o(0, 1000), 40), ("dwell", 40),
+              ("drive", o(0, 1600), 40), ("dwell", 35), ("drive", o(0, 2000), 40), ("drive", o(600, 2000), 40),
+              ("drive", o(600, 1000), 40), ("dwell", 40), ("drive", o(600, 0), 40), ("drive", o(0, 0), 40),
+              ("drive", o(0, 1600), 40), ("dwell", 40), ("drive", o(0, 3000), 40), ("dwell", 40)],
+         expect=[V, V, V, V, V], arrivals=[0, 1, 2, 3, 4], forbid=["stop_upgraded"], route_only=True, seed=41, sigma=8),
+    dict(id="G2", group="Route-aware", title="Figure of eight: drives through stop 2 at the crossing, later waits at the crossing",
+         road=[o(0, 0), o(1000, 1000), o(1000, 0), o(0, 1000)],
+         stops=[o(0, 0), o(489, 489), o(1000, 500), o(300, 700), o(0, 1000)],
+         ops=[o(-200, -200), ("drive", o(0, 0), 30), ("dwell", 40), ("drive", o(1000, 1000), 40),
+              ("drive", o(1000, 500), 40), ("dwell", 40), ("drive", o(1000, 0), 40), ("drive", o(500, 500), 40),
+              ("dwell", 40), ("drive", o(300, 700), 40), ("dwell", 40), ("drive", o(0, 1000), 40), ("dwell", 40)],
+         expect=[V, P, V, V, V], forbid=["stop_upgraded"], route_only=True, seed=42, sigma=8),
+    dict(id="G3", group="Route-aware", title="Flyover crossing right above stop 2: stuck 30 s on it in a jam",
+         road=LINE3, stops=LINE3,
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", o(0, 500), 40), ("drive", o(800, 500), 40),
+              ("drive", o(800, 1500), 40), ("drive", o(5, 1500), 40), ("dwell", 30), ("drive", o(-800, 1500), 40),
+              ("drive", o(-800, 2200), 40), ("drive", o(0, 2200), 40), ("drive", LINE3[2], 40), ("dwell", 45)],
+         expect=[V, P, V], require=["stop_arrival_blocked", "route_left"], route_only=True, seed=43, sigma=8),
+    dict(id="G4", group="Route-aware", title="Wrong way: drives the whole route backwards, stopping at every stop",
+         road=LINE3, stops=LINE3,
+         ops=[o(0, 3400), ("drive", LINE3[2], 35), ("dwell", 40), ("drive", LINE3[1], 40), ("dwell", 40),
+              ("drive", LINE3[0], 40), ("dwell", 40)],
+         expect=[P, P, P], require=["route_wrong_way", "stop_arrival_blocked"], route_only=True, seed=44, sigma=8),
+    dict(id="G5", group="Route-aware", title="Parallel road 85 m from the route: waits 75 s beside stop 2 there",
+         road=LINE3, stops=LINE3,
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", o(0, 1000), 40), ("drive", o(85, 1100), 30),
+              ("drive", o(85, 1500), 40), ("dwell", 75), ("drive", o(85, 1900), 40), ("drive", o(0, 2000), 30),
+              ("drive", LINE3[2], 40), ("dwell", 45)],
+         expect=[V, P, V], route_only=True, seed=45, sigma=6),
+    dict(id="G6", group="Route-aware", title="U-turn mid-route: out and back on one road, stops facing each other",
+         road=[o(0, 0), o(0, 2500), o(30, 2500), o(30, 0)],
+         stops=[o(0, 0), o(-10, 1500), o(40, 1460), o(40, 0)],
+         ops=[o(0, -300), ("drive", o(0, 0), 30), ("dwell", 40), ("drive", o(0, 1500), 40), ("dwell", 40),
+              ("drive", o(0, 2500), 40), ("drive", o(30, 2500), 15), ("drive", o(30, 1460), 40), ("dwell", 40),
+              ("drive", o(30, 0), 40), ("dwell", 40)],
+         expect=[V, V, V, V], arrivals=[0, 1, 2, 3], forbid=["stop_upgraded"], route_only=True, seed=46, sigma=8),
 ]
 
 
@@ -204,34 +251,53 @@ def build(sc):
     return g.stops_from(sc["stops"]), tr.fixes
 
 
-def run(sc, rule=sp, built=None):
-    """The server pipeline: gate (gps_filter) -> shared progression."""
+def route_for(sc, stops, cfg):
+    """The route line of a scenario (its `road`, else straight through the stops)."""
+    pts = sc.get("road") or sc["stops"]
+    return rmatch.prepare([[q[1], q[0]] for q in pts], stops, far_m=cfg["arrive_radius_m"])
+
+
+def run(sc, rule=sp, built=None, route_mode=False):
+    """The server pipeline: gate (gps_filter) -> shared progression (with the
+    route line when route_mode)."""
     stops, fixes = built or build(sc)
     accepted, _ = gf.filter_fixes(fixes)
     cfg = rule.config(sc.get("cfg"))
+    route = route_for(sc, stops, cfg) if route_mode else None
     st = rule.new_state()
     decisions = []
     for f in accepted:
-        st, ds = rule.step(st, stops, f, cfg)
+        st, ds = rule.step(st, stops, f, cfg, route) if route_mode else rule.step(st, stops, f, cfg)
         decisions += ds
     st, ds = rule.finalize(st, stops, fixes[-1]["recorded_at"], cfg)
     decisions += ds
     statuses = [st["stops"].get(s["id"], {}).get("status") for s in stops]
-    return {"stops": stops, "fixes": fixes, "accepted": accepted, "decisions": decisions, "state": st, "statuses": statuses}
+    return {"stops": stops, "fixes": fixes, "accepted": accepted, "decisions": decisions, "state": st, "statuses": statuses,
+            "route": route, "route_mode": route_mode}
 
 
 def check(sc, r):
-    """List of failure strings (empty = PASS)."""
+    """List of failure strings (empty = PASS). In route mode the `*_route`
+    expectations override the plain ones (documented per scenario)."""
     bad = []
-    if len(r["statuses"]) != len(sc["expect"]) or any(
-            got not in (want if isinstance(want, tuple) else (want,)) for got, want in zip(r["statuses"], sc["expect"])):
-        bad.append(f"statuses {r['statuses']} != {sc['expect']}")
+    rmode = r.get("route_mode")
+    expect = sc.get("expect_route", sc["expect"]) if rmode else sc["expect"]
+    if len(r["statuses"]) != len(expect) or any(
+            got not in (want if isinstance(want, tuple) else (want,)) for got, want in zip(r["statuses"], expect)):
+        bad.append(f"statuses {r['statuses']} != {expect}")
     arr = {d.get("stop_id"): d for d in r["decisions"] if d["type"] == "stop_arrived"}
-    for i, how in (sc.get("how") or {}).items():
+    if sc.get("arrivals") is not None:
+        idx = {s["id"]: i for i, s in enumerate(r["stops"])}
+        got = [idx[d["stop_id"]] for d in r["decisions"] if d["type"] == "stop_arrived"]
+        if got != sc["arrivals"]:
+            bad.append(f"arrival order {got} != {sc['arrivals']}")
+    hows = (sc.get("how_route") or sc.get("how")) if rmode else sc.get("how")
+    confs = (sc.get("conf_route") or sc.get("conf")) if rmode else sc.get("conf")
+    for i, how in (hows or {}).items():
         got = (arr.get(r["stops"][i]["id"]) or {}).get("payload", {}).get("how")
         if got != how:
             bad.append(f"stop {i + 1} how={got} != {how}")
-    for i, conf in (sc.get("conf") or {}).items():
+    for i, conf in (confs or {}).items():
         got = r["state"]["stops"].get(r["stops"][i]["id"], {}).get("confidence")  # final (at departure)
         if got != conf:
             bad.append(f"stop {i + 1} confidence={got} != {conf}")
@@ -261,15 +327,19 @@ def load_before():
     return mod
 
 
-def robustness(seeds: int, rule=sp):
+def legacy_scenarios():
+    return [sc for sc in SCENARIOS if not sc.get("route_only")]
+
+
+def robustness(seeds: int, rule=sp, route_mode=False):
     """Pass rate of every scenario over `seeds` different noise seeds."""
     rows = []
-    for sc in SCENARIOS:
+    for sc in (SCENARIOS if route_mode else legacy_scenarios()):
         ok = 0
         fails = []
         for seed in range(1, seeds + 1):
             v = dict(sc, seed=1000 + seed)
-            bad = check(v, run(v, rule))
+            bad = check(v, run(v, rule, route_mode=route_mode))
             ok += not bad
             if bad and len(fails) < 2:
                 fails.append(f"seed {1000 + seed}: {bad[0]}")
@@ -278,25 +348,31 @@ def robustness(seeds: int, rule=sp):
 
 
 def main():
+    route_mode = "--route" in sys.argv
     if "--seeds" in sys.argv:
         n = int(sys.argv[sys.argv.index("--seeds") + 1])
         rule = load_before() if "--before" in sys.argv else sp
-        for sid, ok, tot, fails in robustness(n, rule):
+        for sid, ok, tot, fails in robustness(n, rule, route_mode):
             print(f"{sid:<3} {ok}/{tot}" + ("" if not fails else "  " + " | ".join(fails)))
         return 0
     before = load_before() if "--before" in sys.argv else None
     fails = 0
-    for sc in SCENARIOS:
+    cat = SCENARIOS if route_mode else legacy_scenarios()
+    for sc in cat:
         built = build(sc)
-        r = run(sc, sp, built)
+        r = run(sc, sp, built, route_mode)
         bad = check(sc, r)
         fails += bool(bad)
         line = f"{sc['id']:<3} {'PASS' if not bad else 'FAIL'}  {sc['title'][:70]:<70} got={r['statuses']}"
-        if before is not None:
+        if route_mode:  # the same rule WITHOUT the route line
+            rb = run(sc, sp, built, False)
+            wrong = check(dict(sc, how=None, conf=None, require=None), rb)
+            line += f"  2D={rb['statuses']}" + (f" (wrong: {wrong[0]})" if wrong else "")
+        elif before is not None:
             rb = run(sc, before, built)
             line += f"  before={rb['statuses']}{'' if not check(dict(sc, how=None, conf=None, require=None), rb) else ' (wrong)'}"
         print(line + ("" if not bad else "  <- " + "; ".join(bad)))
-    print(f"{len(SCENARIOS) - fails}/{len(SCENARIOS)} scenarios pass")
+    print(f"{len(cat) - fails}/{len(cat)} scenarios pass" + (" (route mode)" if route_mode else ""))
     return fails
 
 

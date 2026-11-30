@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import '../lib/gps_gate.dart';
+import '../lib/route_match.dart';
 import '../lib/stop_progress.dart';
 
 int failures = 0;
@@ -112,6 +113,72 @@ void main() {
         '  python: ${firstDiff >= 0 ? exp[firstDiff] : exp.skip(got.length).take(3).toList()}');
     final statuses = stops.map((s) => ((st['stops'] as Map)[s['id']] as Map?)?['status']).toList();
     check(jsonEncode(statuses) == jsonEncode(vec['expect']['statuses']), 'pipeline ${vec['name']}: statuses $statuses vs ${vec['expect']['statuses']}');
+    n++;
+  }
+  // ROUTE: placements / quality of prepareRoute, then every scenario with the
+  // route line through GpsGate -> stepProgress(route).
+  bool near(num? a, num? b, double tol) => (a == null && b == null) || (a != null && b != null && (a - b).abs() <= tol);
+  for (final raw in (v['route_prepare'] as List? ?? const [])) {
+    final vec = raw as Map<String, dynamic>;
+    final rt = prepareRoute(vec['coords'] as List?, (vec['stops'] as List).cast<Map>(), farM: (vec['far_m'] as num).toDouble());
+    final exp = vec['expect'] as Map;
+    check(rt['ok'] == exp['ok'] && rt['quality'] == exp['quality'], 'route_prepare ${vec['name']}: ${rt['quality']} vs ${exp['quality']}');
+    check(near(rt['length_m'] as num?, exp['length_m'] as num?, 0.01), 'route_prepare ${vec['name']}: length ${rt['length_m']} vs ${exp['length_m']}');
+    final issues = (rt['issues'] as List).map((i) => (i as Map)['code']).toList();
+    check(jsonEncode(issues) == jsonEncode(exp['issues']), 'route_prepare ${vec['name']}: issues $issues vs ${exp['issues']}');
+    final es = (exp['stops'] as Map);
+    final gs = rt['stops'] as Map;
+    check(es.length == gs.length, 'route_prepare ${vec['name']}: ${gs.length} stops placed vs ${es.length}');
+    es.forEach((id, e) {
+      final g = gs[id] as Map?;
+      final el = e as List;
+      check(g != null && near(g['along'] as num, el[0] as num, 0.01) && near(g['offset'] as num, el[1] as num, 0.01) && g['far'] == el[2],
+          'route_prepare ${vec['name']}: stop $id ${g == null ? null : [g['along'], g['offset'], g['far']]} vs $el');
+    });
+    n++;
+  }
+  for (final raw in (v['pipeline_route'] as List? ?? const [])) {
+    final vec = raw as Map<String, dynamic>;
+    final stops = (vec['stops'] as List).cast<Map>();
+    final cfg = stopProgressConfig((vec['cfg'] as Map).cast<String, dynamic>());
+    final route = prepareRoute(vec['route_coords'] as List, stops, farM: (vec['far_m'] as num).toDouble());
+    final st = newProgressState();
+    final gate = GpsGate();
+    final got = <List<Object?>>[];
+    final fixes = (vec['fixes'] as List).cast<Map>();
+    for (final fix in fixes) {
+      final verdict = gate.check(
+          lat: (fix['lat'] as num).toDouble(),
+          lng: (fix['lng'] as num).toDouble(),
+          recordedAt: DateTime.parse(fix['recorded_at'] as String),
+          accuracy: (fix['accuracy'] as num?)?.toDouble());
+      if (!verdict.accepted) continue;
+      for (final d in stepProgress(st, stops, fix, cfg, route)) {
+        got.add([d['type'], d['stop_id'], d['status']]);
+      }
+    }
+    for (final d in finalizeProgress(st, stops, fixes.last['recorded_at'], cfg)) {
+      got.add([d['type'], d['stop_id'], d['status']]);
+    }
+    final exp = (vec['expect']['decisions'] as List).map((e) => (e as List).toList()).toList();
+    var same = got.length == exp.length;
+    var firstDiff = -1;
+    for (var i = 0; i < math.min(got.length, exp.length); i++) {
+      if (!(got[i][0] == exp[i][0] && got[i][1] == exp[i][1] && got[i][2] == exp[i][2])) {
+        same = false;
+        firstDiff = i;
+        break;
+      }
+    }
+    check(same, 'pipeline_route ${vec['name']}: decisions differ at #$firstDiff (dart ${got.length} vs python ${exp.length})\n'
+        '  dart:   ${firstDiff >= 0 ? got[firstDiff] : got.skip(exp.length).take(3).toList()}\n'
+        '  python: ${firstDiff >= 0 ? exp[firstDiff] : exp.skip(got.length).take(3).toList()}');
+    final statuses = stops.map((s) => ((st['stops'] as Map)[s['id']] as Map?)?['status']).toList();
+    check(jsonEncode(statuses) == jsonEncode(vec['expect']['statuses']), 'pipeline_route ${vec['name']}: statuses $statuses vs ${vec['expect']['statuses']}');
+    final erm = vec['expect']['rm'] as Map;
+    final rm = (st['rm'] as Map?) ?? const {};
+    check(rm['on'] == erm['on'] && rm['head'] == erm['head'] && rm['ww'] == erm['ww'] && near(rm['prog'] as num?, erm['prog'] as num?, 0.01),
+        'pipeline_route ${vec['name']}: matcher ${[rm['on'], rm['head'], rm['ww'], rm['prog']]} vs ${[erm['on'], erm['head'], erm['ww'], erm['prog']]}');
     n++;
   }
   if (failures == 0) {

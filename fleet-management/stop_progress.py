@@ -51,7 +51,10 @@ import math
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import route_match as rmatch
+
 VERSION = 1
+INF = float("inf")
 
 DEFAULTS = {
     "arrive_radius_m": 60.0,
@@ -293,7 +296,8 @@ def _confidence(rec: dict, how: Optional[str], cfg: dict) -> str:
         return "low"
     closest = rec.get("closest_m")
     stand = rec.get("stand_s") or 0.0
-    if how == "stood" and stand >= 4 * cfg["min_stand_s"] and closest is not None and closest <= cfg["arrive_radius_m"] / 2:
+    if how == "stood" and stand >= 4 * cfg["min_stand_s"] and closest is not None and closest <= cfg["arrive_radius_m"] / 2 \
+            and not rec.get("pin_far"):
         return "high"
     if how in ("stood", "long"):
         return "medium"
@@ -367,11 +371,22 @@ def _track_stand(rec: dict, prev_speed, speed, dt, device_speed: bool, cfg: dict
 
 # ── the step ─────────────────────────────────────────────────────────────────
 
-def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tuple:
+def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route: Optional[dict] = None) -> tuple:
     """Feed one ACCEPTED fix {lat, lng, recorded_at, speed?}. `stops` ordered by
     stop_order, each {id, stop_order, name, lat, lng}. Returns (state, decisions);
-    decisions of type 'visit' are stop_visits upserts, the rest are log events."""
+    decisions of type 'visit' are stop_visits upserts, the rest are log events.
+
+    ROUTE MODE (`route` = route_match.prepare(...) with ok=True): every distance
+    to a stop is measured ON THE ROUTE - hypot(distance along the line between
+    the bus and the stop's place, the bus's offset from the line) - while the bus
+    is matched to the line (2D to the pin otherwise). So a stop on a section the
+    route drives twice is only reached on its own pass, a pin drawn off the road
+    is reached at its place on the road, a parallel road is not the stop, and a
+    first arrival needs the bus going the right way (not backwards along the
+    line, not crossing it on a flyover). Without a usable route: the 2D rule."""
     cfg = cfg or config()
+    if route is not None and not route.get("ok"):
+        route = None
     out: list = []
     if not stops:
         return state, out
@@ -417,6 +432,11 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
                                  f"(~{round(moved / max(run_s, 1.0) * 3.6)} km/h): not counted as standing still",
                                  repeat_s=_r1(run_s), moved_m=_r1(moved)))
     stand = (prev_speed, dt, device_speed, stale, credit)
+    rm = None
+    if route is not None:
+        rm = state.get("rm") or rmatch.new_state()
+        state["rm"] = rm
+        out += _route_events(rmatch.update(route, rm, p["lat"], p["lng"], dt, speed if device_speed else None), rm, t)
     if speed is not None:
         ema = state.get("speed_ema")
         state["speed_ema"] = speed if ema is None else 0.7 * ema + 0.3 * speed
@@ -428,24 +448,77 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
     R = cfg["arrive_radius_m"]
     t_prev = _parse(prev["t"]) if prev else t
 
+    def place(i):
+        if rm is None or not rm["on"]:
+            return None
+        return route["stops"].get(stops[i]["id"])
+
+    def end_dist(i):
+        pl = place(i)
+        if pl is not None:
+            g = rm["a"] - pl["along"]
+            return math.sqrt(g * g + rm["off"] * rm["off"])
+        return haversine_m(p["lat"], p["lng"], stops[i]["lat"], stops[i]["lng"])
+
     def seg_closest(i):
+        pl = place(i)
+        if pl is not None:
+            if rm["pon"] and seg_a is not p and not rm["jump"] and rm["pa"] is not None:
+                a0, a1, o0, o1 = rm["pa"], rm["a"], rm["poff"], rm["off"]
+                frac = 1.0 if a1 == a0 else (pl["along"] - a0) / (a1 - a0)
+                frac = 0.0 if frac < 0 else (1.0 if frac > 1 else frac)
+                g = a0 + frac * (a1 - a0) - pl["along"]
+                o = o0 + frac * (o1 - o0)
+                return math.sqrt(g * g + o * o), t_prev + (t - t_prev) * frac
+            return end_dist(i), t
         d, frac = closest_on_segment(seg_a, p, stops[i])
         at = t_prev + (t - t_prev) * frac if seg_a is not p else t
         return d, at
+
+    def near_dist(i, d_end):
+        pl = place(i)
+        if pl is None:
+            return d_end
+        if rm["off"] > R / 2 or _blocked(rm, pl) or _rec(state, stops[i]).get("blocked"):
+            return INF
+        g = rm["a"] - pl["along"]
+        return -g if g < 0 else g
 
     # Track closest approach for the current + lookahead stops.
     seg_d, end_d = {}, {}
     for i in range(k, min(n, k + 1 + int(cfg["lookahead"]))):
         d, at = seg_closest(i)
         seg_d[i] = (d, at)
-        end_d[i] = haversine_m(p["lat"], p["lng"], stops[i]["lat"], stops[i]["lng"])
+        end_d[i] = end_dist(i)
         rec = _rec(state, stops[i])
         if rec["closest_m"] is None or d < rec["closest_m"]:
             rec["closest_m"], rec["closest_at"] = d, _iso(at)
-        _track_near(rec, end_d[i], t, speed, cfg)
+        pl = place(i)
+        if pl is not None and pl["far"]:
+            rec["pin_far"] = True
+        _track_near(rec, near_dist(i, end_d[i]), t, speed, cfg)
+
+    def blocked(i):
+        pl = place(i)
+        return _blocked(rm, pl) if pl is not None else None
+
+    def gate(i, rec):
+        """Why a FIRST arrival at stop i must not count now (route mode), or None.
+        A stand blocked as CROSSING stays blocked until the bus leaves along the
+        route (it turned onto the route at the stop: credited then); a bus that
+        carries on across (a flyover) is never credited."""
+        if rm is None:
+            return None
+        pl = place(i)
+        why = rec.get("blocked") or (_blocked(rm, pl) if pl is not None else None)
+        if why == "crossing" and rec.get("blocked") and pl is not None and rm.get("moved")                 and rm.get("hlast") in ("fwd", "back"):
+            rec["blocked"] = None
+            rec["turned_in"] = True
+            return None
+        return why
 
     if k >= n:
-        out += _revisits(state, stops, p, t, speed, cfg, stand)
+        out += _revisits(state, stops, p, t, speed, cfg, stand, end_dist)
         return state, out
 
     inside = state.get("inside")
@@ -456,7 +529,10 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             rec["stand_n"] = (rec.get("stand_n") or 0) + 2
             rec["stand_s"] = max(rec.get("stand_s") or 0.0, rec["stand_run"])
             how = _stopped(rec, cfg)
-            if how:  # decided now, even if this fresh fix is already leaving the radius
+            why = gate(k, rec) if how else None
+            if why:
+                out += _block(stops[k], rec, why, t)
+            elif how:  # decided now, even if this fresh fix is already leaving the radius
                 out += _arrive(stops[k], rec, t, end_d[k], how, cfg)
         # Stops close together: already inside the NEXT stop's radius and nearer
         # to it — and MOVING (a standing bus whose GPS noise leans toward the next
@@ -464,7 +540,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
         if k + 1 < n and end_d.get(k + 1, 1e18) <= R and end_d[k + 1] < end_d[k]                 and (speed is None or speed > cfg["stand_mps"]):
             out += _close_stop(state, stops, k, t, cfg, f"reached the next stop {_name(stops[k + 1])} right after it")
             out.append(_next_changed(stops, state, t, "stops close together"))
-            out += _enter(state, stops, k + 1, t, end_d[k + 1], speed, cfg, stand)
+            out += _enter(state, stops, k + 1, t, end_d[k + 1], speed, cfg, stand, blocked(k + 1), rm)
             return state, out
         if end_d[k] <= R + cfg["exit_hysteresis_m"]:
             state["exit_count"] = 0
@@ -474,12 +550,22 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
                     rec["min_speed"] = speed if rec["min_speed"] is None else min(rec["min_speed"], speed)
                 _track_stand(rec, prev_speed, speed, dt, device_speed, cfg, p, t)
             how = None if rec["arrived"] or stale else _stopped(rec, cfg)
-            if how:
+            why = gate(k, rec) if how else None
+            if why:
+                out += _block(stops[k], rec, why, t)
+            elif how:
                 out += _arrive(stops[k], rec, t, end_d[k], how, cfg)
             return state, out
         state["exit_count"] = state.get("exit_count", 0) + 1
         if state["exit_count"] < int(cfg["exit_fixes"]):
             return state, out
+        # A stand blocked as CROSSING, and the bus now leaves ALONG the route:
+        # it had turned onto the route at the stop (credited, not a flyover).
+        how = _stopped(rec, cfg) if rm is not None and rec.get("blocked") == "crossing" and not rec["arrived"] else None
+        if how and rm["on"] and rm.get("hlast") in ("fwd", "back"):
+            rec["blocked"] = None
+            rec["turned_in"] = True
+            out += _arrive(stops[k], rec, t, end_d[k], how, cfg)
         out += _close_stop(state, stops, k, t, cfg, "left the stop radius")
         out.append(_next_changed(stops, state, t, f"left {_name(stops[k])}"))
         return state, out
@@ -494,8 +580,11 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
         moving_away = state["away"]["last_d"] is not None and end_d[k] > state["away"]["last_d"] + 5.0
         ck = _rec(state, stops[k])["closest_m"]
         went_by = ck is not None and ck <= cfg["pass_radius_m"]
+        # Route mode: never on a BACKWARD approach (driving the route in reverse
+        # reaches the later stops first; that is not "went by stop k").
+        backward = rm is not None and rm["on"] and rm.get("head") == "back"
         for j in range(k + 1, min(n, k + 1 + int(cfg["lookahead"]))):
-            if seg_d[j][0] <= R and (went_by or moving_away) and end_d[j] < end_d[k]:
+            if seg_d[j][0] <= R and (went_by or moving_away) and end_d[j] < end_d[k] and not backward:
                 target = j
                 break
         # GPS GAP (merged from the driver app's original forward scan): after
@@ -507,7 +596,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
         # depot that is also the last stop) could steal the pointer.
         if target is None and dt is not None and dt > cfg["max_interp_gap_s"] and                 haversine_m(prev["lat"], prev["lng"], p["lat"], p["lng"]) >= cfg["pass_radius_m"]:
             for j in range(min(n, k + 1 + int(cfg["lookahead"])), n):
-                dj = haversine_m(p["lat"], p["lng"], stops[j]["lat"], stops[j]["lng"])
+                dj = end_dist(j)
                 if dj <= R and dj < end_d[k]:
                     seg_d[j] = (dj, t)
                     end_d[j] = dj
@@ -525,7 +614,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             out.append(_next_changed(stops, state, t, f"reached {_name(stops[target])}"))
         state["k"] = target
         d_at = seg_d[target][1]
-        out += _enter(state, stops, target, d_at, end_d[target], speed, cfg, stand)
+        out += _enter(state, stops, target, d_at, end_d[target], speed, cfg, stand, blocked(target), rm)
         # Jumped through the whole radius within one segment (highway).
         if state.get("inside") == stops[target]["id"] and end_d[target] > R + cfg["exit_hysteresis_m"]:
             out += _close_stop(state, stops, target, t, cfg, "drove through the stop radius between two fixes")
@@ -536,8 +625,12 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
     away = state["away"]
     if k + 1 < n:
         rec = _rec(state, stops[k])
-        beyond = end_d.get(k + 1, haversine_m(p["lat"], p["lng"], stops[k + 1]["lat"], stops[k + 1]["lng"])) < \
-            haversine_m(stops[k]["lat"], stops[k]["lng"], stops[k + 1]["lat"], stops[k + 1]["lng"])
+        pk = place(k)
+        if pk is not None and place(k + 1) is not None:
+            beyond = rm["a"] > pk["along"]
+        else:
+            beyond = end_d.get(k + 1, end_dist(k + 1)) < \
+                haversine_m(stops[k]["lat"], stops[k]["lng"], stops[k + 1]["lat"], stops[k + 1]["lng"])
         farther = away["last_d"] is None or end_d[k] >= away["last_d"] - 10.0
         if beyond and farther and rec["closest_m"] is not None and end_d[k] >= rec["closest_m"] + cfg["away_m"]:
             away["count"] += 1
@@ -550,7 +643,7 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None) -> tup
             return state, out
     else:
         away["last_d"] = end_d[k]
-    out += _revisits(state, stops, p, t, speed, cfg, stand)
+    out += _revisits(state, stops, p, t, speed, cfg, stand, end_dist)
     return state, out
 
 
@@ -582,6 +675,52 @@ def _track_near(rec: dict, d: float, t: datetime, speed, cfg: dict) -> None:
         rec["near_stand_since"] = None
 
 
+def _blocked(rm: dict, pl: dict) -> Optional[str]:
+    """Why a FIRST arrival at a stop's place must not count (route mode): the bus
+    is driving the wrong way along the line (>= 40 m backwards), or it crossed
+    the line (a flyover or a crossing road) right at a stop that sits ON the line.
+    A side-street stop (pin off the line) may be reached across the line."""
+    head = rm.get("head")
+    if head == "back" and (rm.get("back_m") or 0.0) >= 40.0:
+        return "wrong_way"
+    if head == "cross" and pl["offset"] <= 25.0 and rm["off"] <= 30.0:
+        return "crossing"
+    return None
+
+
+def _block(s: dict, rec: dict, why: Optional[str], at: datetime) -> list:
+    rec["blocked"] = why
+    if rec.get("block_logged"):
+        return []
+    rec["block_logged"] = True
+    text = ("was driving the wrong way along the route" if why == "wrong_way"
+            else "was crossing the route (a flyover or a crossing road)")
+    return [_decision("stop_arrival_blocked", s, at,
+                      f"stood {round(rec.get('stand_s') or 0)} s at {_name(s)}'s place on the route but {text} - not counted as an arrival",
+                      reason=why or "crossing", stand_s=_r1(rec.get("stand_s")))]
+
+
+def _route_events(flags: dict, rm: dict, at: datetime) -> list:
+    out = []
+    if "left" in flags:
+        off = flags["left"]
+        conf = "high" if off >= 2 * rmatch.MAX_OFFSET_M else "medium"
+        out.append(_decision("route_left", None, at, f"left the route: {round(off)} m from the route line ({conf} confidence)",
+                             offset_m=_r1(off), confidence=conf))
+    if "rejoined" in flags:
+        jump = flags["rejoined"]
+        extra = f", {round(abs(jump))} m {'further along' if jump > 0 else 'back'}" if abs(jump) >= 200 else ""
+        out.append(_decision("route_rejoined", None, at, f"back on the route{extra}", jump_m=_r1(jump), along_m=_r1(rm["a"])))
+    if "ww_start" in flags:
+        conf = "high" if rm["off"] <= 30.0 else "medium"
+        out.append(_decision("route_wrong_way", None, at,
+                             f"driving the wrong way along the route ({round(flags['ww_start'])} m backwards, {conf} confidence)",
+                             back_m=_r1(flags["ww_start"]), along_m=_r1(rm["a"]), confidence=conf))
+    if "ww_end" in flags:
+        out.append(_decision("route_direction_ok", None, at, "driving the right way along the route again", along_m=_r1(rm["a"])))
+    return out
+
+
 def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> list:
     rec["arrived"] = True
     rec["status"] = "visited"
@@ -591,6 +730,8 @@ def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> 
     why = {"stood": f"stood still {round(rec.get('stand_s') or 0)} s",
            "long": f"did not move on for {round(rec.get('still_s') or 0)} s (phone speed unreliable)",
            "dwell": f"inside the radius {round(_dwell(rec) or 0)} s (no device speed)"}[how]
+    if rec.get("turned_in"):
+        why += ", turned onto the route there"
     return [_decision("stop_arrived", s, at, f"arrived at {_name(s)}: {why} ({conf} confidence)",
                       arrival=rec["entered_at"], distance_m=_r1(d), dwell_s=_dwell(rec),
                       stand_s=_r1(rec.get("stand_s")), min_speed_mps=_r1(rec.get("min_speed")),
@@ -598,7 +739,8 @@ def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> 
             _visit(s, "visited", rec, rec["entered_at"])]
 
 
-def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg: dict, stand=(None, None, True)) -> list:
+def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg: dict, stand=(None, None, True),
+           blocked: Optional[str] = None, rm: Optional[dict] = None) -> list:
     s = stops[i]
     rec = _rec(state, s)
     state["inside"] = s["id"]
@@ -611,17 +753,22 @@ def _enter(state: dict, stops: list, i: int, at: datetime, d: float, speed, cfg:
     rec["stand_n"] = 0
     rec["win"] = None
     rec["still_s"] = 0.0
+    if rm is not None:
+        rec["blocked"] = None
+        rec["block_logged"] = False
     out = [_decision("stop_entered", s, at, f"entered {_name(s)} radius ({round(d)} m)",
                      distance_m=_r1(d), radius_m=cfg["arrive_radius_m"], speed_mps=_r1(speed))]
     prev_speed, dt, device_speed = stand[:3]
     _track_stand(rec, prev_speed, speed, dt, device_speed, cfg, state.get("last_fix"), at)
     how = _stopped(rec, cfg)
-    if how:
+    if how and blocked:
+        out += _block(s, rec, blocked, at)
+    elif how:
         out += _arrive(s, rec, at, d, how, cfg)
     return out
 
 
-def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, stand=(None, None, True)) -> list:
+def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, stand=(None, None, True), dist=None) -> list:
     """Earlier (decided) stops the bus is at again: upgrade skipped -> passed ->
     visited, log a re-entry once per visit. Never moves the pointer back."""
     out = []
@@ -632,7 +779,7 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, 
         # Still at the stop we came back to? (exit hysteresis, like a normal stop)
         s = by_id[rv["stop_id"]]
         rec = _rec(state, s)
-        d = haversine_m(p["lat"], p["lng"], s["lat"], s["lng"])
+        d = dist(stops.index(s)) if dist else haversine_m(p["lat"], p["lng"], s["lat"], s["lng"])
         if d <= R + cfg["exit_hysteresis_m"]:
             if speed is not None:
                 rv["min_speed"] = speed if rv.get("min_speed") is None else min(rv["min_speed"], speed)
@@ -660,7 +807,7 @@ def _revisits(state: dict, stops: list, p: dict, t: datetime, speed, cfg: dict, 
         rec = _rec(state, s)
         if rec["status"] is None:
             continue
-        d = haversine_m(p["lat"], p["lng"], s["lat"], s["lng"])
+        d = dist(i) if dist else haversine_m(p["lat"], p["lng"], s["lat"], s["lng"])
         if d > R:
             continue
         state["revisit"] = {"stop_id": s["id"], "entered_at": _iso(t), "min_speed": speed,
@@ -693,9 +840,13 @@ def finalize(state: dict, stops: list, at, cfg: Optional[dict] = None) -> tuple:
     return state, out
 
 
-def summary(state: dict, stops: list, cfg: Optional[dict] = None) -> dict:
-    """Next stop, ETA and progress for the app / dashboard."""
+def summary(state: dict, stops: list, cfg: Optional[dict] = None, route: Optional[dict] = None) -> dict:
+    """Next stop, ETA and progress for the app / dashboard. With a usable route
+    the distance to the next stop is the distance ALONG the route."""
     cfg = cfg or config()
+    if route is not None and not route.get("ok"):
+        route = None
+    rm = state.get("rm") if route is not None else None
     n = len(stops)
     k = min(state.get("k", 0), n)
     rows = []
@@ -714,13 +865,25 @@ def summary(state: dict, stops: list, cfg: Optional[dict] = None) -> dict:
     if k < n:
         s = stops[k]
         dist = haversine_m(lf["lat"], lf["lng"], s["lat"], s["lng"]) if lf else None
+        factor = cfg["road_factor"]
+        pl = route["stops"].get(s["id"]) if rm is not None and rm.get("on") else None
+        if pl is not None and lf:
+            g = pl["along"] - rm["a"]
+            dist = -g if g < 0 else g
+            factor = 1.0
         sp = state.get("speed_ema")
         eta = None
         if dist is not None:
-            eta = round(dist * cfg["road_factor"] / max(sp or 0.0, cfg["min_eta_speed_mps"]))
+            eta = round(dist * factor / max(sp or 0.0, cfg["min_eta_speed_mps"]))
         nxt = {"stop_id": s["id"], "stop_order": s.get("stop_order"), "name": s.get("name"),
                "distance_m": _r1(dist), "eta_s": eta, "at_stop": state.get("inside") == s["id"]}
-    return {"next_stop": nxt, "next_index": k, "total": n, "done": done, "skipped": skipped,
-            "progress_pct": round(100.0 * (done + skipped) / n, 1) if n else 0.0,
-            "stops": rows, "last_fix_at": lf["t"] if lf else None,
-            "arrive_radius_m": cfg["arrive_radius_m"]}
+    out = {"next_stop": nxt, "next_index": k, "total": n, "done": done, "skipped": skipped,
+           "progress_pct": round(100.0 * (done + skipped) / n, 1) if n else 0.0,
+           "stops": rows, "last_fix_at": lf["t"] if lf else None,
+           "arrive_radius_m": cfg["arrive_radius_m"]}
+    if route is not None:
+        out["route"] = {"quality": route.get("quality"), "length_m": _r1(route.get("length_m")),
+                        "along_m": _r1(rm.get("prog")) if rm else None, "on_route": bool(rm and rm.get("on")),
+                        "offset_m": _r1(rm.get("off")) if rm and rm.get("off") is not None and rm.get("off") != INF else None,
+                        "wrong_way": bool(rm and rm.get("ww"))}
+    return out

@@ -65,6 +65,13 @@ def gate(name, build, seed=1, sigma=15.0, started_at=None):
     return {"name": name, "fixes": tr.fixes, "trip_started_at": started_at, "expect": verdict}
 
 
+def _prep_vec(name, coords, stops, far_m, rt):
+    return {"name": name, "coords": coords, "stops": stops, "far_m": far_m,
+            "expect": {"ok": rt["ok"], "quality": rt["quality"], "length_m": rt.get("length_m"),
+                       "issues": [i["code"] for i in rt.get("issues", [])],
+                       "stops": {k: [v["along"], v["offset"], v["far"]] for k, v in rt.get("stops", {}).items()}}}
+
+
 def main():
     s3 = [A, g.offset(A, 0, 1500), g.offset(A, 0, 3000)]
     vec = {"generated_at": datetime.now(timezone.utc).isoformat(), "progression": [], "gate": []}
@@ -129,10 +136,36 @@ def main():
         vec["pipeline"].append({"name": sc["id"], "cfg": sc.get("cfg") or {}, "stops": r["stops"], "fixes": r["fixes"],
                                 "expect": {"decisions": [[d["type"], d.get("stop_id"), d.get("status")] for d in r["decisions"]],
                                            "statuses": r["statuses"]}})
+    # ROUTE MODE: the route line too (route_match.prepare + stop_progress with
+    # the route). Placements / quality first, then every scenario end to end.
+    import route_match as rmatch
+    vec["route_prepare"] = []
+    extra = [("missing", None, [A]), ("too_short", [A, g.offset(A, 0, 50)], [A, g.offset(A, 0, 50)]),
+             ("far_pin", [A, g.offset(A, 0, 3000)], [A, g.offset(A, 174, 1500), g.offset(A, 0, 3000)]),
+             ("off_line", [A, g.offset(A, 0, 3000)], [A, g.offset(A, 900, 1500), g.offset(A, 0, 3000)])]
+    for name, road, pts in extra:
+        coords = None if road is None else [[q[1], q[0]] for q in road]
+        stops = g.stops_from(pts)
+        rt = rmatch.prepare(coords, stops, far_m=60.0)
+        vec["route_prepare"].append(_prep_vec(name, coords, stops, 60.0, rt))
+    vec["pipeline_route"] = []
+    for sc in scn.SCENARIOS:
+        r = scn.run(sc, route_mode=True)
+        cfg = sp.config(sc.get("cfg"))
+        coords = [[q[1], q[0]] for q in (sc.get("road") or sc["stops"])]
+        vec["route_prepare"].append(_prep_vec(sc["id"], coords, r["stops"], cfg["arrive_radius_m"], r["route"]))
+        rmst = r["state"].get("rm") or {}
+        vec["pipeline_route"].append({"name": sc["id"], "cfg": sc.get("cfg") or {}, "stops": r["stops"], "fixes": r["fixes"],
+                                      "route_coords": coords, "far_m": cfg["arrive_radius_m"],
+                                      "expect": {"decisions": [[d["type"], d.get("stop_id"), d.get("status")] for d in r["decisions"]],
+                                                 "statuses": r["statuses"],
+                                                 "rm": {"on": rmst.get("on"), "head": rmst.get("head"), "ww": rmst.get("ww"),
+                                                        "prog": rmst.get("prog")}}})
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(vec, f, ensure_ascii=False)
-    print(f"wrote {OUT}: {len(P)} progression + {len(G)} gate + {len(vec['pipeline'])} pipeline vectors")
+    print(f"wrote {OUT}: {len(P)} progression + {len(G)} gate + {len(vec['pipeline'])} pipeline + "
+          f"{len(vec['route_prepare'])} route_prepare + {len(vec['pipeline_route'])} pipeline_route vectors")
 
 
 if __name__ == "__main__":
