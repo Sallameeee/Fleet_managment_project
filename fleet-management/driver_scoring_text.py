@@ -139,7 +139,7 @@ def negative(crit: str, s: dict, weeks: int) -> Optional[dict]:
     win_en = f"in the last {en_count(weeks, 'week')}"
     if crit == "speeding" and s["speeding"]:
         n = s["speeding_week"] or s["speeding"]
-        when_ar, when_en = ("هذا الأسبوع", "this week") if s["speeding_week"] else (win_ar, win_en)
+        when_ar, when_en = ("خلال آخر ٧ أيام", "in the last 7 days") if s["speeding_week"] else (win_ar, win_en)
         return _both(f"تجاوز السرعة المسموح بها {ar_count(n, 'time')} {when_ar} (أعلى سرعة {ar_num(s['max_kmh'])} كم/س)",
                      f"Exceeded the speed limit {en_count(n, 'time')} {when_en} (top speed {s['max_kmh']} km/h)")
     if crit == "start" and (s["late"] or s["early_start"]):
@@ -378,8 +378,8 @@ def fact_text(f: dict) -> dict:
     if c == "on_time_start":
         return _both("بدء في الموعد", "Started on time")
     if c == "slow_running":
-        return _both(f"وقت إضافي غير مبرَّر بين المحطات: {ar_num(f['minutes'])} دقيقة",
-                     f"Unexplained extra time between stops: {f['minutes']} min")
+        return _both(f"وقت إضافي غير مبرَّر بين المحطات: {ar_count(int(f['minutes']), 'minute')}",
+                     f"Unexplained extra time between stops: {en_count(int(f['minutes']), 'minute')}")
     if c == "on_time_despite_traffic":
         return _both("ضمن المعتاد رغم الزحام", "Within the usual time despite traffic")
     if c == "left_stop_early":

@@ -14,6 +14,7 @@ import {
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import Icon from "@/components/Icon";
+import EvaluationHighlight from "@/components/EvaluationHighlight";
 import { fmt } from "@/components/PhoneReadiness";
 
 // Same cadence as the other live pages (Buses today): a manager glancing at the
@@ -175,6 +176,9 @@ export default function TodayPage() {
               })}
             </div>
           )}
+          <div className="mt-12">
+            <EvaluationHighlight />
+          </div>
         </>
       )}
     </div>

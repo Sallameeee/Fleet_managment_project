@@ -34,7 +34,7 @@ const MANAGER_NAV: { href: string; key: string; perm?: string; group: string; sc
   { href: "/manager", key: "nav.dashboard", group: "nav.grpMonitoring" },
   { href: "/manager/full-view", key: "nav.fullView", perm: "view_tracking", group: "nav.grpMonitoring" },
   { href: "/manager/history", key: "nav.history", perm: "view_tracking", group: "nav.grpMonitoring" },
-  { href: "/manager/performance", key: "nav.performance", perm: "view_tracking", group: "nav.grpMonitoring", schoolOnly: true, feature: "performance" },
+  { href: "/manager/evaluation", key: "nav.evaluation", perm: "view_reports", group: "nav.grpMonitoring" },
   { href: "/manager/logs", key: "nav.logs", perm: "view_tracking", group: "nav.grpMonitoring", schoolOnly: true, feature: "logs" },
   { href: "/manager/buses-today", key: "nav.busesToday", perm: "view_tracking", group: "nav.grpMonitoring", schoolOnly: true, feature: "buses_today" },
   { href: "/manager/drivers", key: "nav.drivers", perm: "manage_drivers", group: "nav.grpManagement" },

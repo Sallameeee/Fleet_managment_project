@@ -240,7 +240,7 @@ def _eta_line(org_id: str) -> dict:
     try:
         import eta_metrics as em
         from routers.eta import _records
-        recs = _records(datetime.now(timezone.utc) - timedelta(days=28), org_id)
+        recs = _records(datetime.now(timezone.utc) - timedelta(days=56), org_id)
         return em.org_line([r for r in recs if r.get("org_id") == org_id])
     except Exception:
         return {"ready": False}

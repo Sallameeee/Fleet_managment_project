@@ -7,6 +7,7 @@
 // Times are shown in Africa/Cairo (stored UTC). Data is the caller's org only.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getTripScoring, type TripScoring } from "@/lib/scoring";
 import mapboxgl from "mapbox-gl";
 import MapView, { type MapboxMap } from "@/components/MapView";
 import { useT } from "@/lib/i18n";
@@ -361,6 +362,8 @@ export default function TripDebugPage() {
 
           <EtaSection data={data} tripId={tripId} />
 
+          <ScoringSection tripId={tripId} />
+
           <section className="rounded-xl border border-white/10 p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <h2 className="me-auto text-sm font-semibold uppercase tracking-wide text-slate-400">
@@ -495,6 +498,60 @@ function EtaSection({ data, tripId }: { data: TripDebug; tripId: string }) {
             </li>
           ))}
         </ol>
+      )}
+    </section>
+  );
+}
+
+/** How this trip affected the driver evaluation (driver_trip_scores): the
+ *  criterion scores, the facts and every decision the evaluation took. */
+function ScoringSection({ tripId }: { tripId: string }) {
+  const { t, lang } = useT();
+  const [s, setS] = useState<TripScoring | null>(null);
+  useEffect(() => {
+    setS(null);
+    getTripScoring(tripId)
+      .then(setS)
+      .catch(() => setS(null));
+  }, [tripId]);
+  if (!s) return null;
+  const f = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB", { maximumFractionDigits: 0 });
+  const pick = (x: { ar: string; en: string }) => (lang === "ar" ? x.ar : x.en);
+  return (
+    <section className="rounded-xl border border-white/10 p-4">
+      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-400">{t("ev.tdTitle")}</h2>
+      {!s.measured ? (
+        <p className="text-sm text-slate-400">{t("ev.tdNotMeasured")}</p>
+      ) : (
+        <div className="space-y-3 text-sm">
+          {s.status === "excluded" && (
+            <p className="text-amber-300">
+              {t("ev.tdExcludedNote")} {(s.excluded ?? []).map(pick).join(lang === "ar" ? "، " : ", ")}
+            </p>
+          )}
+          {Object.entries(s.totals ?? {}).map(([k, v]) => (
+            <p key={k} className="text-slate-300">
+              {t("ev.tdTotal")} ({t(`ev.kind.${k}`)}): <span className="font-semibold text-white">{v === null ? "—" : f.format(v)}</span>
+            </p>
+          ))}
+          {(s.criteria ?? []).length > 0 && (
+            <p className="text-slate-400">{(s.criteria ?? []).map((c) => `${pick(c.name)} ${f.format(c.score)}`).join(" · ")}</p>
+          )}
+          {(s.facts ?? []).length > 0 && (
+            <ul className="list-disc space-y-1 ps-5 text-slate-200">
+              {(s.facts ?? []).map((x, i) => (
+                <li key={i}>{pick(x)}</li>
+              ))}
+            </ul>
+          )}
+          {(s.decisions ?? []).length > 0 && (
+            <ul className="list-disc space-y-1 ps-5 text-slate-400">
+              {(s.decisions ?? []).map((x, i) => (
+                <li key={i}>{pick(x)}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );

@@ -182,8 +182,8 @@ class Text(unittest.TestCase):
         s = tx.summarize([rec(0, {"speeding": 50}, facts=[{"code": "speeding", "crit": "speeding", "max_kmh": 98, "limit": 80,
                                                             "severity": "serious", "impact": -36}])], T0 + timedelta(days=1))
         neg = tx.negative("speeding", s, 8)
-        self.assertEqual(neg["ar"], "تجاوز السرعة المسموح بها مرة واحدة هذا الأسبوع (أعلى سرعة ٩٨ كم/س)")
-        self.assertEqual(neg["en"], "Exceeded the speed limit 1 time this week (top speed 98 km/h)")
+        self.assertEqual(neg["ar"], "تجاوز السرعة المسموح بها مرة واحدة خلال آخر ٧ أيام (أعلى سرعة ٩٨ كم/س)")
+        self.assertEqual(neg["en"], "Exceeded the speed limit 1 time in the last 7 days (top speed 98 km/h)")
         for c in ds.CRITERIA:
             for t in (tx.positive(c, {**s, "speeding": 0, "jam_ok": 1, "on_time": 2, "late": 0, "all_served": 3,
                                       "off_route": 0, "wrong_way": 0, "left_early": 0, "slow": 0, "limit": 80}),):

@@ -196,3 +196,25 @@ html.light .table-scroll {
 @media (max-width: 767px) {
   .table-scroll-hint { display: block; padding: 6px 12px 2px; font-size: 11px; color: rgb(var(--c-slate-500)); }
 }
+
+/* Driver evaluation: stars (brand green in both themes, mirrored in RTL so a
+   half star fills from the reading side). */
+.ev-star-fill { fill: #3AA76D; }
+[dir="rtl"] .ev-stars { transform: scaleX(-1); }
+
+/* Weekly report: print only the report, on white paper, whatever the theme. */
+@media print {
+  @page { size: A4; margin: 14mm; }
+  html, html.light {
+    --c-ink-950: 255 255 255; --c-ink-900: 255 255 255; --c-ink-850: 255 255 255;
+    --c-ink-800: 214 220 228; --c-ink-700: 190 198 210;
+    --c-slate-100: 15 23 42; --c-slate-200: 30 41 59; --c-slate-300: 51 65 85;
+    --c-slate-400: 82 96 115; --c-slate-500: 110 122 140; --c-strong: 15 23 42;
+    --c-brand-sage: 44 130 85;
+  }
+  body * { visibility: hidden; }
+  #ev-report, #ev-report * { visibility: visible; }
+  #ev-report { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; padding: 0; background: #fff; }
+  .ev-noprint { display: none !important; }
+  #ev-report tr { break-inside: avoid; }
+}

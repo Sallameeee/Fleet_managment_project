@@ -131,6 +131,7 @@ GAP_S = 120.0                 # no accepted fix for longer = a "no position" epi
 LATE_S = 60.0                 # a fix that reached the server later = sent late
 UNVERIFIABLE_GAP_S = 90.0
 SPEED_FLOOR_KMH = BOUNDS["speed_limit_kmh"][0]
+SPEED_MERGE_S = 20.0
 DEAD_ZONE_M = 500.0
 SAME_PLACE_M = 300.0
 DETOUR_M = 300.0
@@ -534,18 +535,18 @@ def _decision(code: str, **params) -> dict:
 
 
 def speeding_episodes(profile: list, limit: float, t0: Optional[str] = None) -> list:
-    """Confirmed episodes: consecutive profile points above the limit (gap <= 15 s),
-    at least 2 points or 8 s. Severity by the highest confirmed speed."""
+    """Confirmed episodes: profile points above the limit, at least 2 points or
+    8 s. A short dip below the limit (under SPEED_MERGE_S) does not split an
+    episode: one continuous fast stretch counts once. Severity by the highest
+    confirmed speed."""
     eps, cur = [], []
     for t, v in profile or []:
-        if v > limit:
-            if cur and t - cur[-1][0] > 15:
-                eps.append(cur)
-                cur = []
-            cur.append((t, v))
-        elif cur:
+        if v <= limit:
+            continue
+        if cur and t - cur[-1][0] > SPEED_MERGE_S:
             eps.append(cur)
             cur = []
+        cur.append((t, v))
     if cur:
         eps.append(cur)
     out = []
@@ -756,8 +757,8 @@ def score_trip(m: dict, org: "_Org", excluded: Optional[dict] = None) -> dict:
             ratio = excess / exp_sum if exp_sum else 0.0
             sc = 100.0 * (1 - min(1.0, ratio / cfg["running_zero_excess"]))
             crit["running"] = {"score": round(sc, 1), "conf": 1.0}
-            if excess > 0:
-                facts.append(_fact("slow_running", "running", sc - 100, minutes=round(excess / 60.0, 1), pct=round(100 * ratio)))
+            if excess >= 60:
+                facts.append(_fact("slow_running", "running", sc - 100, minutes=round(excess / 60.0), pct=round(100 * ratio)))
             elif jam_ok:
                 facts.append(_fact("on_time_despite_traffic", "running", 0, stretches=jam_ok))
         else:

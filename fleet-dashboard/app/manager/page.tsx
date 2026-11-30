@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import EvaluationHighlight from "@/components/EvaluationHighlight";
 import { getDashboardSummary, type DashboardSummary } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import { alertText } from "@/lib/alertText";
@@ -60,6 +61,8 @@ export default function ManagerDashboardPage() {
         <Card label={t("summary.offline")} value={d.offline} accent="text-slate-300" />
         <Card label={t("summary.workingNow")} value={d.working_now} accent="text-brand" />
       </div>
+
+      <EvaluationHighlight />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Top driver this month */}
