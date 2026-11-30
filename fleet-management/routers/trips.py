@@ -693,7 +693,8 @@ def _log_auto_start(trip: dict, ev: dict, route_name: Optional[str]) -> None:
     msg = (f"Trip started automatically: the bus left {stop}"
            + (f" at {lifecycle.fmt_time_en(left)}" if left else "")
            + (f" and was {round(float(dist))} m away" if dist is not None else "")
-           + (f", moving at {round(float(spd) * 3.6)} km/h" if spd is not None else "")
+           # A phone without a speed reading reports 0: say nothing rather than "0 km/h".
+           + (f", moving at {round(float(spd) * 3.6)} km/h" if spd is not None and float(spd) >= 0.5 else "")
            + ". The driver was notified.")
     trip_events.emit(trip, "auto_start", msg, {**keep, "route": route_name, "started_at": trip.get("started_at")})
 

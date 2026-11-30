@@ -30,3 +30,37 @@ Build recipe / machine gotchas: docs/tracking-fix-progress.md + docs/readiness-a
 | Step | State |
 |---|---|
 | Read docs, pull both repos | done (both up to date) |
+| Backend | done: auto_trip.py (rules + glue), today_logic.py, routers/today.py, POST /trips/departure-notice, start_mode=auto validation, auto-end in post_pings + sweeper, /log-settings/auto-trip, end_reason in /pings /heartbeat /status. Paths 126 → 129 |
+| Tests (backend) | 167 pass (new: test_auto_trip 22, test_today_logic 21, test_auto_trip_api 13 through the real FastAPI app on the in-memory DB) |
+| Dashboard | done: /manager/today (landing page after org login + impersonation; nav "Today" first, old Dashboard renamed "Overview"), Automatic trips section in Settings → Tracking; tsc clean |
+| App | done (RouteMind-app feat/today-and-autotrip): TripReminders.kt (exact alarms, Start trip action, boot re-arm), lib/trip_reminders.dart, departure watch (lib/tracking_core/departure_watch.dart on the vendored stepProgress), auto-start in the tracking isolate (window fixes uploaded as the trip's first fixes), auto-end notice, Home shows the next unrun assignment. 1.4.0+6. flutter test: 349 pass / 20 skipped; update_test "allow-installs" failed once under full-suite load, passes alone (timing flake on this machine) |
+| Migration 052 | APPLIED to prod 2026-11-30 ~00:40 Cairo: dry run → apply → apply again. Checksums of trips / location_pings / stop_visits / profiles / organizations / alerts / assignments identical before and after; 44 trips start_mode=manual |
+| Deploy | Fleet main 5d10f85: Railway GET / commit 5d10f85c496c, sweeper running; Vercel Production 5d10f85 success; CI (backend image + parity) success; smoke 13/13 PASS (129 paths) |
+| Screenshots | C:/Users/ibrah/RouteMind_DEMO/screens_today/today_{ar,en}_{light,dark}_{desktop,mobile}.png from qa/today_demo_server.py (in-memory fictional day, clock frozen 07:50; no production data) |
+
+## Review fixes from the screenshots
+- Tone rule (red/amber edge) showed only on the first attention row: the list's divide-* border colour overrode it → own element.
+- "٦ / ٤ محطات" ambiguous in RTL → "٤ من ٦ محطات".
+- English UI with Arabic data: route name ran into the shift label, "محطة 5" flipped → flex items + <bdi>, server sentences wrap names in FSI/PDI isolates.
+- Phone indicator truncated the route on phones → moved under the driver line.
+- Departure rule: phones without a speed reading report 0 → a growing distance from stop 1 also counts as moving (+ test).
+
+## Gotchas this session
+- Headless Chrome --screenshot hangs on the Next dev HMR socket → CDP script (scratchpad cdp_shots.py, websockets).
+- qa_lib defaults to slugs school-test / acme-bus-co: ALWAYS set QA_UNI_SLUG=qa-longrun-uni QA_SCHOOL_SLUG=qa-auth-school (qa/autotrip_e2e.py asserts it).
+- PATCH /assignments needs the full body; qa harness sets times with the service role on qa_ rows.
+- qa_ fixtures: qa/out/session6_fixtures.json (+ qa org auto_trip settings changed: restore with `qa/autotrip_e2e.py restore`).
+
+## Session 2026-11-30 morning (owner: no emulator — real phone on USB)
+- Emulator attempt abandoned (8 GB RAM: system_server died under load). Owner's Redmi 12 (32db220c7d74) used instead.
+- Phone safety: no readiness report from any account since 1.3.0 was installed → app was signed out; the QA build
+  (lib/main_qa.dart, 8 h signed test token for qa_drv1_u) installed with `install -r` (same key, nothing uninstalled);
+  every report after launch came from qa_drv1_u.
+- PASS: start reminder fired at the exact minute (06:01:02) "حان موعد رحلة qa_Route u" with «بدء الرحلة»; second
+  reminder at +3 min "لم تبدأ رحلة qa_Route u بعد"; tapping «بدء الرحلة» opened the pre-trip readiness check;
+  the departure-watch notice "يُستخدم الموقع حتى ٠٦:٣١ فقط للتحقق من بدء رحلة qa_Route u." shows while it runs.
+- BUG found + fixed (da68885, then next commit): the watch's location stream died when a screen using the same
+  location plugin closed (readiness check), and a naive restart was killed by the late cancel of the old stream
+  (one plugin stream per engine). Now: restart after 45 s without a position, and cancel BEFORE re-listening.
+- Mock GPS on HyperOS: test providers get dropped (Play services / HyperOS) → qa/emu_route_drive.py re-registers
+  them every 4 fixes; with PHONE_SERIAL set it drives the phone instead of the emulator.
