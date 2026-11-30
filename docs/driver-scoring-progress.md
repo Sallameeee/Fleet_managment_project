@@ -20,7 +20,14 @@ Design: docs/driver-scoring-design.md. Report: docs/driver-scoring-report.md.
 | Dashboard | done: /manager/evaluation (+ person, report, settings, how), Today/Overview highlight, Trip debug section, Performance merged as the School "Trip log" tab, tsc clean |
 | App | done: 1.6.0+8, lib/evaluation/my_evaluation_screen.dart, Profile -> تقييمي, tests + screenshot suite |
 | Screenshots | C:/Users/ibrah/RouteMind_DEMO/screens_scoring (dash_*, app_*, weekly_report_{ar,en}.pdf) from qa/scoring_demo_server.py |
-| Ship | in progress |
+| Tests before merge | backend 239 OK; scenarios 42/42; Dart parity 166/166; dashboard tsc clean + next build OK; flutter test 464 pass / 32 skipped (render-only) |
+| Migration 055 | APPLIED to prod 2026-11-30 ~09:50 UTC: dry run -> apply -> apply again; real-data fingerprint (trips, pings, stop visits, profiles, orgs, alerts, assignments, routes, stops) identical before / after / after backfill / after cleanup |
+| Merge + deploy | Fleet main 9394880 (then 1df4dcd, qa script only); Railway GET / commit 1df4dcd, sweeper running, 143 paths; Vercel Production success; CI (backend image + parity) success. RouteMind-app main 9197140 (1.6.0+8) |
+| Backfill | 44 finished trips measured (rt.backfill, writes only to the new tables); nobody rated yet in production (too few real trips in the last 8 weeks) |
+| Live check | qa/smoke.py 13/13 PASS; qa/scoring_live_check.py 13/13 PASS (a qa_ trip measured by the sweeper in ~140 s and excluded as qa_account; admin, driver and School separation) |
+| APK | C:/Users/ibrah/RouteMind_DEMO/RouteMind_Fleet_Driver_v1.6.0+8_release.apk (120.4 MB, sha256 804ecba5...6e09, versionCode 8 / 1.6.0, release key 7B82...A00D, API = Railway prod; libapp contains /scoring/me) |
+| Release | 1.6.0 build 8 PUBLISHED optional (release 58860e68, 4 parts, signer match); qa_ super admin permissions restored to view_all |
+| Cleanup | session8 ledger -> .cleaned: trip 1928024c (+children, its evaluation row cascaded), 4 assignments, 2 routes, 4 buses, 2 students, 10 qa_ users; qa org settings restored; no qa_ evaluation rows; public/_qa seed removed; local servers stopped |
 
 ## Facts found
 - Production: 44 trips (acme 16, school-test 16, engy 7, qa-longrun-uni 5); fixes every 5-10 s; device speed
