@@ -186,8 +186,10 @@ def predict(ctx: dict, model: Optional[dict], mapbox: Optional[dict], route_acc:
         # of day) is removed, and its measured error sets its weight
         cal = {s: calibration(route_acc, s, stops[j]["id"], tod_now) for s in est}
         est = {s: v / (1.0 + cal[s][1]) for s, v in est.items()}
+        measured = dict(est)  # every source keeps being recorded and measured
         rels = {s: cal[s][0] for s in est}
-        # A source measured more than twice as wrong as the best one here only adds noise.
+        # A source measured more than twice as wrong as the best one here only
+        # adds noise to the blend (it is still measured, so it can come back).
         best = min(rels.values())
         est = {s: v for s, v in est.items() if rels[s] <= 2.0 * best}
         rels = {s: rels[s] for s in est}
@@ -204,7 +206,7 @@ def predict(ctx: dict, model: Optional[dict], mapbox: Optional[dict], route_acc:
         out.append({"stop_id": stops[j]["id"], "stop_order": stops[j].get("stop_order"), "name": stops[j].get("name"),
                     "eta_s": round(blend), "eta_at": (now + timedelta(seconds=blend)).isoformat(),
                     "spread_s": round(spread), "approx": bool(approx), "at_stop": here,
-                    "sources": {s: round(v) for s, v in est.items()},
+                    "sources": {s: round(v) for s, v in measured.items()},
                     "weights": {s: round(ws[s] / tw, 3) for s in est} if tw else {}})
     return {"stops": out, "delay": delay,
             "weights": {s: round(rel_error(route_acc, s), 3) for s in SOURCES}}

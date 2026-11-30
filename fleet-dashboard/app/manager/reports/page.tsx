@@ -433,7 +433,6 @@ function EtaLine() {
     getEtaOrgLine().then(setLine).catch(() => setLine(null));
   }, []);
   if (!line) return null;
-  const nf = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB");
   const arrow = line.trend === "up" ? "↑" : line.trend === "down" ? "↓" : "→";
   const trendKey = line.trend === "up" ? "eta.trendUp" : line.trend === "down" ? "eta.trendDown" : "eta.trendFlat";
   return (
@@ -441,7 +440,9 @@ function EtaLine() {
       <span className="text-slate-300">{t("eta.reportLine")}:</span>
       {line.status === "ready" ? (
         <>
-          <span className="font-semibold tabular-nums text-white">{nf.format(line.pct ?? 0)}%</span>
+          <span className="font-semibold tabular-nums text-white">
+            {new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB", { style: "percent" }).format((line.pct ?? 0) / 100)}
+          </span>
           <span
             className={`text-sm ${line.trend === "up" ? "text-brand-sage" : line.trend === "down" ? "text-amber-300" : "text-slate-400"}`}
             title={t(trendKey)}

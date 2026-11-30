@@ -195,7 +195,8 @@ class Prediction(unittest.TestCase):
         p1 = ep.predict(self.ctx(), model, mb, acc)
         w = p1["stops"][2]["weights"]
         self.assertGreater(w["history"], w.get("mapbox", 0))
-        self.assertNotIn("live", w)                     # 8x worse than the best: left out
+        self.assertNotIn("live", w)                     # 8x worse than the best: left out of the blend ...
+        self.assertIn("live", p1["stops"][2]["sources"])  # ... but still recorded and measured
         # Mapbox calibrated: its -30 % bias is removed (sources keep raw values below the blend).
         self.assertGreater(p1["stops"][2]["sources"]["mapbox"], 400)
 

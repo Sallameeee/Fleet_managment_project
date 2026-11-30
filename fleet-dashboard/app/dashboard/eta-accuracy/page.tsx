@@ -26,7 +26,9 @@ function nf(lang: string, digits = 0) {
 
 function pct(v: number | null | undefined, lang: string): string {
   if (v === null || v === undefined) return "—";
-  return `${nf(lang).format(Math.round(v))}%`;
+  return new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB", { style: "percent", maximumFractionDigits: 0 }).format(
+    Math.round(v) / 100,
+  );
 }
 
 function dur(s: number | null | undefined, lang: string, t: (k: string) => string): string {
@@ -176,9 +178,21 @@ function SourceBar({ name, stat, color, lang, strong }: { name: string; stat: Et
 }
 
 function Trend({ data, lang, t }: { data: EtaAccuracy; lang: string; t: (k: string) => string }) {
-  const W = 640, H = 200, P = { l: 34, r: 12, t: 12, b: 26 };
   const pts = data.weekly;
   const rtl = lang === "ar";
+  // Phones: a narrower drawing (larger text after scaling), every other date.
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 640px)");
+    const on = () => setCompact(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  // The axis sits on the reading side; dates keep room at both ends.
+  const W = compact ? 340 : 640, H = compact ? 190 : 200;
+  const P = rtl ? { l: 24, r: 42, t: 12, b: 26 } : { l: 42, r: 24, t: 12, b: 26 };
+  const fs = compact ? 10.5 : 10;
   if (pts.length === 0) return null;
   const x = (i: number) => {
     const span = W - P.l - P.r;
@@ -208,20 +222,22 @@ function Trend({ data, lang, t }: { data: EtaAccuracy; lang: string; t: (k: stri
       </div>
       <p className="mt-1 text-sm text-slate-500">{t("eta.trendHint")}</p>
       <div className="mt-4 overflow-hidden rounded-xl border border-ink-800 bg-ink-900/40 p-3">
-        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={t("eta.trend")}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={t("eta.trend")} direction="ltr" style={{ direction: "ltr" }}>
           {[0, 25, 50, 75, 100].map((v) => (
             <g key={v}>
               <line x1={P.l} x2={W - P.r} y1={y(v)} y2={y(v)} stroke="var(--eta-grid)" strokeWidth={1} />
-              <text x={rtl ? W - 4 : 4} y={y(v) + 4} fontSize={10} fill="var(--eta-axis)" textAnchor={rtl ? "end" : "start"}>
-                {nf(lang).format(v)}%
+              <text x={rtl ? W - 4 : 4} y={y(v) + 4} fontSize={fs} fill="var(--eta-axis)" textAnchor={rtl ? "end" : "start"}>
+                {pct(v, lang)}
               </text>
             </g>
           ))}
-          {pts.map((w, i) => (
-            <text key={w.week} x={x(i)} y={H - 6} fontSize={10} fill="var(--eta-axis)" textAnchor="middle">
-              {weekLabel(w.week, lang)}
-            </text>
-          ))}
+          {pts.map((w, i) =>
+            compact && (pts.length - 1 - i) % 2 ? null : (
+              <text key={w.week} x={x(i)} y={H - 6} fontSize={fs} fill="var(--eta-axis)" textAnchor="middle">
+                {weekLabel(w.week, lang)}
+              </text>
+            ),
+          )}
           {series.map(({ s, d }) =>
             d ? (
               <polyline key={s} points={d} fill="none" stroke={SRC_COLOR[s]} strokeWidth={s === "blended" ? 2.5 : 1.5}

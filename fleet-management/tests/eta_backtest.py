@@ -335,6 +335,12 @@ def main():
                 err = (row["eta_at"] - actual).total_seconds() / 60 if actual else None
                 print(f"   {row['t'].astimezone(CAIRO):%H:%M:%S}  ETA {row['eta_at'].astimezone(CAIRO):%H:%M:%S}  error {err:+5.1f} min"
                       f"{'  DELAY DETECTED' if row['delay'] else ''}  {row['sources']}")
+    if "--records" in sys.argv:  # the clean learner's accuracy records (demo / screenshots)
+        out = sys.argv[sys.argv.index("--records") + 1]
+        with open(out, "w", encoding="utf-8") as fh:
+            json.dump({"records": clean.records, "excluded": {f"{k}:{r}": c for (k, r), c in excluded.items()},
+                       "trips_learned": clean.trips_learned, "stops": [s["id"] for s in stops], "week0": WEEK0.isoformat()},
+                      fh, default=str)
     if "--json" in sys.argv:
         out = sys.argv[sys.argv.index("--json") + 1]
         with open(out, "w", encoding="utf-8") as fh:

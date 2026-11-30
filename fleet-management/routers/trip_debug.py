@@ -171,6 +171,11 @@ def _diagnosis(d: dict, counts: dict, hb: dict) -> list:
     return out
 
 
+def eta_ar_minutes(n: int) -> str:
+    from eta_runtime import ar_minutes
+    return ar_minutes(n)
+
+
 def _eta_section(trip: dict, stops: list) -> dict:
     """Predicted vs actual arrival per stop, in plain words, plus whether the
     trip teaches the learning ETA (eta_trip_log)."""
@@ -198,13 +203,22 @@ def _eta_section(trip: dict, stops: list) -> dict:
     def hm(t):
         return datetime.fromisoformat(str(t).replace("Z", "+00:00")).astimezone(tz).strftime("%H:%M")
 
+    def by_minutes(m: int) -> str:
+        """Formal Arabic "by N minutes": بدقيقة واحدة، بدقيقتين، بـ 3 دقائق، بـ 12 دقيقة."""
+        if m == 1:
+            return "بدقيقة واحدة"
+        if m == 2:
+            return "بدقيقتين"
+        return f"بـ {m} دقائق" if 3 <= m <= 10 else f"بـ {m} دقيقة"
+
     def words(err_s: float) -> tuple:
         m = round(abs(err_s) / 60.0)
         if m == 0:
             return "on time (within a minute)", "في الموعد (بفارق أقل من دقيقة)"
+        unit = "min"
         if err_s > 0:
-            return f"{m} min earlier than predicted", f"أبكر من المتوقع بـ {m} دقيقة"
-        return f"{m} min later than predicted", f"متأخرة عن المتوقع بـ {m} دقيقة"
+            return f"{m} {unit} earlier than predicted", f"أبكر من المتوقع {by_minutes(m)}"
+        return f"{m} {unit} later than predicted", f"متأخرة عن المتوقع {by_minutes(m)}"
 
     for s in stops:
         rs = [r for r in by_stop.get(s["id"], []) if r["source"] == "blended"]
@@ -217,7 +231,7 @@ def _eta_section(trip: dict, stops: list) -> dict:
             en, ar = words(float(r["error_s"]))
             lines.append({"horizon_min": r["horizon_min"], "predicted_at": r["predicted_at"], "error_s": r["error_s"],
                           "text_en": f"{r['horizon_min']} min before: predicted {hm(r['predicted_at'])}; the bus arrived {en}.",
-                          "text_ar": f"قبل {r['horizon_min']} دقيقة: كان المتوقع {hm(r['predicted_at'])}، ووصلت الحافلة {ar}."})
+                          "text_ar": f"قبل {eta_ar_minutes(r['horizon_min'])}: كان المتوقع {hm(r['predicted_at'])}، ووصلت الحافلة {ar}."})
         srcs = {}
         for r in by_stop.get(s["id"], []):
             if r["horizon_min"] == 10:

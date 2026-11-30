@@ -20,4 +20,19 @@ docs/tracking-fix-progress.md, docs/readiness-and-updates-progress.md, docs/toda
 | Step | State |
 |---|---|
 | Read docs, pull both repos | done (both up to date) |
-| Part A route_match.py + stop_progress route mode | in progress |
+| Part A route_match.py + stop_progress route mode | DONE 23b3dd8: 48/48 route mode, 42/42 2D, 166/166 Python = Dart vectors |
+| Part B/C backend | DONE 638c7d0: eta_learn / eta_predict / eta_metrics / eta_runtime / eta_learning / mapbox_eta / route_runtime, routers/eta.py (paths 129 -> 133), migrations 053 + 054 (NOT applied yet), 210 tests pass |
+| Part D backtest | DONE: docs/eta-report.md (blended 75 % -> 91 % within 2 min over 8 weeks; ours beats Mapbox from week 2-3) |
+| Dashboard | DONE 72db646 + review fixes: /dashboard/eta-accuracy, Reports line, Trip debug ETA + test switch, History test switch, route quality |
+| App | DONE RouteMind-app c5b9c56 (feat/route-eta): 1.5.0+7, flutter test 457 pass / 20 skipped |
+| Migrations 053 + 054 | APPLIED to prod 2026-11-30 (dry run, apply, apply again); real-data fingerprints identical (qa/out/checksums_054_*.txt) |
+| Mapbox | MAPBOX_TOKEN (existing public pk. token, works server-side) + MAPBOX_MONTHLY_CAP=50000 set on Railway |
+| Backfill | 44 trips assessed, 6 learned (acme 5, engy 1), real data unchanged |
+| APK | C:/Users/ibrah/RouteMind_DEMO/RouteMind_Fleet_Driver_v1.5.0+7_release.apk, sha256 955765b3..., release key 7B82...A00D |
+| Screenshots | C:/Users/ibrah/RouteMind_DEMO/screens_eta (qa/eta_demo_server.py + backtest records; reviewed: chart axis RTL, Arabic percent, Arabic minute agreement, mobile chart fixed) |
+| Next | merge both repos, verify Railway + Vercel, smoke, publish 1.5.0 release, cleanup |
+
+## Gotchas
+- Bash heredocs containing apostrophes break in this tool: write patch scripts with the Write tool.
+- eta_runtime snapshots only on fresh fixes (<= 90 s old): late backlog is not what anybody saw.
+- Mapbox driving-traffic allows max 3 coordinates per request (bus -> next -> next+1).
