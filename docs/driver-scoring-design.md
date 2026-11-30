@@ -262,4 +262,19 @@ Spread of the person's per-trip total scores over the window (recency-weighted m
 
 ## 8. Changes made while building (kept up to date)
 
-(none yet)
+* **Repeated problems weigh more (STRICTNESS = 2).** A plain average of per-trip scores put everyone between 85 and
+  100: a driver late on 40 % of trips still had 4.5 stars. A criterion's score now falls two points for every point
+  its (shrunk) trip average loses; the neutral prior stays 85 in the final scale. One bad trip in twenty still costs
+  little (a 0 among nineteen 100s: 95 → 90).
+* **The severe-speeding cap limits the score (65), not only the stars**, so it also moves the ranking (a driver at
+  120 km/h must not rank above a careless one), and it counts **trips** with severe speeding, not episodes: one
+  disastrous trip with two severe episodes no longer caps a good driver (found by the backtest).
+* **Speeding episodes merge across dips shorter than 20 s.** A stretch hovering around the limit split into several
+  episodes (found on real and simulated trips).
+* **Running time is judged only against other drivers.** The timetable fallback (with the route's own bias) reduces to
+  comparing a lone driver with himself, so it was dropped: with no peer on the route, running time is "not measured".
+* **A missed trip counts only for discipline** (we cannot know whether the bus ran without the app), for the person
+  holding the phone (the supervisor in Schools).
+* "Unexplained extra time between stops" is reported from one full minute; trips with "most remarks" are those under
+  95.
+* Sentences say "in the last 7 days" (what the count really covers), not "this week".
