@@ -64,3 +64,36 @@ Build recipe / machine gotchas: docs/tracking-fix-progress.md + docs/readiness-a
   (one plugin stream per engine). Now: restart after 45 s without a position, and cancel BEFORE re-listening.
 - Mock GPS on HyperOS: test providers get dropped (Play services / HyperOS) → qa/emu_route_drive.py re-registers
   them every 4 fixes; with PHONE_SERIAL set it drives the phone instead of the emulator.
+- CORRECTION: the location request dropping 2-8 s after each (re)registration was caused by the HARNESS (the
+  keep-alive re-added the test providers every 8 s; re-adding replaces the provider and drops its clients). Fixed:
+  re-add only when missing. The app changes stay as safeguards (stall restart like the trip's GPS watchdog, cancel
+  before re-listen).
+- PASS (phone, production, qa_drv1_u, trip 7743c018): automatic start (start_mode=auto, started_at = arrival at
+  qa_Stop A 06:45:04, "the bus left qa_Stop A at 6:51 AM and was 403 m away") + notification "بدأت الرحلة تلقائيًا";
+  Today API: Running "Next stop: qa_Stop B, in about 1 min."; automatic end at qa_Stop D after 2 min ("The trip
+  will end automatically at 6:56 AM if the bus is still there" → ended 6:56, end_reason auto_completed, rule
+  at_last_stop); phone notification "تم إنهاء الرحلة تلقائيًا" 18 s later; Home reset.
+- Fixed after the device run: speed omitted from the auto-start log when the phone has no speed reading (Fleet
+  a6589ec, deployed); a reminder of an assignment whose trip started is cleared on the next sync; Home says
+  "لا توجد رحلات أخرى اليوم" when all of today's trips are done (app 083c5ba).
+- App main = 083c5ba (fast-forward of feat/today-and-autotrip), pushed. flutter test 351 pass / 20 skipped.
+- Cleanup 07:0x: qa org auto_trip settings restored (none), `cleanup_ledger.py --apply` (session6 → .cleaned):
+  trip 7743c018 (+children), 4 assignments, 2 routes, 4 buses, 2 students, 10 qa_ users; real-data checksums of
+  trips / location_pings / stop_visits / profiles / organizations / alerts / assignments identical to the
+  pre-migration baseline. Mock location providers removed from the phone.
+- APK: C:/Users/ibrah/RouteMind_DEMO/RouteMind_Fleet_Driver_v1.4.0+6_release.apk (built from app main 083c5ba,
+  lib/main.dart; 1.4.0 / versionCode 6; release key 7B82…A00D; sha256 de80dca2…94c6; no QA entry point inside).
+- PUBLISHED 1.4.0 build 6 (optional, release e7037c19, 4 parts) through the App releases API (qa/publish_release.py;
+  standing qa_ super admin given manage_app_releases for the run, restored to view_all). /app/update: build 5 →
+  1.4.0 offered, build 6 → none. A first attempt was refused by the script's own check (signer_status is "match");
+  its 4 orphaned upload parts were deleted from the bucket.
+- Phone left with the official 1.4.0 (app data cleared: it only held the qa_ session), signed out, no mock providers.
+
+## Final state
+| Item | State |
+|---|---|
+| Fleet main | a6589ec (Railway a6589ec8975c, sweeper running; Vercel production from 5d10f85 onward) |
+| RouteMind-app main | 083c5ba |
+| Migration 052 | applied |
+| App release | 1.4.0+6 published (optional) |
+| qa_ data | cleaned; real-data checksums identical to the baseline |

@@ -45,6 +45,7 @@ def main() -> int:
         r = c.post(f"{API}/admin/app-releases/upload-urls", headers=h, json={"size": len(data), "filename": os.path.basename(a.apk)})
         r.raise_for_status()
         up = r.json()
+        print("upload_id", up["upload_id"])
         for p in up["parts"]:
             chunk = data[p["start"]:p["end"]]
             pr = c.put(p["url"], content=chunk, headers={"Content-Type": "application/octet-stream", "x-upsert": "true"})
@@ -55,8 +56,9 @@ def main() -> int:
         ins = r.json()
         print({k: ins.get(k) for k in ("package_name", "version_name", "version_code", "sha256", "signer_status",
                                        "newer_than_previous", "build_exists", "previous")})
-        if not (ins["package_ok"] and ins["newer_than_previous"] and not ins["build_exists"] and ins["signer_status"] in ("same", "first")):
+        if not (ins["package_ok"] and ins["newer_than_previous"] and not ins["build_exists"] and ins["signer_status"] in ("match", "same", "first")):
             print("REFUSED: inspection not acceptable")
+            c.delete(f"{API}/admin/app-releases/uploads/{up['upload_id']}", headers=h, params={"part_count": len(up["parts"])})
             return 2
         if a.dry_run:
             c.delete(f"{API}/admin/app-releases/uploads/{up['upload_id']}", headers=h, params={"part_count": len(up["parts"])})
