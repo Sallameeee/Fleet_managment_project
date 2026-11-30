@@ -336,3 +336,49 @@ def moved_without_start(a: dict, start_local: Optional[datetime], detected: date
     except Exception as exc:
         log.warning("moved_without_start %s failed: %s", a.get("id"), str(exc)[:160])
         return False
+
+
+# ── wrong way along the route (route mode of the shared stop rule) ──────────
+WRONG_WAY_EVERY_S = 15 * 60
+_wrong_way_sent: dict = {}
+
+
+def wrong_way_type_available() -> bool:
+    """True once migration 053 added wrong_way to alert_type."""
+    def _f():
+        supabase.table("alerts").select("id").eq("type", "wrong_way").limit(1).execute()
+        return True
+    return lc._cached("enum:wrong_way", _f)
+
+
+def wrong_way_detected(trip: dict, decision: dict, last_fix: Optional[dict] = None) -> bool:
+    """The shared rule (route mode) saw the bus drive the wrong way along its
+    route (>= 80 m backwards on the line). One alert + one notification per trip
+    per 15 minutes; Trip debug already has the decision line. Never raises."""
+    try:
+        enabled, _thr, notify = _settings(trip["org_id"], "wrong_way", 0)
+        if not enabled:
+            return False
+        at = datetime.fromisoformat(str(decision["at"]).replace("Z", "+00:00"))
+        bucket = int(at.timestamp() // WRONG_WAY_EVERY_S)
+        last = _wrong_way_sent.get(trip["id"])
+        if last is not None and bucket - last < 1:
+            return False
+        _wrong_way_sent[trip["id"]] = bucket
+        pl = decision.get("payload") or {}
+        conf = pl.get("confidence") or "medium"
+        name = _route_name(trip.get("route_id")) or ""
+        en = f"The bus is driving the wrong way along route {name}." if name else "The bus is driving the wrong way along its route."
+        ar = f"الحافلة تسير عكس اتجاه المسار {name}." if name else "الحافلة تسير عكس اتجاه مسارها."
+        if wrong_way_type_available():
+            _insert_alert({"org_id": trip["org_id"], "trip_id": trip["id"], "driver_id": trip.get("driver_id"),
+                           "type": "wrong_way", "lat": (last_fix or {}).get("lat"), "lng": (last_fix or {}).get("lng"),
+                           "detail": en, "occurred_at": at.isoformat(),
+                           "meta": {"message_ar": ar, "message_en": en, "confidence": conf, "back_m": pl.get("back_m")}})
+        if notify:
+            _notify_manager(trip["org_id"], "wrong_way", "Bus driving the wrong way", en, trip["id"],
+                            f"wrong_way:{trip['id']}:{bucket}")
+        return True
+    except Exception as exc:
+        log.warning("wrong_way alert %s failed: %s", trip.get("id"), str(exc)[:160])
+        return False

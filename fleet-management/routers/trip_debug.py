@@ -171,6 +171,62 @@ def _diagnosis(d: dict, counts: dict, hb: dict) -> list:
     return out
 
 
+def _eta_section(trip: dict, stops: list) -> dict:
+    """Predicted vs actual arrival per stop, in plain words, plus whether the
+    trip teaches the learning ETA (eta_trip_log)."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Africa/Cairo")
+    out = {"available": False, "stops": [], "learning": None, "is_test": bool(trip.get("is_test"))}
+    try:
+        rows = (supabase.table("eta_accuracy").select("stop_id, horizon_min, source, predicted_at, actual_at, error_s")
+                .eq("trip_id", trip["id"]).execute().data) or []
+        out["available"] = True
+    except Exception:
+        return out
+    try:
+        lg = supabase.table("eta_trip_log").select("eligible, reasons, samples, learned_at").eq("trip_id", trip["id"]).limit(1).execute().data
+        if lg:
+            import eta_learn as el
+            out["learning"] = {**lg[0], "reason_text": [{"code": r, "en": el.REASONS.get(r, (r, r))[0], "ar": el.REASONS.get(r, (r, r))[1]}
+                                                        for r in lg[0].get("reasons") or []]}
+    except Exception:
+        pass
+    by_stop: dict = {}
+    for r in rows:
+        by_stop.setdefault(r["stop_id"], []).append(r)
+
+    def hm(t):
+        return datetime.fromisoformat(str(t).replace("Z", "+00:00")).astimezone(tz).strftime("%H:%M")
+
+    def words(err_s: float) -> tuple:
+        m = round(abs(err_s) / 60.0)
+        if m == 0:
+            return "on time (within a minute)", "في الموعد (بفارق أقل من دقيقة)"
+        if err_s > 0:
+            return f"{m} min earlier than predicted", f"أبكر من المتوقع بـ {m} دقيقة"
+        return f"{m} min later than predicted", f"متأخرة عن المتوقع بـ {m} دقيقة"
+
+    for s in stops:
+        rs = [r for r in by_stop.get(s["id"], []) if r["source"] == "blended"]
+        if not rs:
+            continue
+        rs.sort(key=lambda r: -r["horizon_min"])
+        actual = rs[0]["actual_at"]
+        lines = []
+        for r in rs:
+            en, ar = words(float(r["error_s"]))
+            lines.append({"horizon_min": r["horizon_min"], "predicted_at": r["predicted_at"], "error_s": r["error_s"],
+                          "text_en": f"{r['horizon_min']} min before: predicted {hm(r['predicted_at'])}; the bus arrived {en}.",
+                          "text_ar": f"قبل {r['horizon_min']} دقيقة: كان المتوقع {hm(r['predicted_at'])}، ووصلت الحافلة {ar}."})
+        srcs = {}
+        for r in by_stop.get(s["id"], []):
+            if r["horizon_min"] == 10:
+                srcs[r["source"]] = r["error_s"]
+        out["stops"].append({"stop_id": s["id"], "name": s.get("name"), "stop_order": s.get("stop_order"),
+                             "actual_at": actual, "predictions": lines, "sources_h10": srcs})
+    return out
+
+
 @router.get("/{trip_id}")
 def trip_debug(trip_id: str, current_user: dict = Depends(ADMIN)):
     org_id = current_user["org_id"]
@@ -209,6 +265,7 @@ def trip_debug(trip_id: str, current_user: dict = Depends(ADMIN)):
         "log_available": trip_events.available(),
         "retention_days": trip_events.RETENTION_DAYS,
         "timezone": "Africa/Cairo",
+        "eta": _eta_section(trip, progress_runtime.load_stops(trip.get("route_id"))),
     }
 
 

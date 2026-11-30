@@ -23,7 +23,7 @@ FAILS = []
 # /admin/app-releases/upload-urls, /admin/app-releases/inspect,
 # /admin/app-releases/{release_id}, /admin/app-releases/uploads/{upload_id},
 # /app/update, /app/update-events, /drivers/me/readiness, /drivers/{driver_id}/readiness).
-EXPECTED_PATHS = 129
+EXPECTED_PATHS = 133
 
 
 def check(name, ok, ev, warn=False):

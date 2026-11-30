@@ -212,7 +212,8 @@ def _build_track(org_id: str, subject: dict, effective_route_id, effective_stop,
     if effective_stop:
         target = next((s for s in stops if (s.get("name") or "").strip().lower() == effective_stop.strip().lower()), None)
         if target:
-            result["drop_off_stop"] = {"name": target.get("name"), "lat": target.get("lat"), "lng": target.get("lng"), "stop_order": target.get("stop_order")}
+            result["drop_off_stop"] = {"id": target.get("id"), "name": target.get("name"), "lat": target.get("lat"),
+                                       "lng": target.get("lng"), "stop_order": target.get("stop_order")}
         else:
             result["drop_off_stop"] = {"name": effective_stop, "lat": None, "lng": None, "stop_order": None}
 
@@ -255,6 +256,17 @@ def _build_track(org_id: str, subject: dict, effective_route_id, effective_stop,
         result["online"] = entry.get("online", False)
         result["live_state"] = entry.get("live_state", "offline")
     result["trip"] = _trip_events_today(org_id, effective_route_id, supervisor_driver_id)
+    # ONE ETA everywhere: the server's prediction for THIS passenger's stop
+    # (eta_runtime: live + Mapbox + learned history), not a phone-side guess.
+    result["eta"] = None
+    tr = result.get("trip")
+    dst = result.get("drop_off_stop") or {}
+    if tr and tr.get("status") == "active" and dst.get("id"):
+        try:
+            import eta_runtime
+            result["eta"] = eta_runtime.for_stop({"id": tr["id"], "status": "active"}, dst["id"])
+        except Exception:
+            result["eta"] = None
     return result
 
 

@@ -126,6 +126,20 @@ def today(current_user: dict = Depends(require_permission("view_tracking"))):
     except Exception:
         pass
 
+    # ONE ETA everywhere: the server's live prediction (eta_runtime) replaces
+    # the progression's rough distance / speed guess for the next stop.
+    etas = {}
+    active_ids = [t["id"] for t in trips_by_a.values() if t and t.get("status") == "active"]
+    if active_ids:
+        try:
+            import eta_runtime
+            if eta_runtime.available():
+                for r in _rows(supabase.table("eta_live").select("trip_id, computed_at, payload").in_("trip_id", active_ids)):
+                    if r.get("computed_at") and (now - datetime.fromisoformat(str(r["computed_at"]).replace("Z", "+00:00")))                             .total_seconds() <= eta_runtime.CURRENT_MAX_AGE_S:
+                        etas[r["trip_id"]] = r.get("payload") or {}
+        except Exception:
+            etas = {}
+
     out = []
     for a in assignments:
         route = routes.get(a.get("route_id")) or {}
@@ -143,6 +157,11 @@ def today(current_user: dict = Depends(require_permission("view_tracking"))):
             if not isinstance(state, dict) or state.get("v") != sp.VERSION:
                 state = sp.new_state()
             progress = sp.summary(state, stops, cfg)
+            ep_rows = (etas.get(trip["id"]) or {}).get("stops") or []
+            nx = (progress or {}).get("next_stop")
+            if nx and ep_rows and ep_rows[0].get("stop_id") == nx.get("stop_id"):
+                nx["eta_s"] = ep_rows[0].get("eta_s")
+                nx["approx"] = bool(ep_rows[0].get("approx"))
         lv = {**(live.get(trip["id"]) or {}), "last_fix_at": trip.get("last_fix_at")} if trip else None
         res = today_logic.classify(
             now=now, start=start, end=end, trip=trip, live=lv, progress=progress,
@@ -163,7 +182,8 @@ def today(current_user: dict = Depends(require_permission("view_tracking"))):
             "started_at": trip.get("started_at") if trip else None,
             "ended_at": trip.get("ended_at") if trip else None,
             "start_mode": trip.get("start_mode") if trip else None,
-            "next_stop": ({"name": nxt.get("name"), "eta_s": nxt.get("eta_s"), "at_stop": nxt.get("at_stop")} if nxt else None),
+            "next_stop": ({"name": nxt.get("name"), "eta_s": nxt.get("eta_s"), "at_stop": nxt.get("at_stop"),
+                           "approx": nxt.get("approx", True)} if nxt else None),
         })
     out.sort(key=today_logic.sort_key)
     counts = {g: sum(1 for r in out if r["group"] == g) for g in today_logic.GROUPS}

@@ -677,6 +677,13 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
             out["not_started"] = anomalies.check_not_started(now=now)
         except Exception as exc:
             log.warning("sweep: not_started: %s", str(exc)[:120])
+        # The learning ETA: finished trips teach the model (eta_learning.py,
+        # throttled inside; never in a request).
+        try:
+            import eta_learning
+            out["eta_learned"] = eta_learning.sweep(now=now)
+        except Exception as exc:
+            log.warning("sweep: eta learning: %s", str(exc)[:120])
     return out
 
 

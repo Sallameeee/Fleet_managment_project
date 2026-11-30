@@ -138,3 +138,6 @@ app.include_router(_log_settings.router)
 from routers import today as _today  # noqa: E402
 
 app.include_router(_today.router)
+from routers import eta as _eta  # noqa: E402
+
+app.include_router(_eta.router)

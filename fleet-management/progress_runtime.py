@@ -24,6 +24,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
+import route_runtime
 import stop_progress as sp
 import trip_events
 import trip_lifecycle as lifecycle
@@ -152,6 +153,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
         if not stops:
             return None
         cfg = org_config(trip["org_id"])
+        route, _coords = route_runtime.load(trip.get("route_id"), stops, cfg["arrive_radius_m"])
         fixes = [{"lat": a["lat"], "lng": a["lng"], "speed": a.get("speed"),
                   "recorded_at": a["recorded_dt"].isoformat() if a.get("recorded_dt") else a["recorded_at"]}
                  for a in accepted]
@@ -159,7 +161,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
             state, version = _load_state(trip["id"])
             decisions: list = []
             for f in fixes:
-                state, ds = sp.step(state, stops, f, cfg)
+                state, ds = sp.step(state, stops, f, cfg, route)
                 decisions += ds
             if _save_state(trip["id"], state, version):
                 _apply_visits(trip, [d for d in decisions if d["type"] == "visit"])
@@ -170,7 +172,22 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                                                  f"{len(ignored)} fix(es) older than the last one used were ignored for stop progress",
                                                  {"count": len(ignored), "first": ignored[0]["payload"]}))
                 trip_events.write(rows)
-                return {**sp.summary(state, stops, cfg), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+                for d in decisions:
+                    if d["type"] == "route_wrong_way":
+                        try:
+                            import anomalies
+                            anomalies.wrong_way_detected(trip, d, state.get("last_fix"))
+                        except Exception as exc:
+                            log.warning("wrong-way alert %s failed: %s", trip.get("id"), str(exc)[:160])
+                summ = {**sp.summary(state, stops, cfg, route), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+                try:
+                    import eta_runtime
+                    eta = eta_runtime.on_progress(trip, state, stops, route, cfg, decisions)
+                    if eta is not None:
+                        summ["eta"] = eta
+                except Exception as exc:
+                    log.warning("eta update %s failed: %s", trip.get("id"), str(exc)[:200])
+                return summ
         trip_events.emit(trip, "progress_conflict", "stop progress not updated: concurrent updates kept winning",
                          {"fixes": len(fixes)})
     except Exception as exc:
@@ -199,8 +216,10 @@ def finalize(trip: dict, at: datetime) -> None:
         log.warning("progress finalize %s failed: %s", trip.get("id"), str(exc)[:200])
 
 
-def view(trip: dict) -> dict:
-    """Current progress summary for a trip (empty progression when unavailable)."""
+def view(trip: dict, with_line: bool = False) -> dict:
+    """Current progress summary for a trip (empty progression when unavailable).
+    with_line: also the simplified route line the driver app prepares itself
+    (route mode on the phone = the server's line, point for point)."""
     stops = load_stops(trip.get("route_id"))
     cfg = org_config(trip["org_id"])
     state = sp.new_state()
@@ -209,4 +228,18 @@ def view(trip: dict) -> dict:
             state, _ = _load_state(trip["id"])
         except Exception:
             pass
-    return {**sp.summary(state, stops, cfg), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+    route, coords = route_runtime.load(trip.get("route_id"), stops, cfg["arrive_radius_m"])
+    out = {**sp.summary(state, stops, cfg, route), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+    if route is not None and not route.get("ok"):
+        out["route"] = {"quality": route.get("quality"), "length_m": round(route.get("length_m") or 0.0, 1),
+                        "along_m": None, "on_route": False, "offset_m": None, "wrong_way": False}
+    if with_line and route is not None and route.get("ok") and coords:
+        out["route_line"] = coords
+    try:
+        import eta_runtime
+        eta = eta_runtime.current(trip)
+        if eta is not None:
+            out["eta"] = eta
+    except Exception:
+        pass
+    return out

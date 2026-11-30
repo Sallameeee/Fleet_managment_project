@@ -175,6 +175,9 @@ class PingIn(BaseModel):
     # Horizontal accuracy (m) of the fix, when the phone reports it (048). Feeds
     # the GPS filter's accuracy allowance and the low_accuracy tag.
     accuracy: Optional[float] = Field(None, ge=0, le=1_000_000)
+    # The phone said the fix came from a mock location provider (054). Such a
+    # trip never teaches the learning ETA (eta_learn.assess_trip).
+    mocked: Optional[bool] = None
 
 
 class HeartbeatIn(BaseModel):
@@ -1195,7 +1198,7 @@ def post_pings(
             naive_local += was_local
         norm.append({"lat": p.lat, "lng": p.lng, "speed": p.speed, "heading": p.heading,
                      "battery": p.battery, "net_state": p.net_state, "accuracy": p.accuracy,
-                     "recorded_dt": dt, "recorded_at": dt.isoformat()})
+                     "mocked": p.mocked, "recorded_dt": dt, "recorded_at": dt.isoformat()})
     norm.sort(key=lambda n: n["recorded_dt"])
     min_ts, max_ts = norm[0]["recorded_dt"], norm[-1]["recorded_dt"]
     # Phone state travels with the newest fix of the batch.
@@ -1294,6 +1297,8 @@ def post_pings(
             row["net_state"] = n.get("net_state")
         if accuracy_col:
             row["accuracy"] = n.get("accuracy")
+        if mocked_col and n.get("mocked") is not None:
+            row["mocked"] = bool(n.get("mocked"))
         if tag:
             row["is_outlier"] = bool(n.get("reject_reason"))
             row["reject_reason"] = n.get("reject_reason")
@@ -1301,6 +1306,7 @@ def post_pings(
         return row
 
     accuracy_col = lifecycle.has_col("location_pings", "accuracy")
+    mocked_col = lifecycle.has_col("location_pings", "mocked")
     to_store = accepted + outliers  # raw outliers kept (tagged); duplicates are not data
     stored = 0
     if to_store:
@@ -1582,7 +1588,7 @@ def trip_progress(trip_id: str, current_user: dict = Depends(require_role("drive
     trip = _load_own_trip_for_pings(trip_id, current_user)
     full = supabase.table("trips").select("*").eq("id", trip_id).limit(1).execute().data
     t = full[0] if full else trip
-    return {"trip_id": trip_id, "status": t["status"], "progress": progress_runtime.view(t),
+    return {"trip_id": trip_id, "status": t["status"], "progress": progress_runtime.view(t, with_line=True),
             "live": live_status.for_trip(t)}
 
 
