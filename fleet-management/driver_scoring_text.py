@@ -410,7 +410,7 @@ def fact_text(f: dict) -> dict:
     if c == "moved_without_start":
         return _both("تحركت الحافلة قبل بدء الرحلة", "The bus moved before the trip was started")
     if c == "proper_trip":
-        return _both("بدء وإنهاء سليمان", "Started and ended properly")
+        return _both("بدء الرحلة وإنهاؤها بشكل سليم", "Started and ended properly")
     if c == "tracking_off":
         why = {"location_off": ("إيقاف الموقع", "location turned off"), "permission_removed": ("إلغاء إذن الموقع", "location access removed"),
                "app_closed": ("إغلاق التطبيق", "app closed")}.get(f.get("why"), ("إيقاف التتبع", "tracking stopped"))

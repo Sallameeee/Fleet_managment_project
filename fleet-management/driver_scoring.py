@@ -1079,7 +1079,7 @@ def aggregate(records: list, *, kind: str, module: str, cfg: dict, end: datetime
         "stars": stars, "cap": cap, "trips": n_trips, "days": len(days), "criteria": crits,
         "min_trips": cfg["min_trips"], "min_days": cfg["min_days"],
         "best": [r["trip_id"] for _, r in sorted(scored, key=lambda x: (-x[0], x[1]["started_at"]))[:3]],
-        "worst": [r["trip_id"] for t, r in scored[:3] if t < 100],
+        "worst": [r["trip_id"] for t, r in scored[:3] if t < 95],
     }
 
 

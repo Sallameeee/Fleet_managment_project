@@ -531,7 +531,7 @@ function ScoringSection({ tripId }: { tripId: string }) {
           )}
           {Object.entries(s.totals ?? {}).map(([k, v]) => (
             <p key={k} className="text-slate-300">
-              {t("ev.tdTotal")} ({t(`ev.kind.${k}`)}): <span className="font-semibold text-white">{v === null ? "—" : f.format(v)}</span>
+              {t("ev.tdTotal")} ({t(`ev.role.${k}`)}): <span className="font-semibold text-white">{v === null ? "—" : f.format(v)}</span>
             </p>
           ))}
           {(s.criteria ?? []).length > 0 && (

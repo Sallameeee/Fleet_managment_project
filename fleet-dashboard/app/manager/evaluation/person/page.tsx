@@ -130,9 +130,7 @@ export default function PersonPage() {
                     </div>
                   </div>
                 </div>
-              ) : (
-                <p className="text-sm text-slate-400">{t("ev.pendingShort")}</p>
-              )}
+              ) : null}
             </div>
             <p className={`mt-4 max-w-2xl text-[1.05rem] leading-relaxed ${cur?.cap ? "text-amber-500" : "text-slate-200"}`}>
               {bi(cur?.headline, lang) || t("ev.noTripsYet")}
@@ -179,7 +177,7 @@ export default function PersonPage() {
             </section>
           )}
 
-          {d.series.length > 1 && (
+          {d.series.filter((x) => x.status === "rated").length > 1 && (
             <section className="mt-10">
               <h2 className="text-base font-semibold text-white">{t("ev.overWeeks")}</h2>
               <WeekChart series={d.series} lang={lang} />
@@ -413,9 +411,9 @@ function TripItem({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="grid w-full grid-cols-[8.5rem_1fr_2.5rem] items-start gap-3 px-1 py-3 text-start text-sm hover:bg-ink-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        className="grid w-full grid-cols-[1fr_2.5rem] items-start gap-x-3 gap-y-0.5 px-1 py-3 text-start text-sm hover:bg-ink-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:grid-cols-[8.5rem_1fr_2.5rem]"
       >
-        <span className="text-slate-400">{dayLabel(x.date, lang)}</span>
+        <span className="col-span-2 text-xs text-slate-400 sm:col-span-1 sm:text-sm">{dayLabel(x.date, lang)}</span>
         <span className="min-w-0">
           <span className="block truncate text-slate-200">{x.route ?? "—"}</span>
           <span className={`block ${x.status === "excluded" ? "text-slate-500" : neg.length ? "text-amber-500/90" : "text-slate-400"}`}>{note}</span>
@@ -423,7 +421,7 @@ function TripItem({
         <span className="text-end tabular-nums text-slate-200">{x.total === null ? "—" : f.format(Math.round(x.total))}</span>
       </button>
       {open && (
-        <div className="mb-3 space-y-3 ps-[9.25rem] text-sm">
+        <div className="mb-3 space-y-3 ps-1 text-sm sm:ps-[9.25rem]">
           {Object.keys(x.criteria).length > 0 && (
             <p className="text-slate-400">
               {Object.entries(x.criteria)
