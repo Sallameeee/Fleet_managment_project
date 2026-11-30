@@ -66,3 +66,23 @@ docs/tracking-fix-progress.md (PUB_CACHE, flutter 3.50.1, MSYS_NO_PATHCONV, mapb
   with fleet-management/venv/Scripts/python.exe.
 - Standing qa harness kept (created 2026-11-24, not by this session): orgs qa-longrun-uni / qa-auth-school with
   10 qa_ profiles, and qa_superadmin_longrun@example.com.
+
+## Admin password reset (2026-11-30, main fd95808)
+- Backend: account_reset.py + routers/accounts.py. GET /accounts/{id}/sign-in (org code + username, or email for
+  students/parents; never the password; `can_reset`), POST /accounts/{id}/reset-password; super admin:
+  /admin/accounts/{id}/... (manage_orgs or view_all). Same org only (another org = 404); drivers/supervisors need
+  manage_drivers, students/parents manage_passengers, staff manage_users; owner only by a super admin; never yourself.
+- Reset = generated password (lowercase + digits 2-9, no 0/o/1/l/i, `xxxx-xxxx-xxxx`, ~59 bits) -> admin
+  update_user_by_id -> global sign-out (password grant with the new password, then /auth/v1/logout?scope=global;
+  old access + refresh tokens fail at once) -> one audit_log row `account.password_reset` (meta: role, actor_kind,
+  signed_out, impersonated_by; never the password). Rate limits from audit_log: 3 per account and 10 per admin per
+  15 min (429). No migration.
+- Dashboard: components/AccountAccess.tsx in the driver/supervisor edit window, university student edit window,
+  staff user edit window (Settings > Users), a "Sign-in details" button on each parent card, and a lock button on
+  the super-admin Drivers list. One-time credentials card: copy per field, Copy all (formal AR/EN message incl. the
+  app's user type), Send via WhatsApp (wa.me; local 01x numbers -> 20...).
+- Tests: tests/test_account_reset.py 7/7 (backend total 246 OK); tsc clean; next build OK. qa/smoke.py EXPECTED_PATHS 147.
+- Deploy: Railway GET / commit fd95808fb644; Vercel Production fd95808 success; CI green. App unchanged (no APK).
+- Live check (qa-longrun-uni, temporary qa_reset_check driver): 13/13 PASS (old password 200 before; School org 404;
+  reset 200 signed_out; new credentials 200; old password 401; old access token 401; old refresh 401
+  refresh_token_not_found; audit row without password). Driver, auth user and its audit rows deleted (0 left).
