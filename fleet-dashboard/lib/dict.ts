@@ -1230,6 +1230,9 @@ export const dict: Record<string, { en: string; ar: string }> = {
   "ev.tdTotal": { en: "Trip score", ar: "درجة الرحلة" },
   "ev.tdExcludedNote": { en: "Not part of the evaluation:", ar: "لا تدخل في التقييم:" },
 
+  // Sign-in details + password reset
+  "account.signIn": { en: "Sign-in details", ar: "بيانات الدخول" },
+
   // Driver evaluation
   "ev.role.driver": { en: "Driver", ar: "سائق" },
   "ev.role.bus_driver": { en: "Bus driver", ar: "سائق حافلة" },

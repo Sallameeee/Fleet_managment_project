@@ -20,6 +20,7 @@ import Modal from "@/components/Modal";
 import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
 import { ReadinessCell, ReadinessModal, fmt } from "@/components/PhoneReadiness";
+import AccountAccess from "@/components/AccountAccess";
 
 // Supervisors log into the app, so bulk rows include login credentials.
 const SUPERVISOR_COLUMNS = [
@@ -297,6 +298,8 @@ export default function ManagerDriversPage() {
 
       <Modal open={editDriver !== null} onClose={() => setEditDriver(null)} title={dt("drivers.editDriver", "drivers.editSupervisor")}>
         {editDriver && (
+          <div className="space-y-4">
+          <AccountAccess accountId={editDriver.id} name={editDriver.name} />
           <form onSubmit={handleEdit} className="space-y-3">
             <Input label={`${t("common.name")} *`} value={eForm.name} onChange={(e) => setEForm((f) => ({ ...f, name: e.target.value }))} required />
             <Input label={t("common.phone")} value={eForm.phone} onChange={(e) => setEForm((f) => ({ ...f, phone: e.target.value }))} />
@@ -321,6 +324,7 @@ export default function ManagerDriversPage() {
               <Button type="submit" loading={saving} className="w-auto px-6">{t("common.save")}</Button>
             </div>
           </form>
+          </div>
         )}
       </Modal>
     </div>

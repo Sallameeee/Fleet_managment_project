@@ -671,3 +671,17 @@ export async function getEtaAccuracy(days = 56, orgId?: string): Promise<EtaAccu
   if (!res.ok) throw new Error(await extractError(res, "Failed to load the ETA accuracy."));
   return (await res.json()) as EtaAccuracy;
 }
+
+// --- Account sign-in details + password reset (any organization) -------------
+
+export async function adminGetSignInDetails(accountId: string): Promise<import("./manager").SignInDetails> {
+  const res = await apiFetch(`/admin/accounts/${accountId}/sign-in`);
+  if (!res.ok) throw new Error(await extractError(res, "Could not load the sign-in details."));
+  return await res.json();
+}
+
+export async function adminResetAccountPassword(accountId: string): Promise<import("./manager").ResetResult> {
+  const res = await apiFetch(`/admin/accounts/${accountId}/reset-password`, { method: "POST" });
+  if (!res.ok) throw new Error(await extractError(res, "The password could not be reset."));
+  return await res.json();
+}

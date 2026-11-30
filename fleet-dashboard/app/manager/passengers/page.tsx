@@ -21,6 +21,7 @@ import Button from "@/components/Button";
 import BulkImport from "@/components/BulkImport";
 import Input from "@/components/Input";
 import Modal from "@/components/Modal";
+import AccountAccess from "@/components/AccountAccess";
 import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
 import Icon from "@/components/Icon";
@@ -368,6 +369,8 @@ export default function ManagerPassengersPage() {
       {/* Edit */}
       <Modal open={editP !== null} onClose={() => setEditP(null)} title={isSchool ? t("students.edit") : t("pax.editPassenger")}>
         {editP && (
+          <div className="space-y-4">
+          {!isSchool && <AccountAccess accountId={editP.id} name={editP.name} />}
           <form onSubmit={handleEdit} className="space-y-3">
             <Input label={`${t("pax.studentName")} *`} value={eForm.name} onChange={(e) => setEForm((f) => ({ ...f, name: e.target.value }))} required />
             {isSchool ? (
@@ -405,6 +408,7 @@ export default function ManagerPassengersPage() {
               <Button type="submit" loading={saving} className="w-auto px-6">{t("common.save")}</Button>
             </div>
           </form>
+          </div>
         )}
       </Modal>
     </div>

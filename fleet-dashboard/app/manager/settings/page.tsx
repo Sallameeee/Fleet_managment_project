@@ -25,6 +25,7 @@ import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
 import Modal from "@/components/Modal";
+import AccountAccess from "@/components/AccountAccess";
 import CentersManager from "@/components/CentersManager";
 
 function toInput(s: string | null): string {
@@ -399,6 +400,8 @@ function UsersTab() {
       {/* Edit */}
       <Modal open={editUser !== null} onClose={() => setEditUser(null)} title={t("users.editUser")}>
         {editUser && (
+          <div className="space-y-4">
+          <AccountAccess accountId={editUser.id} name={editUser.name} />
           <form onSubmit={handleEdit} className="space-y-3">
             <Input label={t("common.name")} value={eName} onChange={(e) => setEName(e.target.value)} required />
             <label className="block">
@@ -423,6 +426,7 @@ function UsersTab() {
               <Button type="submit" loading={saving} className="w-auto px-6">{t("common.save")}</Button>
             </div>
           </form>
+          </div>
         )}
       </Modal>
     </section>

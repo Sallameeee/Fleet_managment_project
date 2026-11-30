@@ -7,7 +7,7 @@ import type { ReactElement, SVGProps } from "react";
 export type IconName =
   | "bus" | "pin" | "flag" | "phone" | "mail" | "warning" | "compass" | "signalOff" | "signal"
   | "lock" | "sun" | "moon" | "check" | "close" | "info" | "clock" | "pause" | "play" | "stop"
-  | "pencil" | "star" | "dot";
+  | "pencil" | "star" | "dot" | "copy" | "chat";
 
 const PATHS: Record<IconName, ReactElement> = {
   bus: <><rect x="4" y="3" width="16" height="15" rx="3" /><path d="M4 11h16M8 18v2M16 18v2" /><circle cx="8" cy="14.5" r=".6" fill="currentColor" /><circle cx="16" cy="14.5" r=".6" fill="currentColor" /></>,
@@ -32,6 +32,8 @@ const PATHS: Record<IconName, ReactElement> = {
   pencil: <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />,
   star: <path d="m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.5 6.5 20.4l1-6.3L3 9.7l6.2-.9L12 3Z" />,
   dot: <circle cx="12" cy="12" r="3.5" fill="currentColor" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></>,
+  chat: <path d="M4 20l1.4-4.2A8 8 0 1 1 8.4 19L4 20Z" />,
 };
 
 export default function Icon({ name, size = "1em", className = "", ...rest }: { name: IconName; size?: number | string } & SVGProps<SVGSVGElement>) {

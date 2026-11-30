@@ -1992,3 +1992,43 @@ export async function saveAutoTrip(patch: Partial<AutoTripSettings>): Promise<Au
   if (!res.ok) throw new Error(await extractError(res, "Could not save the automatic trip settings."));
   return (await res.json()) as AutoTripView;
 }
+
+// --- Sign-in details + admin password reset ----------------------------------
+
+/** What a person types on the sign-in screen (never the password).
+ *  kind "username": organization code + username (drivers, supervisors, staff);
+ *  kind "email": email (University students, School parents). */
+export interface SignInDetails {
+  id: string;
+  name: string | null;
+  role: string;
+  audience: "driver" | "supervisor" | "student" | "parent" | "staff";
+  kind: "username" | "email";
+  module: string;
+  org_name: string | null;
+  org_code: string | null;
+  username: string | null;
+  email: string | null;
+  phone: string | null;
+  is_active: boolean;
+  /** False for your own account and for the organization owner. */
+  can_reset?: boolean;
+}
+
+/** A reset's answer: the details plus the NEW password (shown once, never stored). */
+export interface ResetResult extends SignInDetails {
+  password: string;
+  signed_out: boolean;
+}
+
+export async function getSignInDetails(accountId: string): Promise<SignInDetails> {
+  const res = await managerFetch(`/accounts/${accountId}/sign-in`);
+  if (!res.ok) throw new Error(await extractError(res, "Could not load the sign-in details."));
+  return (await res.json()) as SignInDetails;
+}
+
+export async function resetAccountPassword(accountId: string): Promise<ResetResult> {
+  const res = await managerFetch(`/accounts/${accountId}/reset-password`, { method: "POST" });
+  if (!res.ok) throw new Error(await extractError(res, "The password could not be reset."));
+  return (await res.json()) as ResetResult;
+}

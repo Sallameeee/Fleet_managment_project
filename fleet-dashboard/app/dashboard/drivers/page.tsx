@@ -4,12 +4,16 @@ import { useEffect, useState } from "react";
 import { listAllDrivers, type AdminDriver } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import StatusBadge from "@/components/StatusBadge";
+import Modal from "@/components/Modal";
+import Icon from "@/components/Icon";
+import AccountAccess from "@/components/AccountAccess";
 
 export default function DriversPage() {
   const { t } = useT();
   const [drivers, setDrivers] = useState<AdminDriver[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [access, setAccess] = useState<AdminDriver | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -51,12 +55,13 @@ export default function DriversPage() {
               <th className="px-4 py-3">{t("common.status")}</th>
               <th className="px-4 py-3">{t("summary.online")}</th>
               <th className="px-4 py-3">{t("drivers.currentVehicle")}</th>
+              <th className="px-4 py-3 text-end">{t("common.actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-800">
             {!loading && drivers.length === 0 && !error && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                   {t("common.none")}
                 </td>
               </tr>
@@ -80,11 +85,25 @@ export default function DriversPage() {
                   )}
                 </td>
                 <td className="px-4 py-3 text-slate-300">{d.current_vehicle ?? "—"}</td>
+                <td className="px-4 py-3 text-end">
+                  <button
+                    onClick={() => setAccess(d)}
+                    title={t("account.signIn")}
+                    aria-label={t("account.signIn")}
+                    className="rounded-md border border-ink-700 p-1.5 text-slate-300 hover:border-brand hover:text-white"
+                  >
+                    <Icon name="lock" />
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Modal open={access !== null} onClose={() => setAccess(null)} title={access ? `${t("account.signIn")} · ${access.name}` : ""}>
+        {access && <AccountAccess accountId={access.id} name={access.name} scope="admin" />}
+      </Modal>
     </div>
   );
 }

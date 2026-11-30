@@ -5,6 +5,7 @@ import { listParents, type ManagerParent, type ParentChild } from "@/lib/manager
 import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
 import Icon from "@/components/Icon";
+import AccountAccess from "@/components/AccountAccess";
 
 export default function ManagerParentsPage() {
   const { t } = useT();
@@ -90,6 +91,7 @@ export default function ManagerParentsPage() {
 
 function ParentCard({ p }: { p: ManagerParent }) {
   const { t } = useT();
+  const [access, setAccess] = useState(false);
   const initials = (p.name ?? p.email ?? "?").trim().charAt(0).toUpperCase() || "?";
   return (
     <div className="rounded-xl border border-ink-800 bg-ink-900/40 p-5">
@@ -111,6 +113,22 @@ function ParentCard({ p }: { p: ManagerParent }) {
           {p.children.length} · {t("parents.children")}
         </span>
       </div>
+
+      {/* Sign-in details + password reset (the parent's app account). */}
+      <button
+        type="button"
+        onClick={() => setAccess((v) => !v)}
+        aria-expanded={access}
+        className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-ink-700 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-brand hover:text-white"
+      >
+        <Icon name="lock" />
+        {t("account.signIn")}
+      </button>
+      {access && (
+        <div className="mt-3">
+          <AccountAccess accountId={p.id} name={p.name} />
+        </div>
+      )}
 
       {/* Children */}
       <div className="mt-4 space-y-2">

@@ -144,3 +144,7 @@ app.include_router(_eta.router)
 from routers import scoring as _scoring  # noqa: E402
 
 app.include_router(_scoring.router)
+# Sign-in details + admin password reset (drivers, supervisors, students, parents, staff).
+from routers import accounts as _accounts  # noqa: E402
+
+app.include_router(_accounts.router)
