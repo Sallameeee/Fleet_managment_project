@@ -24,6 +24,7 @@ FEATURES: dict[str, dict] = {
     "routes": {"label": "Routes", "module": "both", "core": True},
     "assignments": {"label": "Assignments", "module": "both", "core": True},
     "settings": {"label": "Settings", "module": "both", "core": True},
+    "driver_evaluation": {"label": "Driver Evaluation", "module": "both", "core": True},
     # ── TOGGLEABLE — both modules. ──────────────────────────────────────────────
     "passengers": {"label": "Passengers / Students", "module": "both", "core": False},
     "alerts": {"label": "Alerts", "module": "both", "core": False},

@@ -684,6 +684,13 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
             out["eta_learned"] = eta_learning.sweep(now=now)
         except Exception as exc:
             log.warning("sweep: eta learning: %s", str(exc)[:120])
+        # The driver evaluation: finished trips are measured, organisations
+        # re-judged (driver_scoring_runtime.py, throttled inside).
+        try:
+            import driver_scoring_runtime
+            out["scored"] = driver_scoring_runtime.sweep(now=now)
+        except Exception as exc:
+            log.warning("sweep: driver scoring: %s", str(exc)[:120])
     return out
 
 

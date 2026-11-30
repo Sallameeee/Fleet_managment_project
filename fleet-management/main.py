@@ -141,3 +141,6 @@ app.include_router(_today.router)
 from routers import eta as _eta  # noqa: E402
 
 app.include_router(_eta.router)
+from routers import scoring as _scoring  # noqa: E402
+
+app.include_router(_scoring.router)

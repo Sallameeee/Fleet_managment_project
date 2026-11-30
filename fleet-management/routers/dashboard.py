@@ -116,8 +116,18 @@ def dashboard_summary(
             "name": driver_name.get(did),
             "actual_km": round(meters / 1000.0, 2),
             "trips": trips_by_driver.get(did, 0),
-            "score": None,  # scoring is future work
+            "score": None,
         }
+        # The driver evaluation's score of the week (driver_scoring.py), when rated.
+        try:
+            import driver_scoring as _ds
+            ws = _ds.week_start(today)
+            row = (supabase.table("driver_scores").select("score, status").eq("org_id", org_id).eq("period", "week")
+                   .eq("period_start", ws.isoformat()).eq("subject_id", did).limit(1).execute().data)
+            if row and row[0].get("status") == "rated" and row[0].get("score") is not None:
+                top_driver["score"] = float(row[0]["score"])
+        except Exception:
+            pass
 
     # --- Live alerts feed ----------------------------------------------------
     # `meta` (046) carries the Arabic message of trip-lifecycle log points; older
