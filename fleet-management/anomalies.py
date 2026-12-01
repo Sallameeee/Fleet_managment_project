@@ -133,12 +133,32 @@ def check_gps_lost(trip: dict, *, now: Optional[datetime] = None) -> Optional[st
         if mins < thr_min:
             return None
         had_fix = trip.get("last_fix_at") is not None
+        # Fixes are ARRIVING (a buffered backlog uploaded in several batches, the
+        # newest still on its way): the GPS is reporting, the fixes are just old.
+        # On the 2026-12-01 replay the sweeper ran between two backlog batches and
+        # would have called a 16-min "GPS lost" during a pure network outage.
+        arrival = lc._last_arrival(trip["id"])
+        arrived_at = lc.parse_dt(arrival.get("created_at")) if arrival else None
+        if arrived_at is not None and (now - arrived_at).total_seconds() <= 90:
+            return None
         en = (f"Driver app is running but has sent no GPS position for {int(mins)} min "
               f"(since {_hm(since)}{'' if had_fix else ', trip start — never had a fix'}). "
               f"Location may be switched off or blocked on the phone; parents see a frozen bus.")
         ar = (f"تطبيق السائق يعمل لكن لم يرسل أي موقع GPS منذ {lc.ar_minutes(int(mins))} "
               f"(منذ {lc.fmt_time_ar(since)}). قد تكون خدمة الموقع مغلقة أو محجوبة على الهاتف.")
         key = f"gps_lost:{trip['id']}:{since.isoformat()}"
+        # ONE real event = ONE alert: the lifecycle may already have logged this
+        # very silence as CONNECTION LOST (same marker: the last fix). Enrich that
+        # alert instead of adding a second row; the manager notification below
+        # still goes out once per episode.
+        if _merge_into_connection_lost(trip, since, int(mins), en, ar):
+            if _episode_logged(trip, key):
+                return None
+            trip_events.emit(trip, "anomaly_gps_lost", en + " (added to the connection-lost alert of the same moment)",
+                             {"minutes": round(mins, 1), "since": since.isoformat(), "merged": True}, occurred_at=now)
+            if notify:
+                _notify_manager(trip["org_id"], "gps_lost", "Bus GPS lost", en, trip["id"], key)
+            return "merged"
         if types_available():
             if not _insert_alert({"org_id": trip["org_id"], "trip_id": trip["id"], "driver_id": trip.get("driver_id"),
                                   "type": "gps_lost", "lat": None, "lng": None, "detail": en,
@@ -160,6 +180,26 @@ def check_gps_lost(trip: dict, *, now: Optional[datetime] = None) -> Optional[st
     except Exception as exc:
         log.warning("gps_lost check %s failed: %s", trip.get("id"), str(exc)[:160])
         return None
+
+
+def _merge_into_connection_lost(trip: dict, since: datetime, mins: int, en: str, ar: str) -> bool:
+    """A connection_lost alert at the same last fix (+-60 s) = the same silence.
+    Mark it as "app running, location stopped" (meta) and keep one row."""
+    try:
+        rows = (supabase.table("alerts").select("id, occurred_at, meta").eq("trip_id", trip["id"])
+                .eq("type", "connection_lost").gte("occurred_at", (since - timedelta(seconds=60)).isoformat())
+                .lte("occurred_at", (since + timedelta(seconds=60)).isoformat()).limit(1).execute().data)
+    except Exception:
+        return False
+    if not rows:
+        return False
+    meta = rows[0].get("meta") if isinstance(rows[0].get("meta"), dict) else {}
+    try:
+        supabase.table("alerts").update({"meta": {**meta, "gps_lost": True, "gps_lost_min": mins,
+                                                  "gps_lost_en": en, "gps_lost_ar": ar}}).eq("id", rows[0]["id"]).execute()
+    except Exception:
+        pass
+    return True
 
 
 _logged_episodes: dict = {}
@@ -235,7 +275,8 @@ def check_not_started(*, now: Optional[datetime] = None, force: bool = False) ->
         route = _route_name(a.get("route_id"))
         en = (f"Trip not started: {route or 'route'}{' (' + a['shift_label'] + ')' if a.get('shift_label') else ''} "
               f"was due at {start_local.strftime('%H:%M')} and is {late} min late — no trip started by the driver yet.")
-        ar = f"لم تبدأ الرحلة: {route or 'المسار'} كان موعدها {start_local.strftime('%H:%M')} ومتأخرة {lc.ar_minutes(late)}."
+        # One numeral style per message: the time in Arabic digits like the rest.
+        ar = f"لم تبدأ الرحلة: موعد رحلة {route or 'المسار'} كان {lc.fmt_time_ar(start_local)}، وهي متأخرة {lc.ar_minutes(late)}."
         key = f"not_started:{a['id']}:{today.isoformat()}"
         if types_available():
             new = _insert_alert({"org_id": a["org_id"], "trip_id": None, "driver_id": a["driver_id"], "type": "trip_not_started",

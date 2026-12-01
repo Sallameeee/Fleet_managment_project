@@ -143,6 +143,101 @@ def _events(trip: dict, decisions: list, cfg: dict) -> list:
     return rows
 
 
+def _alert_types_ok(type_: str) -> bool:
+    def _f():
+        supabase.table("alerts").select("id").eq("type", type_).limit(1).execute()
+        return True
+    return lifecycle._cached(f"enum:{type_}", _f)
+
+
+def _stop_alert(trip: dict, type_: str, stop: dict, at: str, en: str, ar: str, meta: dict) -> bool:
+    """Insert one stop alert (deduped on trip + type + time). Never raises."""
+    try:
+        q = (supabase.table("alerts").select("id").eq("trip_id", trip["id"]).eq("type", type_)
+             .eq("occurred_at", at).limit(1).execute().data)
+        if q:
+            return False
+        row = {"org_id": trip["org_id"], "trip_id": trip["id"], "driver_id": trip.get("driver_id"), "type": type_,
+               "lat": stop.get("lat"), "lng": stop.get("lng"), "detail": en, "occurred_at": at}
+        if lifecycle.has_col("alerts", "meta"):
+            row["meta"] = {"event": type_, **meta, "message_en": en, "message_ar": ar}
+        supabase.table("alerts").insert(row).execute()
+        return True
+    except Exception as exc:
+        log.warning("stop alert %s/%s failed: %s", trip.get("id"), type_, str(exc)[:160])
+        return False
+
+
+def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
+    """Stop alerts from the SHARED stop progression — the one place that knows
+    whether the bus really STOPPED at a stop (stood still) or only drove through
+    its radius. Both modules, no branching.
+
+      * visited, but left before the stop's required wait  -> short_stop
+            "Stopped 1.5 min at X, required 4 min"
+      * drove past WITHOUT stopping (a stop with a required wait)  -> stop_missed
+            "Did not stop at X: passed at up to 82 km/h; the stop requires a 4-minute wait"
+        (the old geofence rule called this "Stopped 0.0 min", on every highway stop)
+      * a stop upgraded to visited on a later pass: its stop_missed alert is removed.
+    Each honours Edit Logs (short_stop / stop_missed). Returns counters."""
+    out = {"short_stop": 0, "stop_missed": 0}
+    if not decisions:
+        return out
+    try:
+        from alert_text import alert_message_ar, stop_missed_messages
+        from log_settings_logic import effective_log_settings
+        settings = effective_log_settings(trip["org_id"])
+        short_on = bool((settings.get("short_stop") or {}).get("enabled", True))
+        if short_on:
+            try:  # legacy targeting: a short_stop rule limited to some buses / drivers
+                rules = (supabase.table("alert_rules").select("type, target_kind, target_ids")
+                         .eq("org_id", trip["org_id"]).eq("is_active", True).eq("type", "short_stop").execute().data) or []
+            except Exception:
+                rules = []
+            if rules:
+                from routers.trips import _rule_applies
+                short_on = any(_rule_applies(r, trip) for r in rules)
+        missed_on = bool((settings.get("stop_missed") or {}).get("enabled", True)) and _alert_types_ok("stop_missed")
+        by_id = {s["id"]: s for s in stops}
+        for d in decisions:
+            s = by_id.get(d.get("stop_id"))
+            if not s:
+                continue
+            req_min = float(s.get("dwell_minutes") or 0)
+            p = d.get("payload") or {}
+            name = s.get("name") or f"stop {s.get('stop_order')}"
+            if d["type"] == "stop_departed" and short_on and req_min > 0:
+                dwell = p.get("dwell_s")
+                if dwell is not None and float(dwell) < req_min * 60:
+                    en = f"Stopped {float(dwell) / 60.0:.1f} min at {name}, required {int(req_min) if req_min == int(req_min) else req_min} min"
+                    ar = alert_message_ar("short_stop", en) or en
+                    if _stop_alert(trip, "short_stop", s, p.get("departure") or d["at"], en, ar,
+                                   {"stop_id": s["id"], "stop_order": s.get("stop_order"), "dwell_s": dwell,
+                                    "required_s": req_min * 60, "stand_s": p.get("stand_s"), "how": p.get("how")}):
+                        out["short_stop"] += 1
+            elif d["type"] == "stop_passed" and missed_on and req_min > 0:
+                top = p.get("max_speed_mps")
+                top_kmh = float(top) * 3.6 if top is not None else None
+                en, ar = stop_missed_messages(name, req_min, top_kmh)
+                if _stop_alert(trip, "stop_missed", s, p.get("closest_at") or d["at"], en, ar,
+                               {"stop_id": s["id"], "stop_order": s.get("stop_order"), "closest_m": p.get("closest_m"),
+                                "max_speed_kmh": round(top_kmh, 1) if top_kmh is not None else None,
+                                "required_s": req_min * 60}):
+                    out["stop_missed"] += 1
+            elif d["type"] == "stop_upgraded" and "now visited" in (d.get("message") or ""):
+                try:
+                    rows = (supabase.table("alerts").select("id, meta").eq("trip_id", trip["id"])
+                            .eq("type", "stop_missed").execute().data) or []
+                    for r in rows:
+                        if isinstance(r.get("meta"), dict) and r["meta"].get("stop_id") == s["id"]:
+                            supabase.table("alerts").delete().eq("id", r["id"]).execute()
+                except Exception:
+                    pass
+    except Exception as exc:
+        log.warning("stop alerts %s failed: %s", trip.get("id"), str(exc)[:160])
+    return out
+
+
 def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
     """Run the progression over newly ACCEPTED fixes (chronological). Returns the
     summary (next stop / progress) or None when unavailable. Never raises."""
@@ -172,6 +267,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                                                  f"{len(ignored)} fix(es) older than the last one used were ignored for stop progress",
                                                  {"count": len(ignored), "first": ignored[0]["payload"]}))
                 trip_events.write(rows)
+                stop_alerts(trip, decisions, stops)
                 for d in decisions:
                     if d["type"] == "route_wrong_way":
                         try:

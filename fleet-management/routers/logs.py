@@ -17,7 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from alert_text import alert_message_ar
+from alert_text import alert_message_ar, type_label
 from auth import require_permission
 from capacity_logic import LOCAL_TZ, require_school_org
 from database import supabase
@@ -26,30 +26,7 @@ from .alerts import _enrich_alerts  # reuse existing enrichment (driver/route/bu
 
 router = APIRouter(prefix="/logs", tags=["logs"])
 
-# Human labels for the detection engine's alert types.
-EVENT_LABELS = {
-    "speeding": "Exceeded speed limit",
-    "off_route": "Took an off-route path",
-    "short_stop": "Stop shorter than required",
-    "long_stop": "Stopped too long away from a stop",
-    "offline": "Went offline",
-    # trip-lifecycle log points (trip_lifecycle.py)
-    "trip_started": "Trip started",
-    "trip_ended": "Trip ended",
-    "connection_lost": "Connection lost",
-    "connection_restored": "Connection restored",
-}
-EVENT_LABELS_AR = {
-    "speeding": "تجاوز السرعة المحددة",
-    "off_route": "خرج عن المسار",
-    "short_stop": "توقف أقصر من المطلوب",
-    "long_stop": "توقف طويل بعيدًا عن المحطة",
-    "offline": "انقطع الإرسال",
-    "trip_started": "بدأت الرحلة",
-    "trip_ended": "انتهت الرحلة",
-    "connection_lost": "انقطع الاتصال",
-    "connection_restored": "عاد الاتصال",
-}
+# Human labels: ONE catalog for every alert type (alert_text.TYPE_LABELS).
 
 
 def _labelled(events: list) -> list:
@@ -59,11 +36,11 @@ def _labelled(events: list) -> list:
         if e.get("type") == "short_stop" and str(e.get("detail") or "").startswith("Long stop:"):
             e["type"] = "long_stop"
         t = e.get("type")
-        e["label"] = EVENT_LABELS.get(t, (t or "event").replace("_", " ").title())
-        e["label_ar"] = EVENT_LABELS_AR.get(t, e["label"])
-        # Lifecycle events carry ready-made bilingual messages in alerts.meta.
+        e["label"] = type_label(t, "en")
+        e["label_ar"] = type_label(t, "ar")
+        # detail / detail_ar come from _enrich_alerts (meta messages, rule names stripped).
         meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
-        e["detail_ar"] = meta.get("message_ar") or alert_message_ar(t, e.get("detail")) or e.get("detail")
+        e["detail_ar"] = e.get("detail_ar") or alert_message_ar(t, e.get("detail")) or e.get("detail")
         e["end_reason"] = meta.get("reason") if t == "trip_ended" else None
     return events
 

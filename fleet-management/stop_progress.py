@@ -250,7 +250,7 @@ def _close_stop(state: dict, stops: list, i: int, at: datetime, cfg: dict, why: 
                              f"passed ~{round(closest)} m from {_name(s)} without stopping"
                              + (f" (fastest {round(top * 3.6)} km/h, stood {round(rec.get('stand_s') or 0)} s)" if top is not None else ""),
                              closest_m=_r1(closest), closest_at=rec.get("closest_at"), reason=why,
-                             min_speed_mps=_r1(rec.get("min_speed"))))
+                             min_speed_mps=_r1(rec.get("min_speed")), max_speed_mps=_r1(top)))
         out.append(_visit(s, "passed", rec, rec.get("closest_at") or _iso(at)))
     else:
         rec["status"] = "skipped"
@@ -835,6 +835,15 @@ def finalize(state: dict, stops: list, at, cfg: Optional[dict] = None) -> tuple:
     while state["k"] < len(stops):
         i = state["k"]
         at_stop = state.get("inside") == stops[i]["id"]
+        rec = _rec(state, stops[i])
+        # The trip ENDED where the bus was standing: a stand that was held back
+        # as "crossing the route" (a flyover / crossing road) is a real arrival —
+        # the bus never carried on. Typical at the LAST stop, where the route
+        # line ends and the bus turns into a side street or a car park.
+        if at_stop and not rec.get("arrived") and rec.get("blocked") == "crossing" and _stopped(rec, cfg):
+            rec["blocked"] = None
+            rec["turned_in"] = True
+            out += _arrive(stops[i], rec, at, rec.get("closest_m") or 0.0, _stopped(rec, cfg), cfg)
         out += _close_stop(state, stops, i, at, cfg, "trip ended at this stop" if at_stop else "trip ended before reaching it")
     state["inside"] = None
     return state, out

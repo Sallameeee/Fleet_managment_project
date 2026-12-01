@@ -195,6 +195,12 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
         near_en = f" near {place}" if place else ""
         near_ar = f" قرب {place}" if place else ""
         alive = p.get("app_alive")
+        if p.get("no_fix_yet"):
+            if alive:
+                return (f"No location received since the trip started {fmt_time_en(t)} — the app is running but its GPS is not reporting",
+                        f"لم يصل أي موقع منذ بدء الرحلة {fmt_time_ar(t)}، والتطبيق يعمل لكن خدمة الموقع لا تُرسل")
+            return (f"No location received since the trip started {fmt_time_en(t)}",
+                    f"لم يصل أي موقع منذ بدء الرحلة {fmt_time_ar(t)}")
         tail_en = " — app still alive, GPS not reporting" if alive else ""
         tail_ar = " — التطبيق يعمل لكن الموقع لا يُرسَل" if alive else ""
         return (f"Connection lost {fmt_time_en(t)} (last known fix{near_en}){tail_en}",
@@ -206,7 +212,15 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
         ar = f"عاد الاتصال {fmt_time_ar(t)} بعد انقطاع {ar_minutes(gap)}"
         if buffered:
             en += f" — {buffered} buffered {'fix' if buffered == 1 else 'fixes'} uploaded with {'its' if buffered == 1 else 'their'} original {'timestamp' if buffered == 1 else 'timestamps'}"
-            ar += f" — تم رفع {ar_num(buffered)} نقطة مخزّنة بتوقيتها الأصلي"
+            if buffered == 1:
+                pts_ar = "نقطة واحدة مخزّنة بوقتها الأصلي"
+            elif buffered == 2:
+                pts_ar = "نقطتان مخزّنتان بوقتيهما الأصليين"
+            elif buffered <= 10:
+                pts_ar = f"{ar_num(buffered)} نقاط مخزّنة بأوقاتها الأصلية"
+            else:
+                pts_ar = f"{ar_num(buffered)} نقطة مخزّنة بأوقاتها الأصلية"
+            ar += f" — ورُفعت {pts_ar}"
         return (en, ar)
     if type_ == "trip_ended":
         r = p.get("reason") or "uncertain"
@@ -237,11 +251,11 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
                     f"انقطع الاتصال بالشبكة ({ar_minutes(gap)}) ثم عاد — أُغلقت الرحلة {fmt_time_ar(ls)}")
         if r == "device_power":
             b_en = f", last battery {batt}%" if batt is not None else ""
-            b_ar = f"، آخر شحن {ar_num(batt)}٪" if batt is not None else ""
-            return (f"Connection lost — device likely powered off / battery (last signal {fmt_time_en(ls)}{b_en})",
-                    f"انقطع الاتصال — غالبًا انطفأ الجهاز أو نفدت البطارية (آخر إشارة {fmt_time_ar(ls)}{b_ar})")
-        return (f"Connection lost — cause uncertain (no signal since {fmt_time_en(ls)}{at_en})",
-                f"انقطع الاتصال — السبب غير مؤكد (لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar})")
+            b_ar = f"، وآخر شحن {ar_num(batt)}٪" if batt is not None else ""
+            return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} — the phone was probably switched off or its battery ran out{b_en}",
+                    f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar}، والأرجح أن الهاتف أُغلق أو نفدت بطاريته{b_ar}")
+        return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} (cause unknown)",
+                f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar} (السبب غير معروف)")
     return (type_, type_)
 
 
@@ -624,10 +638,14 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
             if (now - silent_since).total_seconds() > grace_s and _open_episode(trip["id"], sig) is None and lifecycle_types_available():
                 fx = last_fix(trip["id"]) or {}
                 hb = parse_dt(sig.get("last_heartbeat_at"))
-                app_alive = bool(hb and (now - hb).total_seconds() <= grace_s * 2)
+                # "App alive" needs a heartbeat that arrived AFTER the fixes stopped
+                # (on 2026-12-01 a heartbeat from before an offline stretch was read
+                # as "app alive, GPS not reporting" while the phone was simply offline).
+                app_alive = bool(hb and hb > silent_since + timedelta(seconds=30) and (now - hb).total_seconds() <= grace_s * 2)
                 occurred = parse_dt(fx.get("recorded_at")) or silent_since
                 ev = log_event(trip, "connection_lost", occurred_at=occurred, lat=fx.get("lat"), lng=fx.get("lng"),
-                               params={"app_alive": app_alive, "silent_since": silent_since.isoformat()})
+                               params={"app_alive": app_alive, "silent_since": silent_since.isoformat(),
+                                       **({"no_fix_yet": True} if not fx else {})})
                 if ev:
                     update_trip(trip["id"], {"conn_lost_at": silent_since.isoformat()})
                     out["connection_lost"] += 1
@@ -654,7 +672,9 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
             #     otherwise); the stale auto-close below stays the fallback.
             if live_cols:
                 lf_at = parse_dt(trip.get("last_fix_at"))
-                if lf_at and (now - lf_at).total_seconds() <= 180:
+                import auto_trip as _at
+                if lf_at and ((now - lf_at).total_seconds() <= 180
+                              or (now - lf_at).total_seconds() >= _at.SILENT_END_MIN * 60):
                     try:
                         import auto_trip
                         if auto_trip.maybe_auto_end(trip, now=now, source="sweeper"):

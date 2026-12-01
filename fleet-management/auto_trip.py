@@ -19,9 +19,24 @@ Rules (pure, unit-tested in tests/test_auto_trip.py)
         radius, and it has stayed `end_wait_min` (default 5).
   END 2 "parked after route" every stop is decided and the bus has stood still
         (within `parked_radius_m`, speed <= PARKED_MPS) for `end_parked_min`.
-  LOOP  a route whose last stop is within 2 x arrive radius of the first: END 1
-        also needs at least one middle stop visited or passed, so a bus standing
-        at the depot when the trip starts can never end it.
+  END 3 "settled at the last stop"  every earlier stop is decided and the bus has
+        stayed within FINAL_ZONE_M of the last stop, slow (<= SETTLE_MPS), and no
+        longer getting closer, for `end_wait_min`. Independent of how the stop
+        progression judged the arrival: on 2026-12-01 the bus stood 8 min at the
+        final stop but the arrival was held back as "crossing the route" (the
+        route line ends there and the bus turned in across it), so END 1 never
+        fired and the trip ran on until the driver pressed End 30 min later.
+        FINAL_ZONE_M tolerates GPS drift and parking a little away from the pin;
+        "no longer getting closer" keeps a traffic jam right before the stop from
+        ending the trip early (a bus creeping toward the stop is still arriving).
+  END 4 "arrived, then went silent"  (sweeper only) the newest fix is at the
+        last stop as in END 3 and nothing has arrived for SILENT_END_MIN: the
+        phone was switched off / lost GPS at the destination. Ends at that fix.
+  LOOP  a route whose last stop is within 2 x arrive radius of the first: END 1,
+        3 and 4 also need at least one middle stop visited or passed, so a bus
+        standing at the depot when the trip starts can never end it.
+  FLAG  AUTO_END_ENABLED (env, default ON) switches automatic ending off for the
+        whole server; organizations.log_settings.auto_trip.auto_end per org.
   The stay is measured up to the newest fix, and in the sweeper up to at most
   FRESH_S after it (a phone that stops sending fixes is not proof of staying).
   The trip's ended_at is the moment the rule became true (honest with a late
@@ -33,6 +48,7 @@ every number clamped to BOUNDS. Never raises into the caller.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -66,6 +82,13 @@ BOUNDS: dict = {
 PARKED_MPS = 1.0
 FRESH_S = 120.0
 LOOP_FACTOR = 2.0
+FINAL_ZONE_M = 120.0       # END 3/4: "at the last stop" (GPS drift + parking slightly away)
+SETTLE_MPS = 3.0           # END 3/4: slower than ~11 km/h = manoeuvring / parked, not driving
+APPROACH_WINDOW_S = 120.0  # END 3: still getting closer over this window = still arriving ...
+APPROACH_M = 25.0          # ... by more than this
+SILENT_END_MIN = 10.0      # END 4: silence at the last stop before the trip is ended
+
+AUTO_END_FLAG = os.getenv("AUTO_END_ENABLED", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def config(overrides: Optional[dict] = None) -> dict:
@@ -153,6 +176,39 @@ def parked_run(fixes: list) -> tuple[Optional[datetime], Optional[datetime]]:
     return start, t_last
 
 
+def settled_run(fixes: list, stop: dict) -> tuple:
+    """(run start, newest fix time, newest distance m) of the run that ends at the
+    newest fix while every fix is within FINAL_ZONE_M of `stop` and slow (or has
+    no speed). (None, None, None) when the newest fix is not at the stop."""
+    if not fixes:
+        return None, None, None
+    slat, slng = float(stop["lat"]), float(stop["lng"])
+    start = None
+    for f in reversed(fixes):
+        d = sp.haversine_m(float(f["lat"]), float(f["lng"]), slat, slng)
+        spd = f.get("speed")
+        if d > FINAL_ZONE_M or (spd is not None and float(spd) > SETTLE_MPS):
+            break
+        start = _parse(f.get("recorded_at") or f.get("t")) or start
+    if start is None:
+        return None, None, None
+    last = fixes[-1]
+    return (start, _parse(last.get("recorded_at") or last.get("t")),
+            sp.haversine_m(float(last["lat"]), float(last["lng"]), slat, slng))
+
+
+def _still_approaching(fixes: list, stop: dict, newest: datetime) -> bool:
+    """The bus got more than APPROACH_M closer to the stop over the last
+    APPROACH_WINDOW_S: it is still arriving (e.g. a jam just before the stop)."""
+    slat, slng = float(stop["lat"]), float(stop["lng"])
+    since = newest - timedelta(seconds=APPROACH_WINDOW_S)
+    recent = [f for f in fixes if (_parse(f.get("recorded_at") or f.get("t")) or newest) >= since]
+    if len(recent) < 2:
+        return False
+    d = [sp.haversine_m(float(f["lat"]), float(f["lng"]), slat, slng) for f in recent]
+    return d[0] - d[-1] > APPROACH_M and d[-1] > 10.0
+
+
 def end_decision(state: dict, stops: list, recent: Optional[list], cfg: dict, sp_cfg: Optional[dict] = None,
                  now: Optional[datetime] = None) -> Optional[dict]:
     """The auto-end verdict for an ACTIVE trip, or None. Pure.
@@ -195,6 +251,26 @@ def end_decision(state: dict, stops: list, recent: Optional[list], cfg: dict, sp
                     "stayed_s": round((ref - entered).total_seconds()), "entered_at": rec["entered_at"]}
         return {"rule": "waiting", "stop_name": last.get("name"), "entered_at": rec["entered_at"],
                 "waiting_until": _iso(entered + wait)}
+
+    # END 3 / END 4 — settled at (or near) the last stop, whatever the arrival
+    # gate said; END 4 = the phone went silent there (sweeper clock only).
+    if n >= 2 and k == n - 1 and recent:
+        if is_loop(stops, sp_cfg) and not _went_out(state, stops):
+            return None
+        start, newest, dist = settled_run(recent, last)
+        if start is not None and newest is not None:
+            if now is not None and (now - newest).total_seconds() >= SILENT_END_MIN * 60:
+                return {"rule": "silent_at_last_stop", "ended_at": _iso(newest), "stop_name": last.get("name"),
+                        "stayed_s": round((newest - start).total_seconds()), "settled_since": _iso(start),
+                        "distance_m": round(dist or 0), "silent_s": round((now - newest).total_seconds())}
+            ref3 = newest if now is None else max(newest, min(now, newest + timedelta(seconds=FRESH_S)))
+            wait = timedelta(minutes=cfg["end_wait_min"])
+            if ref3 - start >= wait and not _still_approaching(recent, last, newest):
+                return {"rule": "settled_at_last_stop", "ended_at": _iso(start + wait), "stop_name": last.get("name"),
+                        "stayed_s": round((ref3 - start).total_seconds()), "settled_since": _iso(start),
+                        "distance_m": round(dist or 0)}
+            return {"rule": "waiting", "stop_name": last.get("name"), "entered_at": _iso(start),
+                    "waiting_until": _iso(start + wait)}
 
     # END 2 — every stop decided, bus parked.
     if k >= n and recent:
@@ -254,6 +330,16 @@ def end_messages(dec: dict, *, time_en: str, time_ar: str) -> tuple[str, str]:
         stop_ar = dec.get("stop_name") or "المحطة الأخيرة"
         return (f"Trip ended automatically at {time_en}: the bus arrived at the last stop ({stop}) and stayed there {en_minutes(mins)}.",
                 f"انتهت الرحلة تلقائيًا الساعة {time_ar}: وصلت الحافلة إلى المحطة الأخيرة ({stop_ar}) وبقيت فيها {ar_minutes(mins)}.")
+    if dec.get("rule") == "settled_at_last_stop":
+        stop = dec.get("stop_name") or "the last stop"
+        stop_ar = dec.get("stop_name") or "المحطة الأخيرة"
+        return (f"Trip ended automatically at {time_en}: the bus reached the last stop ({stop}) and stayed there {en_minutes(mins)}.",
+                f"انتهت الرحلة تلقائيًا الساعة {time_ar}: وصلت الحافلة إلى المحطة الأخيرة ({stop_ar}) وبقيت فيها {ar_minutes(mins)}.")
+    if dec.get("rule") == "silent_at_last_stop":
+        stop = dec.get("stop_name") or "the last stop"
+        stop_ar = dec.get("stop_name") or "المحطة الأخيرة"
+        return (f"Trip ended automatically at {time_en}: the bus was at the last stop ({stop}), then the phone stopped sending its location.",
+                f"انتهت الرحلة تلقائيًا الساعة {time_ar}: كانت الحافلة في المحطة الأخيرة ({stop_ar}) ثم توقف الهاتف عن إرسال الموقع.")
     return (f"Trip ended automatically at {time_en}: all stops were completed and the bus stood still for {en_minutes(mins)}.",
             f"انتهت الرحلة تلقائيًا الساعة {time_ar}: اكتملت جميع المحطات وتوقفت الحافلة {ar_minutes(mins)}.")
 
@@ -299,7 +385,7 @@ def maybe_auto_end(trip: dict, *, now: Optional[datetime] = None, source: str = 
     driver_id, route_id, status. Returns the decision when the trip was ended.
     Never raises."""
     try:
-        if trip.get("status") != "active":
+        if trip.get("status") != "active" or not AUTO_END_FLAG:
             return None
         cfg = org_config(trip["org_id"])
         if not cfg["auto_end"]:
@@ -315,10 +401,11 @@ def maybe_auto_end(trip: dict, *, now: Optional[datetime] = None, source: str = 
         sp_cfg = progress_runtime.org_config(trip["org_id"])
         recent = None
         lf = state.get("last_fix") if isinstance(state, dict) else None
-        if lf and int(state.get("k") or 0) >= len(stops):
+        if lf and int(state.get("k") or 0) >= len(stops) - 1:
             t_last = _parse(lf.get("t"))
             if t_last is not None:
-                recent = _recent_fixes(trip["id"], t_last - timedelta(minutes=cfg["end_parked_min"] + 3))
+                span = max(cfg["end_parked_min"], cfg["end_wait_min"]) + 3
+                recent = _recent_fixes(trip["id"], t_last - timedelta(minutes=span))
         dec = end_decision(state, stops, recent, cfg, sp_cfg, now=now)
         if not dec:
             return None

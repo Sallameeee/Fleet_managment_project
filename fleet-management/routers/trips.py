@@ -23,12 +23,13 @@ import gps_filter
 import live_status
 import anomalies
 import app_event_text
+import episodes
 import auto_trip
 import progress_runtime
 import trip_events
 import notifications_logic as notify
 import trip_lifecycle as lifecycle
-from alert_text import alert_meta
+from alert_text import alert_meta, off_route_messages, speeding_messages
 from log_settings_logic import effective_log_settings
 from auth import require_permission, require_role
 from capacity_logic import effective_roster, org_module
@@ -55,6 +56,7 @@ GEOFENCE_RADIUS_M = 75
 LONG_STOP_DEFAULT_MIN = 5
 LONG_STOP_JITTER_M = 30      # GPS wobble tolerated while "standing still"
 LONG_STOP_MOVING_MPS = 1.5   # a fix faster than this (~5 km/h) ends the stand-still
+LONG_STOP_STOP_ZONE_M = 150  # standing within this of a stop = waiting at the stop (= stop progression pass radius)
 
 # "Today" for a driver's assignments is LOCAL (Africa/Cairo, DST-aware) — see the
 # single shared definition in capacity_logic.
@@ -2274,6 +2276,140 @@ def _org_wide_rules(rules: list, settings: dict, type_: str) -> list:
     return org_wide + targeted
 
 
+def _effective_limit(rules: list, settings: dict, type_: str, trip: dict) -> Optional[tuple]:
+    """THE limit of one type for this trip: (value, source, rule_name) or None.
+
+    ONE limit, never one alert per rule (two rules on one bus used to report the
+    same real event twice). The most specific wins:
+      1. a rule for this bus / this driver (the strictest if several)  -> 'vehicle' | 'driver'
+      2. the organisation's limit saved in Edit Logs (explicit)          -> 'org' (or None if switched off)
+      3. a legacy organisation-wide alert rule                           -> 'org'
+      4. the catalog default (log_settings_logic), when enabled          -> 'default'
+    The source travels with the alert so the admin always sees where a number
+    such as 80 km/h comes from."""
+    def _targeted(r):
+        return r.get("target_kind") in ("vehicles", "drivers") and bool(r.get("target_ids"))
+    typed = [r for r in rules if r.get("type") == type_ and r.get("threshold") is not None]
+    tgt = [r for r in typed if _targeted(r) and _rule_applies(r, trip)]
+    if tgt:
+        r = min(tgt, key=lambda x: float(x["threshold"]))
+        return float(r["threshold"]), ("vehicle" if r.get("target_kind") == "vehicles" else "driver"), r.get("name")
+    s = settings.get(type_) or {}
+    if s.get("explicit"):
+        if s.get("enabled") and s.get("threshold") is not None:
+            return float(s["threshold"]), "org", None
+        return None
+    legacy = [r for r in typed if not _targeted(r)]
+    if legacy:
+        r = min(legacy, key=lambda x: float(x["threshold"]))
+        return float(r["threshold"]), "org", r.get("name")
+    if s.get("enabled", True) and s.get("threshold") is not None:
+        return float(s["threshold"]), "default", None
+    return None
+
+
+_LINE_CACHE: dict = {}
+
+
+def _line_distance(route_id: Optional[str], coords: Optional[list]):
+    """Cached episodes.LineDistance for a route line (rebuilt when the line changes)."""
+    if not coords:
+        return None
+    key = (route_id, len(coords), tuple(coords[0]), tuple(coords[-1]))
+    ld = _LINE_CACHE.get(key)
+    if ld is None:
+        if len(_LINE_CACHE) > 64:
+            _LINE_CACHE.clear()
+        ld = _LINE_CACHE[key] = episodes.LineDistance(coords)
+    return ld
+
+
+def _episode_rows(trip_id: str, type_: str, since: datetime, until: datetime) -> list:
+    rows = (
+        supabase.table("alerts").select("id, type, detail, occurred_at" + (", meta" if lifecycle.has_col("alerts", "meta") else ""))
+        .eq("trip_id", trip_id).eq("type", type_)
+        .gte("occurred_at", since.isoformat()).lte("occurred_at", until.isoformat()).execute().data
+    ) or []
+    for r in rows:
+        r["_at"] = _parse_dt(r["occurred_at"])
+    return rows
+
+
+def _upsert_episode(trip: dict, type_: str, ep: dict, en: str, ar: str, extra: dict, existing: list) -> str:
+    """One alert per episode, keyed by its START (occurred_at). Insert it, or
+    update it as the episode grows (peak, end, duration). Alerts of the same type
+    whose time falls INSIDE the episode were the same real event (an older
+    rising-edge row, or a split later healed by a late backlog) and are removed,
+    so one event never shows twice. Returns 'new' | 'updated' | 'same'."""
+    start, end = ep["start"], ep["end"]
+    meta = {"event": type_, "episode": episodes.as_meta(ep), **extra, "message_en": en, "message_ar": ar}
+    mine = next((r for r in existing if r["_at"] == start), None)
+    for r in existing:
+        if r is not mine and start < r["_at"] <= end:
+            try:
+                supabase.table("alerts").delete().eq("id", r["id"]).execute()
+                r["_at"] = None
+            except Exception:
+                pass
+    if mine is not None:
+        old_ep = ((mine.get("meta") or {}).get("episode") or {}) if isinstance(mine.get("meta"), dict) else {}
+        if mine.get("detail") == en and old_ep.get("end") == meta["episode"]["end"] and old_ep.get("open") == meta["episode"]["open"]:
+            return "same"
+        fields = {"detail": en}
+        if lifecycle.has_col("alerts", "meta"):
+            fields["meta"] = meta
+        supabase.table("alerts").update(fields).eq("id", mine["id"]).execute()
+        mine["detail"], mine["meta"] = en, meta
+        return "updated"
+    row = {"org_id": trip["org_id"], "trip_id": trip["id"], "driver_id": trip["driver_id"], "type": type_,
+           "lat": ep.get("start_lat"), "lng": ep.get("start_lng"), "detail": en, "occurred_at": start.isoformat()}
+    if lifecycle.has_col("alerts", "meta"):
+        row["meta"] = meta
+    supabase.table("alerts").insert(row).execute()
+    existing.append({"id": None, "_at": start, "detail": en, "meta": meta})
+    return "new"
+
+
+def _clean_window(trip_id: str, since: datetime, until: datetime, follow: int = 200) -> list:
+    """The trip's STORED clean fixes in [since, until] plus up to `follow` later
+    ones (a late backlog can land before fixes that are already stored)."""
+    rows = gps_filter.select_pings_tolerant(
+        lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
+        .gte("recorded_at", since.isoformat()).lte("recorded_at", until.isoformat())
+        .order("recorded_at", desc=False).limit(5000)
+    )
+    if follow:
+        rows += gps_filter.select_pings_tolerant(
+            lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
+            .gt("recorded_at", until.isoformat()).order("recorded_at", desc=False).limit(follow)
+        )
+    return [_parse_ping_row(r) for r in gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])]
+
+
+def _episodes_in_window(trip_id: str, min_ts: datetime, max_ts: datetime, lookback: timedelta, merge_gap_s: float, find) -> tuple:
+    """(window, episodes) around a batch, extended back (10 min at a time, up to
+    an hour) while the earliest episode starts at the window's edge — so an
+    episode that began long before this batch is judged whole, with its true
+    start, and never logged again under a later start."""
+    since = min_ts - lookback
+    window = _clean_window(trip_id, since, max_ts)
+    eps = find(window) if window else []
+    for _ in range(6):
+        if not window or not eps:
+            break
+        edge = window[0]["recorded_dt"]
+        if (eps[0]["start"] - edge).total_seconds() > merge_gap_s + 5:
+            break
+        older = _clean_window(trip_id, since - timedelta(minutes=10), since, follow=0)
+        older = [p for p in older if p["recorded_dt"] < edge]
+        since -= timedelta(minutes=10)
+        if not older:
+            break
+        window = older + window
+        eps = find(window)
+    return window, eps
+
+
 def _alert_row(trip: dict, type_: str, lat, lng, detail: str, occurred_dt) -> dict:
     """One alerts row. The Arabic message rides in `meta` (046) — same bilingual
     mechanism as the trip-lifecycle log points; skipped before that migration."""
@@ -2406,7 +2542,11 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
                         {"departed_at": departed.isoformat(), "was_short": was_short}
                     ).eq("id", ev["id"]).execute()
                     summary["departures"] += 1
-                    if was_short and shortstop_applies:
+                    # The stop ALERT comes from the shared stop progression
+                    # (progress_runtime.stop_alerts), which knows whether the bus
+                    # really stopped. This geofence row only records the visit;
+                    # it alerts only where the progression is not available.
+                    if was_short and shortstop_applies and not progress_runtime.available():
                         detail = f"Stopped {dwell_sec / 60.0:.1f} min at {s['name']}, required {s['dwell_minutes']} min"
                         _insert_alert(trip, "short_stop", s["lat"], s["lng"], detail, departed)
                         summary["short_stop_alerts"] += 1
@@ -2439,10 +2579,46 @@ def _detect_offline_gap(trip: dict, anchor: Optional[dict], ordered: list, setti
     for a, b in zip(seq, seq[1:]):
         gap = b["recorded_dt"] - a["recorded_dt"]
         if gap >= thr and a["recorded_dt"] not in flagged:
-            detail = f"No GPS data for {gap.total_seconds() / 60:.0f} min (limit {thr.total_seconds() / 60:.0f} min)"
+            gap_min = int(round(gap.total_seconds() / 60))
+            # ONE real event = ONE alert: the lifecycle already logged this very
+            # silence as CONNECTION LOST (its marker is the same last fix). Add
+            # the measured gap to that alert instead of a second row.
+            if _merge_gap_into_connection_lost(trip, a["recorded_dt"], b["recorded_dt"], gap_min):
+                flagged.add(a["recorded_dt"])
+                continue
+            detail = f"No GPS data for {gap_min} min (limit {thr.total_seconds() / 60:.0f} min)"
             _insert_alert(trip, "offline", a["lat"], a["lng"], detail, a["recorded_dt"])
             flagged.add(a["recorded_dt"])
             summary["offline_alerts"] = summary.get("offline_alerts", 0) + 1
+
+
+def _merge_gap_into_connection_lost(trip: dict, gap_from: datetime, gap_to: datetime, gap_min: int) -> bool:
+    """True when a connection_lost alert of this trip covers the gap (it starts
+    within 2 min before the gap's last fix, or inside the gap); that alert then
+    carries the gap (meta.gps_gap_min / gps_gap_until). Never raises."""
+    try:
+        rows = (
+            supabase.table("alerts").select("id, occurred_at" + (", meta" if lifecycle.has_col("alerts", "meta") else ""))
+            .eq("trip_id", trip["id"]).eq("type", "connection_lost")
+            .gte("occurred_at", (gap_from - timedelta(minutes=2)).isoformat())
+            .lte("occurred_at", gap_to.isoformat()).limit(1).execute().data
+        )
+    except Exception:
+        return False
+    if not rows:
+        return False
+    r = rows[0]
+    if lifecycle.has_col("alerts", "meta"):
+        meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+        try:
+            supabase.table("alerts").update({"meta": {**meta, "gps_gap_min": gap_min, "gps_gap_from": gap_from.isoformat(),
+                                                      "gps_gap_until": gap_to.isoformat()}}).eq("id", r["id"]).execute()
+        except Exception:
+            pass
+    trip_events.emit(trip, "offline_merged", f"no location for {gap_min} min — already logged as the connection loss of "
+                     f"{lifecycle.fmt_time_en(gap_from)}, not a second alert",
+                     {"gap_min": gap_min, "gap_from": gap_from.isoformat(), "gap_to": gap_to.isoformat(), "alert_id": r["id"]})
+    return True
 
 
 def _long_stop_threshold_min(org_id: str, settings: Optional[dict] = None) -> int:
@@ -2520,7 +2696,9 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
         standing = p["recorded_dt"] - anchor["recorded_dt"]
         if standing < threshold or anchor["recorded_dt"] in flagged or _already_logged_here(anchor):
             continue
-        at_stop = bool(stops) and _nearest_stop_m(anchor["lat"], anchor["lng"], stops) <= GEOFENCE_RADIUS_M
+        # Waiting AT or NEAR a stop (the depot before departure, a pin a little
+        # off the kerb) is not a "long stop away from the stops".
+        at_stop = bool(stops) and _nearest_stop_m(anchor["lat"], anchor["lng"], stops) <= LONG_STOP_STOP_ZONE_M
         if at_stop:
             flagged.add(anchor["recorded_dt"])
             continue
@@ -2553,171 +2731,76 @@ def _parse_ping_row(r: dict) -> dict:
 
 
 def _detect_incidents(trip, ordered_batch, rules, settings, summary) -> None:
-    """Bounded-window SPEEDING detection, correct under out-of-order / buffered
-    delivery: rebuild a small window of the trip's STORED clean pings around this
-    batch's span (true predecessor + span + one follower), emit rising edges
-    only, and de-duplicate against alerts already in that range (replay-safe).
-    The org-wide limit comes from Edit Logs (see _org_wide_rules)."""
-    trip_id = trip["id"]
-    speeding_rules = [
-        r for r in _org_wide_rules(rules, settings, "speeding")
-        if r.get("threshold") is not None and _rule_applies(r, trip)
-    ]
-    if not speeding_rules or not ordered_batch:
+    """SPEEDING as EPISODES (episodes.py): one alert per real speeding event with
+    its start, end, PEAK speed and duration, updated while the episode grows.
+    Built from the trip's STORED clean fixes around this batch (their original
+    timestamps), so a buffered backlog uploaded late is judged exactly like live
+    fixes, in any delivery order. ONE limit per trip (_effective_limit)."""
+    lim = _effective_limit(rules, settings, "speeding", trip)
+    if not lim or not ordered_batch:
         return
-
+    limit_kmh, source, rule_name = lim
+    trip_id = trip["id"]
     min_ts = ordered_batch[0]["recorded_dt"]
     max_ts = ordered_batch[-1]["recorded_dt"]
-
-    def _pings(*filters):
-        def build(cols):
-            q = supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
-            for col, op, val in filters:
-                q = getattr(q, op)(col, val)
-            return q
-        return build
-
-    pred_rows = gps_filter.select_pings_tolerant(
-        lambda cols: _pings(("recorded_at", "lt", min_ts.isoformat()))(cols).order("recorded_at", desc=True).limit(30)
-    )
-    pred_clean = gps_filter.clean_pings(pred_rows)
-    predecessor = _parse_ping_row(pred_clean[-1]) if pred_clean else None
-
-    span_rows = gps_filter.select_pings_tolerant(
-        lambda cols: _pings(("recorded_at", "gte", min_ts.isoformat()), ("recorded_at", "lte", max_ts.isoformat()))(cols)
-        .order("recorded_at", desc=False)
-    )
-    fol_rows = gps_filter.select_pings_tolerant(
-        lambda cols: _pings(("recorded_at", "gt", max_ts.isoformat()))(cols).order("recorded_at", desc=False).limit(1)
-    )
-    window = [_parse_ping_row(r) for r in gps_filter.clean_pings(span_rows + fol_rows)]
+    window, eps = _episodes_in_window(
+        trip_id, min_ts, max_ts, timedelta(minutes=3), episodes.SPEED_MERGE_GAP_S,
+        lambda w: episodes.speeding_episodes(w, lambda _p: limit_kmh))
     if not window:
         return
-    window_max = window[-1]["recorded_dt"]
-
-    existing = (
-        supabase.table("alerts").select("type, detail, occurred_at").eq("trip_id", trip_id)
-        .gte("occurred_at", min_ts.isoformat()).lte("occurred_at", window_max.isoformat()).execute()
-    ).data
-    seen = {(a["type"], _parse_dt(a["occurred_at"]), a["detail"]) for a in existing}
-
-    _detect_speeding(trip, window, predecessor, speeding_rules, seen, summary)
-
-
-def _emit_alert(trip, type_, lat, lng, detail, occurred_dt, seen, summary, counter):
-    """Insert an alert unless an identical one already exists (replay-dedupe)."""
-    key = (type_, occurred_dt, detail)
-    if key in seen:
+    merge = timedelta(seconds=episodes.SPEED_MERGE_GAP_S)
+    touched = [e for e in eps if e["end"] >= min_ts - merge and e["start"] <= max_ts + merge]
+    if not touched:
         return
-    supabase.table("alerts").insert(_alert_row(trip, type_, lat, lng, detail, occurred_dt)).execute()
-    seen.add(key)
-    summary[counter] += 1
-
-
-def _detect_speeding(trip, window, predecessor, srules, seen, summary) -> None:
-    """Rising-edge speeding over the window, one alert per incident per rule.
-    `srules` is already filtered to applicable speeding rules with a threshold."""
-    # GPS speed is stored in METERS/SECOND (Geolocator), but the rule threshold is
-    # in KM/H — convert before comparing, or real driving (≤24 m/s ≈ 86 km/h) would
-    # never exceed an 80 "km/h" limit and speeding would never fire.
-    MPS_TO_KMH = 3.6
-
-    def _kmh(mps):
-        return None if mps is None else mps * MPS_TO_KMH
-
-    for r in srules:
-        t = float(r["threshold"])
-        pred_kmh = _kmh(predecessor["speed"]) if predecessor else None
-        prev_over = bool(pred_kmh is not None and pred_kmh > t)
-        for p in window:
-            spd_kmh = _kmh(p["speed"])
-            cur_over = spd_kmh is not None and spd_kmh > t
-            if cur_over and not prev_over:
-                detail = (
-                    f"Speed {spd_kmh:.0f} km/h exceeded limit {t:.0f} km/h "
-                    f"(rule '{r['name']}')"
-                )
-                _emit_alert(trip, "speeding", p["lat"], p["lng"], detail,
-                            p["recorded_dt"], seen, summary, "speeding_alerts")
-            prev_over = cur_over
+    existing = _episode_rows(trip_id, "speeding", window[0]["recorded_dt"], window[-1]["recorded_dt"])
+    extra = {"limit_kmh": limit_kmh, "limit_source": source, "rule_name": rule_name}
+    for ep in touched:
+        en, ar = speeding_messages(ep, source)
+        res = _upsert_episode(trip, "speeding", ep, en, ar, extra, existing)
+        if res == "new":
+            summary["speeding_alerts"] += 1
 
 
 def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, summary) -> None:
-    """Off-route = farther than the limit from the PLANNED ROUTE LINE
-    (routes.geometry, the road-snapped path the manager drew) for longer than the
-    configured duration. Falls back to nearest-stop distance only when the route
-    has no line (legacy routes) — stops can be kilometres apart, so that proxy is
-    far noisier. One alert per off-route episode, at the moment it started
-    (occurred_at = first fix beyond the limit), de-duplicated across batches by
-    that start time. Runs on STORED clean pings over a lookback window so an
-    episode spanning several batches is judged once, with its true start."""
-    orules = [
-        r for r in _org_wide_rules(rules, settings, "off_route")
-        if r.get("threshold") is not None and _rule_applies(r, trip)
-    ]
-    if not orules or not ordered_batch or (not geometry and not stops):
+    """OFF ROUTE as EPISODES: farther than the limit from the PLANNED ROUTE LINE
+    (routes.geometry, the road-snapped path the manager drew) for at least the
+    configured duration. One alert per detour, with how far it went (peak), how
+    long it lasted and when it ended — updated while it grows. Falls back to the
+    nearest-stop distance only when the route has no line (legacy routes)."""
+    lim = _effective_limit(rules, settings, "off_route", trip)
+    if not lim or not ordered_batch or (not geometry and not stops):
         return
+    limit_m, source, rule_name = lim
     trip_id = trip["id"]
-    duration_s = int((settings.get("off_route") or {}).get("duration_s") or 0)
+    duration_s = float((settings.get("off_route") or {}).get("duration_s") or 0)
     min_ts = ordered_batch[0]["recorded_dt"]
     max_ts = ordered_batch[-1]["recorded_dt"]
-    lookback = max(timedelta(seconds=duration_s * 2), timedelta(minutes=5))
-    rows = gps_filter.select_pings_tolerant(
-        lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
-        .gte("recorded_at", (min_ts - lookback).isoformat()).lte("recorded_at", max_ts.isoformat())
-        .order("recorded_at", desc=False).limit(5000)
-    )
-    window = gps_filter.clean_pings(rows)
-    if not window:
-        return
+    line = _line_distance(trip.get("route_id"), geometry) if geometry else None
+    basis = "route line" if line is not None else "nearest stop"
 
     def _dist(p):
-        d = gps_filter.point_to_polyline_m(p["lat"], p["lng"], geometry) if geometry else None
-        return d if d is not None else _nearest_stop_m(p["lat"], p["lng"], stops)
+        d = line(p["lat"], p["lng"]) if line is not None else None
+        return d if d is not None else (_nearest_stop_m(p["lat"], p["lng"], stops) if stops else None)
 
-    # An episode longer than the lookback would otherwise look like it STARTED at
-    # the window's first fix and be logged again later with a new start time.
-    # Extend the window back (up to 60 min) until its first fix is on-route for
-    # the tightest limit, so the true start is always inside the window.
-    tightest = min(float(r["threshold"]) for r in orules)
-    back = min_ts - lookback
-    extra = 0
-    while window and _dist(window[0]) > tightest and extra < 6:
-        extra += 1
-        older_from = back - timedelta(minutes=10)
-        older = gps_filter.select_pings_tolerant(
-            lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
-            .gte("recorded_at", older_from.isoformat()).lt("recorded_at", back.isoformat())
-            .order("recorded_at", desc=False).limit(2000)
-        )
-        back = older_from
-        if not older:
-            break
-        window = gps_filter.clean_pings(older + window)
-
-    dists = [(p, _dist(p)) for p in window]
-    flagged = _existing_alert_times(trip_id, "off_route", back, max_ts)
-    basis = "route line" if geometry else "nearest stop"
-    for r in orules:
-        limit = float(r["threshold"])
-        run_start = None
-        run_d0 = 0.0
-        for p, d in dists:
-            if d > limit:
-                if run_start is None:
-                    run_start, run_d0 = p, d
-                held = (p["recorded_dt"] - run_start["recorded_dt"]).total_seconds()
-                if held >= duration_s and run_start["recorded_dt"] not in flagged:
-                    detail = (
-                        f"Off route by {run_d0:.0f} m from the {basis} for {max(held, 0):.0f} s "
-                        f"(limit {limit:.0f} m / {duration_s} s, rule '{r['name']}')"
-                    )
-                    _insert_alert(trip, "off_route", run_start["lat"], run_start["lng"], detail, run_start["recorded_dt"])
-                    anomalies.off_route_detected(trip, detail, run_start["recorded_dt"])
-                    flagged.add(run_start["recorded_dt"])
-                    summary["off_route_alerts"] += 1
-            else:
-                run_start = None
+    lookback = max(timedelta(seconds=duration_s * 2), timedelta(minutes=5))
+    window, eps = _episodes_in_window(
+        trip_id, min_ts, max_ts, lookback, episodes.OFF_ROUTE_MERGE_GAP_S,
+        lambda w: episodes.off_route_episodes(w, _dist, limit_m, duration_s))
+    if not window:
+        return
+    merge = timedelta(seconds=episodes.OFF_ROUTE_MERGE_GAP_S)
+    touched = [e for e in eps if e["end"] >= min_ts - merge and e["start"] <= max_ts + merge]
+    if not touched:
+        return
+    existing = _episode_rows(trip_id, "off_route", window[0]["recorded_dt"], window[-1]["recorded_dt"])
+    extra = {"limit_m": limit_m, "limit_source": source, "rule_name": rule_name, "basis": basis,
+             "duration_limit_s": duration_s}
+    for ep in touched:
+        en, ar = off_route_messages(ep, basis)
+        res = _upsert_episode(trip, "off_route", ep, en, ar, extra, existing)
+        if res == "new":
+            anomalies.off_route_detected(trip, en, ep["start"])
+            summary["off_route_alerts"] += 1
 
 
 def _load_org_trip(trip_id: str, org_id: str) -> dict:

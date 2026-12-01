@@ -11,8 +11,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from alert_text import alert_message_ar
+from alert_text import alert_message_ar, strip_rule, type_label
 from auth import require_permission
+from capacity_logic import LOCAL_TZ
 from database import supabase
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
@@ -26,11 +27,11 @@ class AlertUpdate(BaseModel):
 def list_alerts(
     current_user: dict = Depends(require_permission("manage_trips")),
     type_filter: Optional[str] = Query(
-        None, alias="type", description="Filter by type: speeding|off_route|short_stop|offline"
+        None, alias="type", description="Filter by alert type (any alert_type value)."
     ),
     is_read: Optional[bool] = Query(None, description="Filter by read/unread."),
     alert_date: Optional[date] = Query(
-        None, alias="date", description="Filter by the date of occurred_at (YYYY-MM-DD)."
+        None, alias="date", description="Filter by the LOCAL (Africa/Cairo) date of occurred_at (YYYY-MM-DD)."
     ),
 ):
     org_id = current_user["org_id"]
@@ -41,7 +42,8 @@ def list_alerts(
     if is_read is not None:
         query = query.eq("is_read", is_read)
     if alert_date is not None:
-        day_start = datetime.combine(alert_date, time.min, tzinfo=timezone.utc)
+        # The admin picks a LOCAL (Cairo) day; 00:00-02:00 local belongs to it.
+        day_start = datetime.combine(alert_date, time.min, tzinfo=LOCAL_TZ)
         day_end = day_start + timedelta(days=1)
         query = query.gte("occurred_at", day_start.isoformat()).lt(
             "occurred_at", day_end.isoformat()
@@ -135,11 +137,15 @@ def _enrich_alerts(alerts: list) -> list:
     out = []
     for a in alerts:
         trip = trips.get(a.get("trip_id"), {})
+        meta = a.get("meta") if isinstance(a.get("meta"), dict) else None
+        detail_ar = ((meta or {}).get("message_ar")) or alert_message_ar(a.get("type"), a.get("detail"))
         out.append(
             {
                 "id": a["id"],
                 "type": a["type"],
-                "detail": a.get("detail"),
+                "type_label": type_label(a.get("type"), "en"),
+                "type_label_ar": type_label(a.get("type"), "ar"),
+                "detail": strip_rule(a.get("detail")),
                 "lat": a.get("lat"),
                 "lng": a.get("lng"),
                 "occurred_at": a.get("occurred_at"),
@@ -151,9 +157,8 @@ def _enrich_alerts(alerts: list) -> list:
                 "vehicle_bus_number": vehicles.get(trip.get("vehicle_id")),
                 # Trip-lifecycle log points store their bilingual messages + params
                 # here (migration 046); absent for legacy rows / pre-migration.
-                "meta": a.get("meta") if isinstance(a.get("meta"), dict) else None,
-                "detail_ar": ((a.get("meta") or {}).get("message_ar") if isinstance(a.get("meta"), dict) else None)
-                or alert_message_ar(a.get("type"), a.get("detail")),
+                "meta": meta,
+                "detail_ar": strip_rule(detail_ar),
             }
         )
     return out
