@@ -17,6 +17,7 @@ import MapView, { type MapboxMap } from "@/components/MapView";
 import { useT } from "@/lib/i18n";
 import { OrgLogoBadge } from "@/components/LogoUploader";
 import { DEFAULT_ROUTE_COLOR } from "@/lib/mapbox";
+import { TZ } from "@/lib/time";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const POLL_MS = 10_000;
@@ -32,7 +33,7 @@ type Track = Brand & (
 function fmtClock(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso.replace(" ", "T"));
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZone: TZ });
 }
 
 export default function PublicTrackPage() {
@@ -152,7 +153,7 @@ export default function PublicTrackPage() {
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
           {live && live.position && <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400" aria-hidden />}
-          {updatedAt && <span>{t("track.updated")} {updatedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}
+          {updatedAt && <span>{t("track.updated")} {updatedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: TZ })}</span>}
         </div>
       </header>
       {/* The map stays LTR so it never mirrors under RTL */}

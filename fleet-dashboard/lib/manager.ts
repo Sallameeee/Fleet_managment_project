@@ -613,6 +613,9 @@ export async function deleteAssignment(id: string): Promise<void> {
 export interface ManagerAlert {
   id: string;
   type: string;
+  type_label?: string | null; // human label from the backend catalog (every alert type)
+  type_label_ar?: string | null;
+  meta?: Record<string, unknown> | null; // episode / end reason / limit source
   detail: string | null;
   detail_ar?: string | null; // Arabic message for trip-lifecycle log points
   lat: number | null;

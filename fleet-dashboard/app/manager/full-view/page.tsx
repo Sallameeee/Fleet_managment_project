@@ -172,7 +172,7 @@ export default function FullViewPage() {
     const key = `${from[1].toFixed(4)},${from[0].toFixed(4)}|${to[1].toFixed(4)},${to[0].toFixed(4)}`;
     const hit = dirCacheRef.current.get(key);
     if (hit) return hit;
-    const d = await getDirections([from, to]);
+    const d = await getDirections([from, to], []);
     if (d) {
       const v = { km: d.km, minutes: d.minutes };
       dirCacheRef.current.set(key, v);

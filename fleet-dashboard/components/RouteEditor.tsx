@@ -66,6 +66,16 @@ function directionCoords(stops: EStop[], shapes: ShapePoint[]): [number, number]
   });
   return out;
 }
+// Index of each STOP inside directionCoords (shaping points sit between them).
+function stopWaypointIdx(stops: EStop[], shapes: ShapePoint[]): number[] {
+  const out: number[] = [];
+  let n = 0;
+  stops.forEach((_s, i) => {
+    out.push(n);
+    n += 1 + shapes.filter((sp) => sp.seg === i).length;
+  });
+  return out;
+}
 
 let seedCounter = 0;
 const seedId = () => `seed-${++seedCounter}`;
@@ -454,7 +464,7 @@ export default function RouteEditor({
     let cancelled = false;
     if (stops.length >= 2) {
       setRouting(true);
-      getDirections(directionCoords(stops, shapePoints))
+      getDirections(directionCoords(stops, shapePoints), stopWaypointIdx(stops, shapePoints))
         .then((d) => {
           if (cancelled) return;
           setDir(d);
@@ -777,6 +787,21 @@ export default function RouteEditor({
                   <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : dir ? fmtDur(dir.minutes) : "—"}</div>
                 </div>
               </div>
+              {!routing && dir?.spurs && dir.spurs.length > 0 && (
+                <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <div className="font-semibold">{t("routes.loopTitle")}</div>
+                  <ul className="mt-1 list-disc space-y-0.5 ps-4">
+                    {dir.spurs.map((sp, i) => (
+                      <li key={i}>
+                        {t("routes.loopAt")
+                          .replace("{stop}", stops[sp.stop]?.name || `#${sp.stop + 1}`)
+                          .replace("{km}", (sp.extra_m / 1000).toFixed(1))}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-1 text-amber-200/80">{t("routes.loopFix")}</div>
+                </div>
+              )}
             </section>
 
             {/* Section 3 — stops */}

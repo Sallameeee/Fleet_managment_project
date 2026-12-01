@@ -19,6 +19,7 @@ import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import { fmt, timeAgo } from "@/components/PhoneReadiness";
 import Icon from "@/components/Icon";
+import { TZ } from "@/lib/time";
 
 const ANDROID: Record<number, string> = {
   21: "5.0", 22: "5.1", 23: "6", 24: "7.0", 25: "7.1", 26: "8.0", 27: "8.1", 28: "9", 29: "10",
@@ -38,7 +39,7 @@ function shortKey(hex: string | null | undefined): string {
 
 function when(iso: string | null | undefined, lang: string): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(iso).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: TZ });
 }
 
 type Phase =

@@ -16,6 +16,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import MapView, { type MapboxMap } from "@/components/MapView";
+import { TZ } from "@/lib/time";
 
 const ACTUAL = "#22c55e"; // green — the path actually driven
 const PLANNED = "#3b82f6"; // blue — the assigned route geometry
@@ -50,11 +51,11 @@ function fmtTime(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso.replace(" ", "T"));
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: TZ });
 }
 function fmtClock(ms: number): string {
   const d = new Date(ms);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: TZ });
 }
 function pingMs(iso: string): number {
   return new Date(iso.replace(" ", "T")).getTime();
@@ -71,7 +72,7 @@ function fmtClockIso(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso.replace(" ", "T"));
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: TZ });
 }
 // Waiting duration, e.g. "4m 12s" (or "48s" under a minute).
 function fmtDwell(sec: number | null): string {

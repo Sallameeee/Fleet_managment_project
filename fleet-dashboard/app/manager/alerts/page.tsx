@@ -17,16 +17,30 @@ import {
   type ManagerDriver,
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
-import { alertText } from "@/lib/alertText";
+import { alertText, alertLabel, ALL_ALERT_TYPES } from "@/lib/alertText";
+import { fmtDateTime, localizeDigits } from "@/lib/time";
+import Icon from "@/components/Icon";
+import { TYPE_STYLE, DEFAULT_STYLE } from "@/components/EventList";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 
+// Types an alert RULE can be created for (limits per bus / driver).
 const ALERT_TYPES = ["speeding", "off_route", "short_stop", "offline"];
-// Event types that can appear in the alerts LIST. long_stop is produced by the
-// org-wide threshold in Settings → Tracking, not by an alert rule.
-const EVENT_TYPES = [...ALERT_TYPES, "long_stop"];
+// Every type that can appear in the alerts LIST (the filter offers all of them).
+const EVENT_TYPES = ALL_ALERT_TYPES;
+
+/** "Ended by …" for a trip_ended row, from the reason the backend stored. */
+function endedByKey(a: ManagerAlert): string | null {
+  if (a.type !== "trip_ended") return null;
+  const r = (a.meta as { reason?: string } | null | undefined)?.reason;
+  if (!r) return null;
+  if (r === "normal") return "alerts.endedBy.driver";
+  if (r === "auto_completed") return "alerts.endedBy.auto";
+  if (r === "cancelled" || r === "driver_deactivated") return "alerts.endedBy.manager";
+  return "alerts.endedBy.system";
+}
 const THRESHOLD_LABEL: Record<string, string> = {
   speeding: "km/h",
   off_route: "meters",
@@ -129,14 +143,14 @@ function Feed() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select value={fType} onChange={(e) => setFType(e.target.value)} className="rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100">
           <option value="">{t("alerts.allTypes")}</option>
-          {EVENT_TYPES.map((ty) => <option key={ty} value={ty}>{t(`alertType.${ty}`)}</option>)}
+          {EVENT_TYPES.map((ty) => <option key={ty} value={ty}>{alertLabel(t, lang, ty)}</option>)}
         </select>
         <select value={fRead} onChange={(e) => setFRead(e.target.value)} className="rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100">
           <option value="">{t("alerts.readAndUnread")}</option>
           <option value="unread">{t("alerts.unread")}</option>
           <option value="read">{t("alerts.read")}</option>
         </select>
-        <input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} className="rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100" />
+        <input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} title={t("alerts.timeNote")} className="rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100" />
         <button
           onClick={handleMarkAll}
           disabled={!hasUnread}
@@ -156,20 +170,28 @@ function Feed() {
               <th className="px-4 py-3">{t("common.detail")}</th>
               <th className="px-4 py-3">{t("common.driver")}</th>
               <th className="px-4 py-3">{t("common.vehicle")}</th>
-              <th className="px-4 py-3">{t("alerts.when")}</th>
+              <th className="px-4 py-3" title={t("alerts.timeNote")}>{t("alerts.when")}</th>
               <th className="px-4 py-3 text-right">{t("alerts.read")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-800">
             {loading && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("common.loading")}</td></tr>}
             {!loading && alerts.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noAlerts")}</td></tr>}
-            {alerts.map((a) => (
+            {alerts.map((a) => {
+              const st = TYPE_STYLE[a.type] ?? DEFAULT_STYLE;
+              const ended = endedByKey(a);
+              return (
               <tr key={a.id} className={a.is_read ? "" : "bg-amber-500/5"}>
-                <td className="px-4 py-3"><span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs capitalize text-amber-300">{t(`alertType.${a.type}`) === `alertType.${a.type}` ? a.type.replace("_", " ") : t(`alertType.${a.type}`)}</span></td>
+                <td className="px-4 py-3">
+                  <span className={"inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs " + st.cls}>
+                    <Icon name={st.icon} />{alertLabel(t, lang, a.type, a)}
+                  </span>
+                  {ended && <div className="mt-1 text-[11px] text-slate-500">{t(ended)}</div>}
+                </td>
                 <td className="px-4 py-3 text-slate-300">{alertText(lang, a.type, a.detail, a.detail_ar)}</td>
                 <td className="px-4 py-3 text-slate-400">{a.driver_name ?? "—"}</td>
-                <td className="px-4 py-3 text-slate-400">{a.vehicle_bus_number ?? "—"}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{a.occurred_at ? a.occurred_at.replace("T", " ").slice(0, 16) : "—"}</td>
+                <td className="px-4 py-3 text-slate-400">{a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : "—"}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{a.occurred_at ? fmtDateTime(a.occurred_at, lang, { alwaysDate: true }) : "—"}</td>
                 <td className="px-4 py-3 text-right">
                   {a.is_read ? (
                     <span className="text-xs text-slate-500">{t("alerts.read")}</span>
@@ -178,7 +200,8 @@ function Feed() {
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -187,7 +210,7 @@ function Feed() {
 }
 
 function RulesManager() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const toast = useToast();
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -308,8 +331,8 @@ function RulesManager() {
             {rules.map((r) => (
               <tr key={r.id} className="hover:bg-ink-900/40">
                 <td className="px-4 py-3 text-white">{r.name}</td>
-                <td className="px-4 py-3 text-slate-300">{t(`alertType.${r.type}`) === `alertType.${r.type}` ? r.type.replace("_", " ") : t(`alertType.${r.type}`)}</td>
-                <td className="px-4 py-3 text-slate-300">{r.threshold ?? "—"}</td>
+                <td className="px-4 py-3 text-slate-300">{alertLabel(t, lang, r.type)}</td>
+                <td className="px-4 py-3 text-slate-300">{r.threshold != null ? localizeDigits(String(r.threshold), lang) : "—"}</td>
                 <td className="px-4 py-3 text-slate-400">{r.target_kind === "vehicles" ? t("alerts.targetVehicles") : r.target_kind === "drivers" ? t("alerts.targetDrivers") : t("alerts.targetAll")}{r.target_ids && r.target_ids.length ? ` (${r.target_ids.length})` : ""}</td>
                 <td className="px-4 py-3">
                   <button onClick={() => toggleRule(r)} className={`rounded-full px-2.5 py-0.5 text-xs ${r.is_active ? "bg-brand/15 text-brand-sage" : "bg-ink-800 text-slate-400"}`}>
@@ -339,7 +362,7 @@ function RulesManager() {
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-slate-300">{t("common.type")}</span>
               <select value={type} onChange={(e) => setType(e.target.value)} className="w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-slate-100 focus:border-brand focus:outline-none">
-                {ALERT_TYPES.map((ty) => <option key={ty} value={ty}>{t(`alertType.${ty}`)}</option>)}
+                {ALERT_TYPES.map((ty) => <option key={ty} value={ty}>{alertLabel(t, lang, ty)}</option>)}
               </select>
             </label>
             {type !== "short_stop" && (

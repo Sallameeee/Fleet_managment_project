@@ -175,16 +175,125 @@ export function addArrowLayer(map: any, layerId: string, sourceId: string): void
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+export interface RouteSpur {
+  /** index (in the `stopIdx` list given to getDirections) of the stop the loop is at */
+  stop: number;
+  /** extra metres the line drives to reach the stop and come back */
+  extra_m: number;
+  lng: number;
+  lat: number;
+}
+
 export interface DirectionsResult {
   geometry: LineStringGeometry;
   km: number;
   minutes: number;
+  /** U-turn loops the line makes AT a stop (the stop is on the far side of a
+   * divided road, or on a road the route does not otherwise use). */
+  spurs?: RouteSpur[];
+  /** metres of out-and-back loops removed at stops (see trimStopLoops) */
+  loops_removed_m?: number;
 }
 
-/** Driving directions through the given waypoints, following streets. */
-export async function getDirections(coords: LngLat[]): Promise<DirectionsResult | null> {
+function hav(a: [number, number], b: [number, number]): number {
+  const R = 6371000;
+  const toR = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * toR;
+  const dLng = (b[0] - a[0]) * toR;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * toR) * Math.cos(b[1] * toR) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+
+interface Loop { i: number; j: number; stop: number; extra_m: number }
+
+/**
+ * Loops the drawn line makes AT a stop: the line comes back within 40 m of
+ * where it already was after more than 200 m of driving, and a stop sits on
+ * that loop. (A motorway interchange loop has no stop on it and is not flagged.)
+ * On 2026-12-01 such loops added 2.2 km at one stop and 5.4 km at another.
+ */
+function findLoops(coords: [number, number][], stops: [number, number][]): Loop[] {
+  const n = coords.length;
+  if (n < 3 || !stops.length) return [];
+  const cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
+  const out: Loop[] = [];
+  let i = 0;
+  while (i < n) {
+    let found = -1;
+    for (let j = i + 1; j < n; j++) {
+      const along = cum[j] - cum[i];
+      if (along > 6000) break;
+      if (along > 200 && hav(coords[i], coords[j]) < 40) found = j;
+    }
+    if (found < 0) { i++; continue; }
+    let best = -1;
+    let bestD = 60;
+    stops.forEach((st, si) => {
+      for (let k = i; k <= found; k++) {
+        const d = hav(st, coords[k]);
+        if (d < bestD) { bestD = d; best = si; }
+      }
+    });
+    if (best >= 0) out.push({ i, j: found, stop: best, extra_m: Math.round(cum[found] - cum[i]) });
+    i = found + 1;
+  }
+  return out;
+}
+
+function nearestOnLine(p: [number, number], coords: [number, number][], from: number, to: number): number {
+  let best = Infinity;
+  const k = 111320;
+  const c = Math.cos((p[1] * Math.PI) / 180);
+  for (let i = Math.max(0, from); i < Math.min(coords.length - 1, to); i++) {
+    const ax = coords[i][0] * k * c, ay = coords[i][1] * k;
+    const bx = coords[i + 1][0] * k * c, by = coords[i + 1][1] * k;
+    const px = p[0] * k * c, py = p[1] * k;
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+    best = Math.min(best, Math.hypot(px - (ax + t * dx), py - (ay + t * dy)));
+  }
+  return best;
+}
+
+/**
+ * Remove the out-and-back loops Mapbox draws to touch a stop pin that sits
+ * between two carriageways (or on a parallel service road), when the through
+ * line still passes the stop within 60 m once the loop is gone. A loop that is
+ * the ONLY way the line reaches its stop (the route uses another road there) is
+ * kept and returned as a warning: only the admin can say which road is right.
+ */
+export function trimStopLoops(coords: [number, number][], stops: [number, number][]): { coords: [number, number][]; removed_m: number; spurs: RouteSpur[] } {
+  let cur = coords;
+  let removed = 0;
+  for (let guard = 0; guard < 20; guard++) {
+    const loops = findLoops(cur, stops);
+    const cut = loops.find((lp) => {
+      const cand = cur.slice(0, lp.i + 1).concat(cur.slice(lp.j + 1));
+      return nearestOnLine(stops[lp.stop], cand, lp.i - 80, lp.i + 400) <= 60;
+    });
+    if (!cut) {
+      return { coords: cur, removed_m: removed, spurs: loops.map((lp) => ({ stop: lp.stop, extra_m: lp.extra_m, lng: stops[lp.stop][0], lat: stops[lp.stop][1] })) };
+    }
+    cur = cur.slice(0, cut.i + 1).concat(cur.slice(cut.j + 1));
+    removed += cut.extra_m;
+  }
+  return { coords: cur, removed_m: removed, spurs: [] };
+}
+
+/**
+ * Driving directions through the given waypoints, following streets.
+ * `stopIdx` = which waypoints are STOPS (the rest are shaping points). Loops the
+ * line makes to touch a stop are removed when the through line still passes the
+ * stop (trimStopLoops); the ones that cannot be removed safely come back as
+ * `spurs` so the editor can tell the admin exactly which stop to fix.
+ */
+export async function getDirections(coords: LngLat[], stopIdx?: number[]): Promise<DirectionsResult | null> {
   if (coords.length < 2 || !hasMapboxToken()) return null;
-  const path = coords.map((c) => `${c[0]},${c[1]}`).join(";");
+  const pts = coords.map((c) => [c[0], c[1]] as [number, number]);
+  const stopPts = (stopIdx ?? pts.map((_, i) => i)).map((i) => pts[i]);
+  const path = pts.map((c) => `${c[0]},${c[1]}`).join(";");
   const url =
     `https://api.mapbox.com/directions/v5/mapbox/driving/${path}` +
     `?geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`;
@@ -194,10 +303,16 @@ export async function getDirections(coords: LngLat[]): Promise<DirectionsResult 
     const data = await res.json();
     const route = data.routes?.[0];
     if (!route) return null;
+    const line = route.geometry.coordinates as [number, number][];
+    const trimmed = trimStopLoops(line, stopPts);
+    const km = Math.max(0, route.distance - trimmed.removed_m) / 1000;
+    const minutes = route.distance > 0 ? (route.duration / 60) * (km * 1000 / route.distance) : route.duration / 60;
     return {
-      geometry: route.geometry as LineStringGeometry,
-      km: Math.round((route.distance / 1000) * 100) / 100,
-      minutes: Math.round(route.duration / 60),
+      geometry: { type: "LineString", coordinates: trimmed.coords },
+      km: Math.round(km * 100) / 100,
+      minutes: Math.round(minutes),
+      spurs: trimmed.spurs,
+      loops_removed_m: trimmed.removed_m,
     };
   } catch {
     return null;

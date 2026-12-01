@@ -14,6 +14,7 @@ import { useToast } from "@/lib/toast";
 import { useFocusHighlight } from "@/lib/useFocusHighlight";
 import Modal from "@/components/Modal";
 import Icon from "@/components/Icon";
+import { TZ } from "@/lib/time";
 
 type Filter = "pending" | "approved" | "rejected" | "all";
 const FILTERS: Filter[] = ["pending", "approved", "rejected", "all"];
@@ -176,7 +177,7 @@ function RequestCard({
 
   const dateLabel = (() => {
     const d = new Date(r.request_date);
-    return Number.isNaN(d.getTime()) ? r.request_date : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    return Number.isNaN(d.getTime()) ? r.request_date : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: TZ });
   })();
 
   const statusChip = {

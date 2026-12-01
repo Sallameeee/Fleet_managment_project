@@ -7,6 +7,8 @@
  * (route stops) stay in their own language, like Google Maps.
  */
 
+import { localizeDigits } from "@/lib/time";
+
 const DIGITS: Record<string, string> = { "0": "٠", "1": "١", "2": "٢", "3": "٣", "4": "٤", "5": "٥", "6": "٦", "7": "٧", "8": "٨", "9": "٩", ".": "٫" };
 
 export function arNum(s: string | number): string {
@@ -62,8 +64,41 @@ export function alertDetailAr(type: string | null | undefined, detail: string | 
   return null;
 }
 
-/** The message to show for an alert/log row in the given UI language. */
+// Legacy rows end with the producing rule's name (" (rule 'Edit Logs')"); "Edit
+// Logs" is the settings page, not a rule, and the name is noise in every line.
+// Same stripping as the backend (alert_text.strip_rule); stored rows untouched.
+const RULE_TAILS = [/ \(rule '[^']*'\)/g, /, rule '[^']*'/g, / \(قاعدة '[^']*'\)/g, /، قاعدة '[^']*'/g];
+
+export function stripRule(text: string): string {
+  return RULE_TAILS.reduce((acc, rx) => acc.replace(rx, ""), text);
+}
+
+/** The message to show for an alert/log row in the given UI language — rule
+ * names removed and ONE numeral style (Arabic-Indic in Arabic, Western in English). */
 export function alertText(lang: string, type: string | null | undefined, detail: string | null | undefined, detailAr?: string | null): string {
-  if (lang === "ar") return detailAr || alertDetailAr(type, detail) || detail || "";
-  return detail || "";
+  const raw = lang === "ar" ? detailAr || alertDetailAr(type, detail) || detail || "" : detail || "";
+  return localizeDigits(stripRule(raw), lang);
+}
+
+/** Every alert type the backend can write (alert_type enum), in display order. */
+export const ALL_ALERT_TYPES = [
+  "speeding", "off_route", "stop_missed", "short_stop", "long_stop", "wrong_way",
+  "connection_lost", "connection_restored", "gps_lost", "offline",
+  "trip_started", "trip_ended", "trip_not_started",
+];
+
+/** Human label for an alert type — never a raw key such as "Trip Not_started". */
+export function alertLabel(
+  t: (k: string) => string,
+  lang: string,
+  type: string | null | undefined,
+  fromApi?: { type_label?: string | null; type_label_ar?: string | null },
+): string {
+  const api = lang === "ar" ? fromApi?.type_label_ar : fromApi?.type_label;
+  if (api) return api;
+  const key = `alertType.${type ?? "event"}`;
+  const v = t(key);
+  if (v !== key) return v;
+  const words = (type ?? "event").replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

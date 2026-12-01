@@ -3,32 +3,28 @@
 import { useT } from "@/lib/i18n";
 import { type LogEvent } from "@/lib/manager";
 import { alertText } from "@/lib/alertText";
+import { fmtDateTime, localizeDigits } from "@/lib/time";
 import Icon, { type IconName } from "@/components/Icon";
 
-// Per-type styling for the event badge (reuses the alert types the engine emits).
-const TYPE_STYLE: Record<string, { cls: string; icon: IconName }> = {
+// Per-type styling for the event badge — one entry for EVERY alert type the
+// engine writes (shared with the Alerts page).
+export const TYPE_STYLE: Record<string, { cls: string; icon: IconName }> = {
   speeding: { cls: "border-red-500/40 bg-red-500/10 text-red-300", icon: "warning" },
   off_route: { cls: "border-amber-500/40 bg-amber-500/10 text-amber-300", icon: "compass" },
+  wrong_way: { cls: "border-red-500/40 bg-red-500/10 text-red-300", icon: "compass" },
   short_stop: { cls: "border-sky-500/40 bg-sky-500/10 text-sky-300", icon: "clock" },
+  stop_missed: { cls: "border-orange-500/40 bg-orange-500/10 text-orange-300", icon: "clock" },
   offline: { cls: "border-slate-500/40 bg-slate-500/10 text-slate-300", icon: "signalOff" },
   long_stop: { cls: "border-violet-500/40 bg-violet-500/10 text-violet-300", icon: "pause" },
+  gps_lost: { cls: "border-slate-500/40 bg-slate-500/10 text-slate-300", icon: "signalOff" },
+  trip_not_started: { cls: "border-amber-500/40 bg-amber-500/10 text-amber-300", icon: "clock" },
   // trip-lifecycle log points
   trip_started: { cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300", icon: "play" },
   trip_ended: { cls: "border-rose-500/40 bg-rose-500/10 text-rose-300", icon: "stop" },
   connection_lost: { cls: "border-slate-500/40 bg-slate-500/10 text-slate-300", icon: "signalOff" },
   connection_restored: { cls: "border-blue-500/40 bg-blue-500/10 text-blue-300", icon: "signal" },
 };
-const DEFAULT_STYLE: { cls: string; icon: IconName } = { cls: "border-slate-500/40 bg-slate-500/10 text-slate-300", icon: "dot" };
-
-function fmtTime(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso.replace(" ", "T"));
-  if (Number.isNaN(d.getTime())) return "";
-  const sameDay = new Date().toDateString() === d.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+export const DEFAULT_STYLE: { cls: string; icon: IconName } = { cls: "border-slate-500/40 bg-slate-500/10 text-slate-300", icon: "dot" };
 
 /** Renders a list of detected driver events. `showDriver=false` on a per-driver
  * view (the driver is already known). */
@@ -59,7 +55,7 @@ export default function EventList({
                   {showDriver && <span className="text-slate-400">{t("logs.on")} </span>}
                   <span className="inline-flex items-center gap-1 font-medium text-white"><Icon name="bus" />{e.vehicle_bus_number ?? "—"}</span>
                   <span className="text-slate-500"> · {t("logs.route")} </span>
-                  <span className="text-slate-200">{e.route_name ?? "—"}</span>
+                  <span className="text-slate-200">{e.route_name ? localizeDigits(e.route_name, lang) : "—"}</span>
                   <span className="text-slate-500"> — </span>
                   <span className={"font-semibold " + st.cls.split(" ").find((c) => c.startsWith("text-"))}>
                     {lang === "ar" && e.label_ar ? e.label_ar : e.label}
@@ -68,7 +64,7 @@ export default function EventList({
                 {(e.detail || e.detail_ar) && (
                   <div className="mt-0.5 text-xs text-slate-400">{alertText(lang, e.type, e.detail, e.detail_ar)}</div>
                 )}
-                <div className="mt-1 text-[11px] text-slate-500">{fmtTime(e.occurred_at)}</div>
+                <div className="mt-1 text-[11px] text-slate-500">{fmtDateTime(e.occurred_at, lang)}</div>
               </div>
             </div>
           </div>

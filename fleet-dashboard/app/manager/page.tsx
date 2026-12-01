@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import EvaluationHighlight from "@/components/EvaluationHighlight";
 import { getDashboardSummary, type DashboardSummary } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
-import { alertText } from "@/lib/alertText";
+import { alertText, alertLabel } from "@/lib/alertText";
+import { fmtDateTime } from "@/lib/time";
 
 function Card({ label, value, accent }: { label: string; value: number; accent?: string }) {
   return (
@@ -96,14 +97,14 @@ export default function ManagerDashboardPage() {
               {data.alerts.map((a) => (
                 <li key={a.id} className="flex items-start justify-between gap-3 py-2.5 text-sm">
                   <div>
-                    <span className="mr-2 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs capitalize text-amber-300">
-                      {t(`alertType.${a.type}`) === `alertType.${a.type}` ? a.type.replace("_", " ") : t(`alertType.${a.type}`)}
+                    <span className="me-2 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-300">
+                      {alertLabel(t, lang, a.type)}
                     </span>
                     <span className="text-slate-300">{alertText(lang, a.type, a.detail, a.detail_ar)}</span>
                     {a.driver_name && <span className="text-slate-500"> · {a.driver_name}</span>}
                   </div>
                   <span className="shrink-0 text-xs text-slate-500">
-                    {a.occurred_at ? a.occurred_at.replace("T", " ").slice(0, 16) : ""}
+                    {a.occurred_at ? fmtDateTime(a.occurred_at, lang) : ""}
                   </span>
                 </li>
               ))}
