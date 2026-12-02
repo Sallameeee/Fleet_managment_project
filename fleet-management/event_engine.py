@@ -843,7 +843,8 @@ def _conn_messages(r: dict, *, start, end, ongoing, now, not_restored=False) -> 
     dur = ((now if ongoing else end) - start).total_seconds()
     return tx.connection_lost(start, end, dur, ongoing=ongoing, place=m.get("place"), buffered=int(m.get("buffered") or 0),
                               app_alive=bool(m.get("app_alive")), gps_off=bool(m.get("gps_off")),
-                              no_fix_yet=bool(m.get("no_fix_yet")), not_restored=not_restored)
+                              no_fix_yet=bool(m.get("no_fix_yet")), not_restored=not_restored,
+                              data_gap_s=m.get("data_gap_s"))
 
 
 def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, params: Optional[dict] = None,
@@ -888,6 +889,7 @@ def connection_restored(trip: dict, at: datetime, *, params: Optional[dict] = No
     gap = recorded_gap_s(trip["id"], start, at)
     if gap is not None:
         m["data_gap_s"] = gap
+    m["buffered"] = max(int(m.get("buffered") or 0), recorded_points(trip["id"], start, at))
     en, ar = _conn_messages({"metrics": m}, start=start, end=at, ongoing=False, now=now)
     return record(trip, "connection_lost", start=start, end=at, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
                   metrics=m, messages=(en, ar), alert_id=alert_id, now=now)

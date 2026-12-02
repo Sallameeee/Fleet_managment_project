@@ -90,7 +90,11 @@ def long_stop(duration_s: float, near_m: Optional[float], ongoing: bool) -> tupl
 
 def connection_lost(start: datetime, end: Optional[datetime], duration_s: float, *, ongoing: bool,
                     place: Optional[str] = None, buffered: int = 0, app_alive: bool = False,
-                    gps_off: bool = False, no_fix_yet: bool = False, not_restored: bool = False) -> tuple[str, str]:
+                    gps_off: bool = False, no_fix_yet: bool = False, not_restored: bool = False,
+                    data_gap_s: Optional[float] = None) -> tuple[str, str]:
+    """The cause is said only when the data proves it: points recorded all
+    through the silence (longest recorded gap <= 60 s) = only the network was
+    down; nothing recorded while the app reported in = location was off."""
     near_en = f" near {place}" if place else ""
     near_ar = f" قرب {place}" if place else ""
     if no_fix_yet:
@@ -109,7 +113,10 @@ def connection_lost(start: datetime, end: Optional[datetime], duration_s: float,
         head_en += f" ({span_en(duration_s)} so far)"
         head_ar += f" ({span_ar(duration_s)} حتى الآن)"
     tail_en = tail_ar = ""
-    if gps_off or app_alive:
+    kept_recording = bool(buffered) and data_gap_s is not None and data_gap_s <= 60 and not ongoing
+    if kept_recording:
+        tail_en, tail_ar = " — the phone kept recording; only the network was down", " — الهاتف ظل يسجّل الموقع، والشبكة فقط كانت منقطعة"
+    elif (gps_off or app_alive) and (not buffered or (data_gap_s is not None and data_gap_s > 300)):
         tail_en, tail_ar = " — the app was running but location was off", " — التطبيق كان يعمل لكن الموقع كان متوقفًا"
         if ongoing:
             tail_en, tail_ar = " — the app is running but location is off", " — التطبيق يعمل لكن الموقع متوقف"

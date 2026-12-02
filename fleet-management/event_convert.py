@@ -26,7 +26,10 @@ Rules
 
 Usage (from fleet-management/, with the production .env):
   python event_convert.py --dry-run        # what would happen, writes nothing
-  python event_convert.py                  # convert (safe to re-run)
+  python event_convert.py                  # convert (safe to re-run: converted rows are skipped)
+  python event_convert.py --rebuild        # drop the CONVERTED events + their ledger rows and convert
+                                           # again (after a conversion rule changed); live events and
+                                           # the original alerts are never touched
 """
 
 from __future__ import annotations
@@ -86,6 +89,19 @@ def _num(rx: str, text: Optional[str]) -> Optional[float]:
     return float(m.group(1)) if m else None
 
 
+def _brief_speed(v: float, limit: float, source: Optional[str]) -> tuple:
+    """An old single-moment speeding row (the rising-edge detector) that no
+    real episode holds: a brief reading, said as such."""
+    from alert_text import _LIMIT_SOURCE, ar_num
+    src_en, src_ar = _LIMIT_SOURCE.get(source or "org", _LIMIT_SOURCE["org"])
+    vi, li = int(round(v)), int(round(limit))
+    if v <= limit + 0.5:
+        return (f"Brief speed reading at the {src_en} of {li} km/h (under 10 s)",
+                f"قراءة سرعة لحظية عند {src_ar} {ar_num(li)} كم/س (أقل من ١٠ ثوانٍ)")
+    return (f"Brief speed reading of {vi} km/h over the {src_en} of {li} km/h (under 10 s)",
+            f"قراءة سرعة لحظية {ar_num(vi)} كم/س فوق {src_ar} {ar_num(li)} كم/س (أقل من ١٠ ثوانٍ)")
+
+
 class Converter:
     def __init__(self, dry_run: bool, run_id: str):
         self.dry = dry_run
@@ -103,6 +119,9 @@ class Converter:
 
     def record(self, rows: list, rule: str, trip: dict, type_: str, **kw) -> None:
         unread = any(not a.get("is_read") for a in rows)
+        if kw.get("messages"):
+            from alert_text import strip_rule
+            kw["messages"] = tuple(strip_rule(m) if m else m for m in kw["messages"])
         if self.dry:
             sev = ee.evaluate(type_, ee.org_rules(rows[0]["org_id"]), start=kw["start"], end=kw.get("end") or kw["start"],
                               samples=kw.get("samples"), value=kw.get("value"), value_at=kw.get("value_at"),
@@ -129,7 +148,7 @@ class Converter:
             if t == "short_stop" and str(a.get("detail") or "").startswith("Long stop:"):
                 t = "long_stop"  # pre-039 rows stored a long stop under short_stop
             by[t].append(a)
-        need_fixes = any(by.get(t) for t in ("speeding", "off_route", "long_stop", "gps_lost"))
+        need_fixes = any(by.get(t) for t in ("speeding", "off_route", "long_stop", "gps_lost", "short_stop"))
         fixes = _pings(trip["id"]) if need_fixes and trip.get("id") else []
         self.speeding(trip, by.pop("speeding", []), fixes)
         self.off_route(trip, by.pop("off_route", []), fixes)
@@ -138,6 +157,8 @@ class Converter:
             self.long_stop(trip, a, fixes)
         for a in by.pop("gps_lost", []):
             self.gps_lost(trip, a, fixes)
+        for a in by.pop("short_stop", []):
+            self.short_stop(trip, a, fixes)
         self.wrong_way(trip, by.pop("wrong_way", []))
         for t, items in by.items():
             for a in items:
@@ -223,11 +244,13 @@ class Converter:
                 value = (v - extra["limit_value"]) / extra["limit_value"] * 100.0
             elif type_ == "off_route":
                 value = v
+            msgs = (_meta(a).get("message_en") or a.get("detail"), _meta(a).get("message_ar") or a.get("detail"))
+            if type_ == "speeding" and v and not ep:
+                msgs = _brief_speed(v, extra.get("limit_value") or 80.0, extra.get("limit_source"))
             self.record([a], f"{type_}_row_as_is", trip, type_, start=t, end=end, value=value, value_at=t,
                         peak=(ep.get("peak") or v, t, a.get("lat"), a.get("lng")) if (ep.get("peak") or v) else None,
-                        lat=a.get("lat"), lng=a.get("lng"), metrics={"converted_rows": 1, **(metrics or {})},
-                        messages=(_meta(a).get("message_en") or a.get("detail"), _meta(a).get("message_ar") or a.get("detail")),
-                        **extra)
+                        lat=a.get("lat"), lng=a.get("lng"), metrics={"converted_rows": 1, "brief": not ep, **(metrics or {})},
+                        messages=msgs, **extra)
 
     def connections(self, trip: dict, lost: list, restored: list, offline: list) -> None:
         lost = sorted(lost, key=lambda a: P(a["occurred_at"]))
@@ -268,9 +291,11 @@ class Converter:
                 gap = ee.recorded_gap_s(trip["id"], start, end)
                 if gap is not None:
                     m["data_gap_s"] = gap
+                m["buffered"] = max(m["buffered"], ee.recorded_points(trip["id"], start, end))
             en, ar = tx.connection_lost(start, end, (end - start).total_seconds(), ongoing=False, place=m["place"],
                                         buffered=m["buffered"], app_alive=m["app_alive"], gps_off=m["gps_off"],
-                                        no_fix_yet=m["no_fix_yet"], not_restored=not_restored)
+                                        no_fix_yet=m["no_fix_yet"], not_restored=not_restored,
+                                        data_gap_s=m.get("data_gap_s"))
             src = a or back
             self.record(rows, "connection_lost_restored_merged" if (a and back) else "connection_single_row", trip, "connection_lost",
                         start=start, end=end, lat=src.get("lat"), lng=src.get("lng"), metrics=m, messages=(en, ar))
@@ -300,6 +325,28 @@ class Converter:
         en, ar = tx.long_stop((end - start).total_seconds(), near, False)
         self.record([a], "long_stop_end_from_fixes", trip, "long_stop", start=start, end=end, lat=a.get("lat"), lng=a.get("lng"),
                     metrics={"near_m": near, "converted_rows": 1}, messages=(en, ar))
+
+    def short_stop(self, trip: dict, a: dict, fixes: list) -> None:
+        """The old geofence rule logged a drive-through as "Stopped 0.0 min at X"
+        (Task 1). A dwell under 15 s is converted to what the system says today:
+        did not stop at X, with the speed it passed at (from the fixes)."""
+        x = _num(r"Stopped (\d+(?:\.\d+)?) min", a.get("detail"))
+        n = _num(r"required (\d+(?:\.\d+)?) min", a.get("detail"))
+        place = re.search(r" min at (.+?), required", a.get("detail") or "")
+        if x is None or x * 60 >= 15 or not n or not place:
+            return self.instant(trip, a)
+        t = P(a["occurred_at"])
+        # The live rule's "fastest while passing": fixes within the pass radius (150 m) of the stop.
+        near = [p for p in fixes if abs((p["recorded_dt"] - t).total_seconds()) <= 180 and p.get("speed") is not None
+                and a.get("lat") is not None and gps_filter.haversine_m(a["lat"], a["lng"], p["lat"], p["lng"]) <= 150]
+        top = max((float(p["speed"]) * 3.6 for p in near), default=None)
+        from alert_text import stop_missed_messages
+        en, ar = stop_missed_messages(place.group(1), n, top)
+        self.record([a], "short_stop_zero_dwell_is_missed_stop", trip, "stop_missed", start=t, end=t,
+                    key=f"stop_missed:{trip.get('id')}:{a['id']}", match="key", lat=a.get("lat"), lng=a.get("lng"),
+                    value=float(top or 0.0), value_at=t, snapshot=False, messages=(en, ar),
+                    metrics={"max_speed_kmh": round(top, 1) if top is not None else None, "required_s": n * 60,
+                             "old_detail": a.get("detail"), "converted_rows": 1})
 
     def gps_lost(self, trip: dict, a: dict, fixes: list) -> None:
         start = P(_meta(a).get("since") or a["occurred_at"])
@@ -402,6 +449,17 @@ class Converter:
                                  "converted_rows": len(g)}, messages=(en, ar))
 
 
+def rebuild(org_id: Optional[str] = None) -> int:
+    """Remove the CONVERTED events and their ledger rows (derived data only —
+    live events and the original alerts rows are never touched)."""
+    eq = {"source": "converted", **({"org_id": org_id} if org_id else {})}
+    ids = [r["id"] for r in _all(ee.TABLE, "id", **eq)]
+    for i in range(0, len(ids), 100):
+        supabase.table("alert_event_conversions").delete().in_("event_id", ids[i:i + 100]).execute()
+        supabase.table(ee.TABLE).delete().in_("id", ids[i:i + 100]).eq("source", "converted").execute()
+    return len(ids)
+
+
 def run(*, dry_run: bool = False, org_id: Optional[str] = None) -> dict:
     run_id = datetime.now(timezone.utc).strftime("conv-%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
     if not ee.available():
@@ -459,5 +517,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--org")
+    ap.add_argument("--rebuild", action="store_true")
     a = ap.parse_args()
+    if a.rebuild and not a.dry_run:
+        print(f"removed {rebuild(a.org)} converted events (and their ledger rows)")
     print(json.dumps(run(dry_run=a.dry_run, org_id=a.org), indent=1, ensure_ascii=False, default=str))
