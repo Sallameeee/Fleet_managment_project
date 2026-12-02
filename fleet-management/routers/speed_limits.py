@@ -380,7 +380,7 @@ def driver_profile(trip_id: str, current_user: dict = Depends(require_role("driv
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This trip belongs to another driver.")
     eff_settings = effective_log_settings(org_id)
     pol = SP.policy(eff_settings)
-    display = pol["driver_display"] and os.getenv("SPEED_LIMIT_DRIVER_UI", "1") != "0"
+    display = SP.driver_display(eff_settings)
     base = {"trip_id": trip_id, "route_id": trip.get("route_id"), "display": display, "warn_over_kmh": 3, "warn_after_s": 4,
             "labels": {"limit_ar": "حد السرعة", "limit_en": "Speed limit", "slow_ar": "خفّف السرعة", "slow_en": "Slow down",
                        "ahead_ar": "حد أقل بعد قليل", "ahead_en": "Lower limit ahead"}}

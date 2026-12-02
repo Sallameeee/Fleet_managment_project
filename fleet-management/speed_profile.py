@@ -112,6 +112,12 @@ def policy(settings: Optional[dict]) -> dict:
             "grace": bool(p.get("grace", True))}
 
 
+def driver_display(settings: Optional[dict]) -> bool:
+    """Show the limit in the driver app: the org's switch AND the server switch
+    (SPEED_LIMIT_DRIVER_UI=0 hides it for everyone)."""
+    return policy(settings)["driver_display"] and os.getenv("SPEED_LIMIT_DRIVER_UI", "1") != "0"
+
+
 # ── providers ───────────────────────────────────────────────────────────────
 def _resample(coords: list, step_m: float) -> list:
     out = [coords[0]]
