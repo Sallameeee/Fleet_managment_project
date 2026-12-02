@@ -324,7 +324,13 @@ def log_event(trip: dict, type_: str, *, occurred_at: datetime, lat=None, lng=No
         res = supabase.table("alerts").insert(row).execute()
         trip_events.emit(trip, f"lifecycle_{type_}", en, {**{k: v for k, v in p.items() if k != "time"}, "lat": lat, "lng": lng},
                          occurred_at=occurred_at)
-        return res.data[0] if res.data else row
+        stored = res.data[0] if res.data else row
+        # The EVENT model (event_engine): connection lost + restored become one
+        # event, trip started / ended stay single events.
+        import event_engine
+        event_engine.on_log_point(trip, type_, occurred_at=occurred_at, lat=lat, lng=lng, params=p,
+                                  messages=(en, ar), alert_id=stored.get("id"))
+        return stored
     except Exception as exc:
         log.warning("log_event %s/%s failed: %s", trip.get("id"), type_, str(exc)[:160])
         return None
@@ -405,6 +411,8 @@ def on_first_fix(trip: dict, lat, lng, recorded_dt: datetime) -> None:
     meta = ev.get("meta") if isinstance(ev.get("meta"), dict) else {}
     fields["meta"] = {**meta, "place": place, "first_fix_at": recorded_dt.isoformat(), "message_en": en, "message_ar": ar}
     _update_event(ev["id"], fields)
+    import event_engine
+    event_engine.update_instant(trip["id"], "trip_started", {"lat": lat, "lng": lng, "message_en": en, "message_ar": ar})
 
 
 def _open_episode(trip_id: str, sig: dict) -> Optional[datetime]:
@@ -429,6 +437,9 @@ def on_pings_arrived(trip: dict, accepted: list, *, now: datetime, battery=None,
         sig = load_signals(trip["id"])
         restored = None
         lost_at = _open_episode(trip["id"], sig)
+        if accepted:  # an "app running, no GPS" spell ends with the first new fix
+            import event_engine
+            event_engine.on_fixes_resumed(trip, min(n["recorded_dt"] for n in accepted))
         if lost_at is not None and accepted:
             grace, _ = org_thresholds(trip["org_id"])
             gap_min = max(1, int(round((now - lost_at).total_seconds() / 60)))
@@ -507,6 +518,8 @@ def revise_to_driver_end(trip: dict, *, at: datetime, reported_at: datetime) -> 
                 supabase.table("alerts").delete().eq("id", ev["id"]).execute()
             except Exception:
                 pass
+        import event_engine
+        event_engine.delete_where(trip["id"], "trip_ended")
         detail = dict(sig.get("end_detail") or {})
         detail.update({"revised_from": prev, "guessed_ended_at": trip.get("ended_at")})
         on_trip_ended({**trip, **upd[0]}, "normal", at=at, detail=detail, reported_at=reported_at)
@@ -559,6 +572,10 @@ def on_signal_after_close(trip: dict, *, kind: str, at: datetime) -> bool:
             meta = ev.get("meta") if isinstance(ev.get("meta"), dict) else {}
             _update_event(ev["id"], {"detail": en, "meta": {**meta, "reason": "network_lost_resumed", "gap_min": gap_min,
                                                               "resumed_by": kind, "message_en": en, "message_ar": ar}})
+            import event_engine
+            event_engine.update_instant(trip["id"], "trip_ended", {"message_en": en, "message_ar": ar,
+                                                                   "metrics": {"reason": "network_lost_resumed", "gap_min": gap_min,
+                                                                               "revised_from": reason}})
         return True
     except Exception as exc:
         log.warning("on_signal_after_close failed: %s", str(exc)[:160])
@@ -690,6 +707,14 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
                 out["auto_closed"] += 1
         except Exception as exc:
             log.warning("sweep: trip %s: %s", trip.get("id"), str(exc)[:160])
+    # Events that grow with time (a connection still lost, a trip still not
+    # started): re-judged every pass so they escalate the moment they cross a
+    # level (event_engine.py).
+    try:
+        import event_engine
+        out["events"] = event_engine.sweep(now=now, only_trip_ids=only_trip_ids)
+    except Exception as exc:
+        log.warning("sweep: events: %s", str(exc)[:120])
     # Scheduled trips nobody started (throttled to once a minute; all orgs).
     if not only_trip_ids:
         try:

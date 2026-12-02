@@ -43,6 +43,17 @@ import trip_lifecycle as lc
 from database import supabase
 from log_settings_logic import effective_log_settings
 
+
+def _legacy_notify() -> bool:
+    """The old per-type manager notifications, used only when the calm event
+    policy is switched off (EVENT_POLICY_ENABLED=0). With the policy on, the
+    event engine decides: red events ring once, the rest stay silent."""
+    try:
+        import event_engine
+        return not event_engine.policy_enabled()
+    except Exception:
+        return True
+
 log = logging.getLogger("anomalies")
 
 DEFAULT_GPS_LOST_MIN = 3
@@ -151,12 +162,14 @@ def check_gps_lost(trip: dict, *, now: Optional[datetime] = None) -> Optional[st
         # very silence as CONNECTION LOST (same marker: the last fix). Enrich that
         # alert instead of adding a second row; the manager notification below
         # still goes out once per episode.
+        import event_engine
         if _merge_into_connection_lost(trip, since, int(mins), en, ar):
             if _episode_logged(trip, key):
                 return None
+            event_engine.gps_off_on_connection_lost(trip, since)  # ONE event: "lost, app running, location off"
             trip_events.emit(trip, "anomaly_gps_lost", en + " (added to the connection-lost alert of the same moment)",
                              {"minutes": round(mins, 1), "since": since.isoformat(), "merged": True}, occurred_at=now)
-            if notify:
+            if notify and _legacy_notify():
                 _notify_manager(trip["org_id"], "gps_lost", "Bus GPS lost", en, trip["id"], key)
             return "merged"
         if types_available():
@@ -170,11 +183,14 @@ def check_gps_lost(trip: dict, *, now: Optional[datetime] = None) -> Optional[st
             _episode_logged(trip, key)
         elif _episode_logged(trip, key):
             return None  # pre-050: once per episode per process
+        # The event: ongoing from the last fix until fixes resume (event_engine).
+        event_engine.gps_lost_opened(trip, since, metrics={"had_fix": had_fix, "threshold_min": thr_min,
+                                                           "live_reason": st.get("reason")})
         trip_events.emit(trip, "anomaly_gps_lost", en,
                          {"minutes": round(mins, 1), "since": since.isoformat(), "threshold_min": thr_min,
                           "live_state": st.get("state"), "live_reason": st.get("reason"), "notify": notify},
                          occurred_at=now)
-        if notify:
+        if notify and _legacy_notify():
             _notify_manager(trip["org_id"], "gps_lost", "Bus GPS lost", en, trip["id"], key)
         return "alerted" if types_available() else "logged"
     except Exception as exc:
@@ -273,6 +289,16 @@ def check_not_started(*, now: Optional[datetime] = None, force: bool = False) ->
             continue
         late = int((local_now - start_local).total_seconds() // 60)
         route = _route_name(a.get("route_id"))
+        # The EVENT: one per assignment per day, ONGOING while the trip is late
+        # and escalating with the delay; it ends when the trip starts.
+        try:
+            import event_engine
+            end_hm = _parse_hm(a.get("end_time"))
+            window_end = (datetime(today.year, today.month, today.day, end_hm[0], end_hm[1], tzinfo=LOCAL_TZ)
+                          if end_hm else start_local + timedelta(hours=NOT_STARTED_WINDOW_H))
+            event_engine.not_started(a, start_local, now=now, window_end=window_end, route_name=route, threshold_min=thr_min)
+        except Exception as exc:
+            log.warning("not_started event %s failed: %s", a.get("id"), str(exc)[:120])
         en = (f"Trip not started: {route or 'route'}{' (' + a['shift_label'] + ')' if a.get('shift_label') else ''} "
               f"was due at {start_local.strftime('%H:%M')} and is {late} min late — no trip started by the driver yet.")
         # One numeral style per message: the time in Arabic digits like the rest.
@@ -289,7 +315,7 @@ def check_not_started(*, now: Optional[datetime] = None, force: bool = False) ->
         if not new:
             continue
         made += 1
-        if notify:
+        if notify and _legacy_notify():
             _notify_manager(a["org_id"], "trip_not_started", "Trip not started", en, a["id"], key)
     return made
 
@@ -317,7 +343,7 @@ def off_route_detected(trip: dict, detail: str, occurred_dt: datetime) -> bool:
             return False
         trip_events.emit(trip, "anomaly_off_route", f"Driver is off the planned route: {detail}",
                          {"detail": detail, "notify": notify}, occurred_at=occurred_dt)
-        if not notify:
+        if not notify or not _legacy_notify():
             return False
         bucket = int(occurred_dt.timestamp() // OFF_ROUTE_NOTIFY_EVERY_S)
         last = _off_route_sent.get(trip["id"])
@@ -369,9 +395,18 @@ def moved_without_start(a: dict, start_local: Optional[datetime], detected: date
                                           "message_en": en, "message_ar": ar}})
         else:
             new = not _episode_logged({}, key)
+        # The late-start event of this assignment turns red: a bus is moving
+        # with nobody tracking it (one event, escalated - not a second row).
+        try:
+            import event_engine
+            due = start_local or detected
+            event_engine.not_started(a, due, now=detected, window_end=due + timedelta(hours=NOT_STARTED_WINDOW_H),
+                                     route_name=_route_name(a.get("route_id")), moved_at=detected, moved_from=stop_name)
+        except Exception as exc:
+            log.warning("moved_without_start event %s failed: %s", a.get("id"), str(exc)[:120])
         if new:
             _settings_ok = _settings(a["org_id"], "trip_not_started", DEFAULT_NOT_STARTED_MIN)
-            if _settings_ok[2]:
+            if _settings_ok[2] and _legacy_notify():
                 _notify_manager(a["org_id"], "trip_not_started", "Bus moved without starting the trip", en, a["id"], key)
         return bool(new)
     except Exception as exc:
@@ -401,6 +436,14 @@ def wrong_way_detected(trip: dict, decision: dict, last_fix: Optional[dict] = No
         if not enabled:
             return False
         at = datetime.fromisoformat(str(decision["at"]).replace("Z", "+00:00"))
+        try:  # every detection feeds ONE growing event (event_engine)
+            import event_engine
+            pl0 = decision.get("payload") or {}
+            event_engine.wrong_way(trip, at, back_m=pl0.get("back_m"), lat=(last_fix or {}).get("lat"),
+                                   lng=(last_fix or {}).get("lng"), route_name=_route_name(trip.get("route_id")),
+                                   confidence=pl0.get("confidence"))
+        except Exception as exc:
+            log.warning("wrong_way event %s failed: %s", trip.get("id"), str(exc)[:120])
         bucket = int(at.timestamp() // WRONG_WAY_EVERY_S)
         last = _wrong_way_sent.get(trip["id"])
         if last is not None and bucket - last < 1:
@@ -416,7 +459,7 @@ def wrong_way_detected(trip: dict, decision: dict, last_fix: Optional[dict] = No
                            "type": "wrong_way", "lat": (last_fix or {}).get("lat"), "lng": (last_fix or {}).get("lng"),
                            "detail": en, "occurred_at": at.isoformat(),
                            "meta": {"message_ar": ar, "message_en": en, "confidence": conf, "back_m": pl.get("back_m")}})
-        if notify:
+        if notify and _legacy_notify():
             _notify_manager(trip["org_id"], "wrong_way", "Bus driving the wrong way", en, trip["id"],
                             f"wrong_way:{trip['id']}:{bucket}")
         return True

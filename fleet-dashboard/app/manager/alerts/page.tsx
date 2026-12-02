@@ -2,23 +2,25 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  listAlerts,
-  markAlertRead,
-  markAllAlertsRead,
+  listEvents,
+  markEventRead,
+  markAllEventsRead,
   listAlertRules,
   createAlertRule,
   updateAlertRule,
   deleteAlertRule,
   listVehicles,
   listDrivers,
-  type ManagerAlert,
+  type AlertEvent,
+  type Severity,
   type AlertRule,
   type ManagerVehicle,
   type ManagerDriver,
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
-import { alertText, alertLabel, ALL_ALERT_TYPES } from "@/lib/alertText";
+import { alertLabel, ALL_ALERT_TYPES } from "@/lib/alertText";
 import { fmtDateTime, localizeDigits } from "@/lib/time";
+import { isNotificationSoundMuted, setNotificationSoundMuted, playNotificationSound } from "@/lib/notificationSound";
 import Icon from "@/components/Icon";
 import { TYPE_STYLE, DEFAULT_STYLE } from "@/components/EventList";
 import { useToast } from "@/lib/toast";
@@ -31,10 +33,17 @@ const ALERT_TYPES = ["speeding", "off_route", "short_stop", "offline"];
 // Every type that can appear in the alerts LIST (the filter offers all of them).
 const EVENT_TYPES = ALL_ALERT_TYPES;
 
-/** "Ended by …" for a trip_ended row, from the reason the backend stored. */
-function endedByKey(a: ManagerAlert): string | null {
+/** Severity colour of an event: row edge + dot + label (green / yellow / red). */
+const SEV_STYLE: Record<Severity, { edge: string; dot: string; text: string }> = {
+  red: { edge: "border-s-red-500", dot: "bg-red-500", text: "text-red-300" },
+  yellow: { edge: "border-s-amber-400", dot: "bg-amber-400", text: "text-amber-300" },
+  green: { edge: "border-s-emerald-500/70", dot: "bg-emerald-500", text: "text-emerald-300" },
+};
+
+/** "Ended by …" for a trip_ended event, from the reason the backend stored. */
+function endedByKey(a: AlertEvent): string | null {
   if (a.type !== "trip_ended") return null;
-  const r = (a.meta as { reason?: string } | null | undefined)?.reason;
+  const r = (a.metrics as { reason?: string } | null | undefined)?.reason;
   if (!r) return null;
   if (r === "normal") return "alerts.endedBy.driver";
   if (r === "auto_completed") return "alerts.endedBy.auto";
@@ -85,7 +94,15 @@ export default function ManagerAlertsPage() {
 function Feed() {
   const { t, lang } = useT();
   const toast = useToast();
-  const [alerts, setAlerts] = useState<ManagerAlert[]>([]);
+  const [alerts, setAlerts] = useState<AlertEvent[]>([]);
+  const [muted, setMuted] = useState(false);
+  useEffect(() => setMuted(isNotificationSoundMuted()), []);
+  function toggleSound() {
+    const next = !muted;
+    setMuted(next);
+    setNotificationSoundMuted(next);
+    if (!next) playNotificationSound();
+  }
   const [fType, setFType] = useState("");
   const [fRead, setFRead] = useState("");
   const [fDate, setFDate] = useState("");
@@ -97,7 +114,7 @@ function Feed() {
     setError(null);
     try {
       setAlerts(
-        await listAlerts({
+        await listEvents({
           type: fType || undefined,
           is_read: fRead === "" ? undefined : fRead === "read",
           date: fDate || undefined,
@@ -116,7 +133,7 @@ function Feed() {
 
   async function handleMarkRead(id: string) {
     try {
-      await markAlertRead(id, true);
+      await markEventRead(id, true);
       setAlerts((a) => a.map((x) => (x.id === id ? { ...x, is_read: true } : x)));
       // Tell the layout to refresh the unread sidebar badge.
       window.dispatchEvent(new Event("fleet:alerts-changed"));
@@ -127,7 +144,7 @@ function Feed() {
 
   async function handleMarkAll() {
     try {
-      await markAllAlertsRead();
+      await markAllEventsRead();
       setAlerts((a) => a.map((x) => ({ ...x, is_read: true })));
       window.dispatchEvent(new Event("fleet:alerts-changed"));
       toast.success(t("toast.saved"));
@@ -152,9 +169,21 @@ function Feed() {
         </select>
         <input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} title={t("alerts.timeNote")} className="rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100" />
         <button
+          onClick={toggleSound}
+          title={muted ? t("ev.soundOff") : t("ev.soundOn")}
+          aria-label={muted ? t("ev.soundOff") : t("ev.soundOn")}
+          className={"ms-auto rounded-lg border border-ink-700 p-1.5 transition-colors hover:border-brand " + (muted ? "text-slate-500" : "text-brand-sage")}
+        >
+          {muted ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></svg>
+          )}
+        </button>
+        <button
           onClick={handleMarkAll}
           disabled={!hasUnread}
-          className="ms-auto rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
         >
           {t("alerts.markAllRead")}
         </button>
@@ -179,19 +208,37 @@ function Feed() {
             {!loading && alerts.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noAlerts")}</td></tr>}
             {alerts.map((a) => {
               const st = TYPE_STYLE[a.type] ?? DEFAULT_STYLE;
+              const sev = SEV_STYLE[a.severity] ?? SEV_STYLE.green;
               const ended = endedByKey(a);
+              const text = (lang === "ar" ? a.message_ar : a.message_en) || a.message_en || "";
               return (
-              <tr key={a.id} className={a.is_read ? "" : "bg-amber-500/5"}>
-                <td className="px-4 py-3">
+              <tr key={a.id} className={a.is_read ? "" : a.severity === "red" ? "bg-red-500/5" : "bg-amber-500/5"}>
+                <td className={"border-s-4 px-4 py-3 " + sev.edge}>
                   <span className={"inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs " + st.cls}>
-                    <Icon name={st.icon} />{alertLabel(t, lang, a.type, a)}
+                    <Icon name={st.icon} />{alertLabel(t, lang, a.type, { type_label: a.type_label, type_label_ar: a.type_label_ar })}
                   </span>
+                  <div className={"mt-1 flex items-center gap-1.5 text-[11px] " + sev.text}>
+                    <span className={"h-2 w-2 shrink-0 rounded-full " + sev.dot} />
+                    {t("sev." + a.severity)}
+                    {a.kind === "episode" &&
+                      (a.status === "ongoing" ? (
+                        <span className="ms-1 inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-1.5 py-px text-sky-300">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+                          {t("ev.ongoing")}
+                        </span>
+                      ) : (
+                        <span className="ms-1 text-slate-500">· {t("ev.ended")}</span>
+                      ))}
+                  </div>
                   {ended && <div className="mt-1 text-[11px] text-slate-500">{t(ended)}</div>}
                 </td>
-                <td className="px-4 py-3 text-slate-300">{alertText(lang, a.type, a.detail, a.detail_ar)}</td>
+                <td className="px-4 py-3 text-slate-300">
+                  {localizeDigits(text, lang)}
+                  {!!a.escalation_count && <span className="ms-1 whitespace-nowrap text-[11px] text-slate-500">· {t("ev.raised")}</span>}
+                </td>
                 <td className="px-4 py-3 text-slate-400">{a.driver_name ?? "—"}</td>
                 <td className="px-4 py-3 text-slate-400">{a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : "—"}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{a.occurred_at ? fmtDateTime(a.occurred_at, lang, { alwaysDate: true }) : "—"}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{a.started_at ? fmtDateTime(a.started_at, lang, { alwaysDate: true }) : "—"}</td>
                 <td className="px-4 py-3 text-right">
                   {a.is_read ? (
                     <span className="text-xs text-slate-500">{t("alerts.read")}</span>

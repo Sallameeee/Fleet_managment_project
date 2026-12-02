@@ -644,11 +644,11 @@ export async function listAlerts(filters: AlertFilters = {}): Promise<ManagerAle
   return (await res.json()).alerts as ManagerAlert[];
 }
 
+/** Sidebar badge: events that need attention (yellow + red, unread). Green
+ * events are recorded only and never counted. */
 export async function getUnreadAlertCount(): Promise<number> {
-  const res = await managerFetch("/alerts?is_read=false");
-  if (!res.ok) return 0;
-  const data = await res.json();
-  return typeof data.count === "number" ? data.count : (data.alerts?.length ?? 0);
+  const p = await getEventPulse();
+  return p ? p.unread : 0;
 }
 
 export async function markAlertRead(id: string, isRead = true): Promise<void> {
@@ -664,6 +664,148 @@ export async function markAllAlertsRead(): Promise<number> {
   const res = await managerFetch("/alerts/mark-all-read", { method: "POST" });
   if (!res.ok) throw new Error(await extractError(res, "Failed to mark all as read."));
   return (await res.json()).updated ?? 0;
+}
+
+// --- Events (alerts Task 2: one event per real occurrence, with a severity) ---
+
+export type Severity = "green" | "yellow" | "red";
+
+export interface AlertEvent {
+  id: string;
+  type: string;
+  type_label?: string | null;
+  type_label_ar?: string | null;
+  kind: "episode" | "instant";
+  severity: Severity;
+  status: "ongoing" | "ended";
+  started_at: string;
+  ended_at: string | null;
+  duration_s: number | null;
+  peak_value: number | null;
+  value_unit: string | null;
+  limit_value: number | null;
+  limit_source: string | null;
+  message_en: string | null;
+  message_ar: string | null;
+  metrics?: Record<string, unknown> | null;
+  is_read: boolean;
+  notified_at: string | null;
+  escalation_count?: number;
+  trip_id: string | null;
+  driver_name: string | null;
+  route_name: string | null;
+  vehicle_bus_number: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface EventFilters {
+  type?: string;
+  is_read?: boolean;
+  date?: string;
+  severity?: string;
+  status?: string;
+  sort?: "newest" | "oldest" | "severity" | "longest";
+}
+
+export async function listEvents(filters: EventFilters = {}): Promise<AlertEvent[]> {
+  const p = new URLSearchParams();
+  if (filters.type) p.set("type", filters.type);
+  if (filters.is_read !== undefined) p.set("is_read", String(filters.is_read));
+  if (filters.date) p.set("date", filters.date);
+  if (filters.severity) p.set("severity", filters.severity);
+  if (filters.status) p.set("status", filters.status);
+  if (filters.sort) p.set("sort", filters.sort);
+  p.set("limit", "300");
+  const res = await managerFetch(`/events?${p.toString()}`);
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load alerts."));
+  return (await res.json()).events as AlertEvent[];
+}
+
+export interface PulseItem {
+  id: string;
+  type: string;
+  type_label: string;
+  type_label_ar: string;
+  severity: Severity;
+  status: "ongoing" | "ended";
+  message_en: string | null;
+  message_ar: string | null;
+  notified_at: string;
+  sound: boolean;
+}
+
+export interface EventPulse {
+  policy: boolean;
+  chime: boolean;
+  unread: number;
+  unread_red: number;
+  unread_yellow: number;
+  ongoing: number;
+  ongoing_red: number;
+  latest: PulseItem[];
+  server_now: string;
+}
+
+/** Header pulse: unread counts by level + red events notified since `since`. */
+export async function getEventPulse(since?: string): Promise<EventPulse | null> {
+  const res = await managerFetch(`/events/pulse${since ? `?since=${encodeURIComponent(since)}` : ""}`);
+  if (!res.ok) return null;
+  return (await res.json()) as EventPulse;
+}
+
+export async function markEventRead(id: string, isRead = true): Promise<void> {
+  const res = await managerFetch(`/events/${id}`, { method: "PATCH", body: JSON.stringify({ is_read: isRead }) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to update alert."));
+}
+
+export async function markAllEventsRead(): Promise<number> {
+  const res = await managerFetch("/events/mark-all-read", { method: "POST" });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to mark all as read."));
+  return (await res.json()).updated ?? 0;
+}
+
+// Importance levels (Edit Logs): when an event is yellow / red.
+export interface SeverityLevel {
+  value: number | null;
+  minutes: number | null;
+}
+
+export interface SeverityMeasure {
+  key: "value" | "minutes";
+  label: string;
+  label_ar: string;
+  min: number;
+  max: number;
+}
+
+export interface SeverityType {
+  type: string;
+  label: string;
+  label_ar: string;
+  measures: SeverityMeasure[];
+  yellow: SeverityLevel;
+  red: SeverityLevel;
+  default_yellow: SeverityLevel;
+  default_red: SeverityLevel;
+  explicit: boolean;
+}
+
+export interface SeveritySettings {
+  policy_enabled: boolean;
+  types: SeverityType[];
+}
+
+export async function getSeveritySettings(): Promise<SeveritySettings> {
+  const res = await managerFetch("/log-settings/severity");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load settings."));
+  return (await res.json()) as SeveritySettings;
+}
+
+export async function patchSeveritySettings(body: Record<string, unknown>): Promise<SeveritySettings> {
+  const res = await managerFetch("/log-settings/severity", { method: "PATCH", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to save."));
+  return (await res.json()) as SeveritySettings;
 }
 
 // --- Alert rules -------------------------------------------------------------

@@ -24,6 +24,8 @@ import live_status
 import anomalies
 import app_event_text
 import episodes
+import event_engine
+import event_text
 import auto_trip
 import progress_runtime
 import trip_events
@@ -1240,6 +1242,7 @@ def post_pings(
                             supabase.table("alerts").delete().eq("id", ev["id"]).execute()
                         except Exception:
                             pass
+                    event_engine.delete_where(trip_id, "trip_ended")
             if not reopened:
                 trip_events.emit(trip, "pings_refused", f"{len(norm)} fix(es) refused: trip is completed and they were recorded after it ended",
                                  {"received": len(norm), "ended_at": ended.isoformat(), "newest_fix": max_ts.isoformat(),
@@ -2571,6 +2574,10 @@ def _detect_offline_gap(trip: dict, anchor: Optional[dict], ordered: list, setti
     if not s.get("enabled", True) or not ordered:
         return
     thr = timedelta(minutes=float(s.get("threshold") or 5))
+    # A late backlog can fill a gap judged earlier (out-of-order delivery): the
+    # events re-measure what was really recorded (event_engine.heal_gaps).
+    if (lifecycle.now_utc() - ordered[0]["recorded_dt"]).total_seconds() > 60:
+        event_engine.heal_gaps(trip, ordered[0]["recorded_dt"], ordered[-1]["recorded_dt"], thr.total_seconds())
     seq = ([anchor] if anchor else []) + ordered
     if len(seq) < 2:
         return
@@ -2590,6 +2597,7 @@ def _detect_offline_gap(trip: dict, anchor: Optional[dict], ordered: list, setti
             _insert_alert(trip, "offline", a["lat"], a["lng"], detail, a["recorded_dt"])
             flagged.add(a["recorded_dt"])
             summary["offline_alerts"] = summary.get("offline_alerts", 0) + 1
+            event_engine.offline_gap(trip, a, b)
 
 
 def _merge_gap_into_connection_lost(trip: dict, gap_from: datetime, gap_to: datetime, gap_min: int) -> bool:
@@ -2686,6 +2694,8 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
     def _already_logged_here(p):
         return any(_haversine_m(p["lat"], p["lng"], la, ln) <= LONG_STOP_JITTER_M for la, ln in recent_places if la is not None)
 
+    _long_stop_events(trip, window, stops, threshold, threshold_min)
+
     anchor = window[0]
     for p in window[1:]:
         moving = p.get("speed") is not None and float(p["speed"]) >= LONG_STOP_MOVING_MPS
@@ -2708,6 +2718,32 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
         _insert_long_stop_alert(trip, anchor, detail)
         flagged.add(anchor["recorded_dt"])
         summary["long_stop_alerts"] = summary.get("long_stop_alerts", 0) + 1
+
+
+def _long_stop_events(trip: dict, window: list, stops: list, threshold: timedelta, threshold_min: int) -> None:
+    """Long stops as EVENTS: each stand-still (same rule as the alert below) that
+    reaches the threshold away from the stops becomes one event with its real
+    start, its end (the last still fix before the bus moved) and ONGOING while
+    the bus is still standing. A stand-still longer than this window continues
+    the same event (event_engine keeps the earliest start)."""
+    runs, anchor, last = [], window[0], window[0]
+    for p in window[1:]:
+        moving = p.get("speed") is not None and float(p["speed"]) >= LONG_STOP_MOVING_MPS
+        drifted = _haversine_m(anchor["lat"], anchor["lng"], p["lat"], p["lng"]) > LONG_STOP_JITTER_M
+        if moving or drifted:
+            runs.append((anchor, last, True))
+            anchor = last = p
+            continue
+        last = p
+    runs.append((anchor, last, False))
+    for a, b, broke in runs:
+        standing = b["recorded_dt"] - a["recorded_dt"]
+        if standing < threshold:
+            continue
+        near_m = _nearest_stop_m(a["lat"], a["lng"], stops) if stops else None
+        if near_m is not None and near_m <= LONG_STOP_STOP_ZONE_M:
+            continue  # waiting at / near a stop is not a long stop
+        event_engine.long_stop(trip, a, b, ongoing=not broke, near_m=near_m, threshold_min=threshold_min)
 
 
 def _insert_long_stop_alert(trip: dict, anchor: dict, detail: str) -> None:
@@ -2759,6 +2795,10 @@ def _detect_incidents(trip, ordered_batch, rules, settings, summary) -> None:
         res = _upsert_episode(trip, "speeding", ep, en, ar, extra, existing)
         if res == "new":
             summary["speeding_alerts"] += 1
+        # The EVENT (event_engine): same episode, with severity judged in % over
+        # the limit in force and escalated while it grows.
+        event_engine.episode(trip, "speeding", ep, limit_value=limit_kmh, limit_source=source,
+                             messages=event_text.speeding(ep, source, not ep["closed"]))
 
 
 def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, summary) -> None:
@@ -2801,6 +2841,9 @@ def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, sum
         if res == "new":
             anomalies.off_route_detected(trip, en, ep["start"])
             summary["off_route_alerts"] += 1
+        event_engine.episode(trip, "off_route", ep, limit_value=limit_m, limit_source=source,
+                             messages=event_text.off_route(ep, basis, not ep["closed"]),
+                             metrics={"basis": basis, "duration_limit_s": duration_s})
 
 
 def _load_org_trip(trip_id: str, org_id: str) -> dict:

@@ -10,9 +10,13 @@ pure decisions into side effects:
 
 Concurrency: two ping requests of one trip can run at once (a buffered flush
 racing a live fix). The state is saved with an optimistic version check
-(trips.progress_version); the loser reloads and re-applies only the fixes newer
-than the winner's last fix. Fixes older than the state's last fix are ignored
-for progression (the decision log says so) — the pings themselves are stored.
+(trips.progress_version); the loser reloads and re-applies.
+
+Late / out-of-order fixes (a buffered backlog uploaded after newer live fixes,
+11 fixes on the 2026-12-01 trip): the progression is REBUILT from the trip's
+stored clean fixes in recorded order, so a late fix counts exactly where it
+belongs. Only the decisions at or after the earliest late fix are new and are
+logged / alerted; stop visits are upserted without ever downgrading a stop.
 
 Module-agnostic: the same code for School and University; config comes from the
 trip's own org (organizations.log_settings.stop_progress.arrive_radius_m).
@@ -21,7 +25,7 @@ trip's own org (organizations.log_settings.stop_progress.arrive_radius_m).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import route_runtime
@@ -33,6 +37,7 @@ from database import supabase
 log = logging.getLogger("progress_runtime")
 
 RANK = {"skipped": 1, "passed": 2, "visited": 3}
+SEEN_RING = 120  # recorded times (ms) of the last fixes used: ~10 min at the app's 5 s cadence
 _RANK = RANK
 MAX_RETRIES = 3
 
@@ -132,6 +137,35 @@ def _apply_visits(trip: dict, visits: list) -> int:
     return written
 
 
+def _stored_fixes(trip_id: str) -> list:
+    """Every stored CLEAN fix of the trip in recorded order (paged: PostgREST
+    returns at most 1000 rows per request)."""
+    import gps_filter
+    rows, off = [], 0
+    while True:
+        page = gps_filter.select_pings_tolerant(
+            lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
+            .order("recorded_at", desc=False).range(off, off + 999))
+        rows += page
+        if len(page) < 1000 or off > 50000:
+            break
+        off += 1000
+    clean = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
+    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_at": str(r["recorded_at"])} for r in clean]
+
+
+def _ms(t) -> int:
+    return int(sp._parse(t).timestamp() * 1000)
+
+
+def _remember(state: dict, fixes: list) -> None:
+    """Keep the recorded times of the last SEEN_RING fixes used, so a fix that
+    reaches the server twice (two requests racing with the same backlog — the
+    11 "ignored" fixes of 2026-12-01) is told apart from a genuinely LATE one."""
+    seen = list(state.get("seen") or []) + [_ms(f["recorded_at"]) for f in fixes]
+    state["seen"] = seen[-SEEN_RING:]
+
+
 def _events(trip: dict, decisions: list, cfg: dict) -> list:
     rows = []
     for d in decisions:
@@ -161,11 +195,31 @@ def _stop_alert(trip: dict, type_: str, stop: dict, at: str, en: str, ar: str, m
                "lat": stop.get("lat"), "lng": stop.get("lng"), "detail": en, "occurred_at": at}
         if lifecycle.has_col("alerts", "meta"):
             row["meta"] = {"event": type_, **meta, "message_en": en, "message_ar": ar}
-        supabase.table("alerts").insert(row).execute()
+        res = supabase.table("alerts").insert(row).execute().data
+        _stop_event(trip, type_, stop, at, en, ar, meta, (res[0].get("id") if res else None))
         return True
     except Exception as exc:
         log.warning("stop alert %s/%s failed: %s", trip.get("id"), type_, str(exc)[:160])
         return False
+
+
+def _stop_event(trip: dict, type_: str, stop: dict, at: str, en: str, ar: str, meta: dict, alert_id=None) -> None:
+    """The stop alert as an EVENT (event_engine): a short stop is judged by the
+    share of the required wait that was skipped, a missed stop by the speed the
+    bus passed it at."""
+    import event_engine
+    t = sp._parse(at)
+    if type_ == "short_stop":
+        req, dwell = float(meta.get("required_s") or 0), float(meta.get("dwell_s") or 0)
+        value = (req - dwell) / req * 100.0 if req > 0 else None
+        event_engine.instant(trip, "short_stop", at=t, key=f"short_stop:{trip['id']}:{stop['id']}:{sp._iso(t)}",
+                             lat=stop.get("lat"), lng=stop.get("lng"), value=value, messages=(en, ar),
+                             metrics={**meta, "skipped_pct": round(value, 1) if value is not None else None},
+                             start=t - timedelta(seconds=dwell), end=t, alert_id=alert_id)
+    else:
+        event_engine.instant(trip, "stop_missed", at=t, key=f"stop_missed:{trip['id']}:{stop['id']}",
+                             lat=stop.get("lat"), lng=stop.get("lng"), value=float(meta.get("max_speed_kmh") or 0.0),
+                             messages=(en, ar), metrics=meta, alert_id=alert_id)
 
 
 def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
@@ -225,6 +279,9 @@ def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
                                 "required_s": req_min * 60}):
                     out["stop_missed"] += 1
             elif d["type"] == "stop_upgraded" and "now visited" in (d.get("message") or ""):
+                import event_engine
+                event_engine.delete_where(trip["id"], "stop_missed",
+                                          lambda r, sid=s["id"]: (r.get("metrics") or {}).get("stop_id") == sid)
                 try:
                     rows = (supabase.table("alerts").select("id, meta").eq("trip_id", trip["id"])
                             .eq("type", "stop_missed").execute().data) or []
@@ -255,17 +312,43 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
         for _ in range(MAX_RETRIES):
             state, version = _load_state(trip["id"])
             decisions: list = []
-            for f in fixes:
-                state, ds = sp.step(state, stops, f, cfg, route)
-                decisions += ds
+            last = state.get("last_fix")
+            seen = set(state.get("seen") or [])
+            older = [f for f in fixes if last is not None and sp._parse(f["recorded_at"]) <= sp._parse(last["t"])]
+            late = [f for f in older if _ms(f["recorded_at"]) not in seen]  # new data, recorded earlier
+            dupes = len(older) - len(late)
+            fixes_now = [f for f in fixes if f not in older]
+            rebuilt = None
+            if late:
+                # Out-of-order delivery: replay the whole trip in RECORDED order
+                # (the batch is already stored), so late fixes count where they
+                # belong instead of being ignored.
+                cut = min(sp._parse(f["recorded_at"]) for f in late)
+                all_fixes = _stored_fixes(trip["id"])
+                state = sp.new_state()
+                every: list = []
+                for f in all_fixes:
+                    state, ds = sp.step(state, stops, f, cfg, route)
+                    every += ds
+                decisions = [d for d in every if d["type"] == "visit" or (d.get("at") and sp._parse(d["at"]) >= cut)]
+                _remember(state, all_fixes)
+                rebuilt = {"late_fixes": len(late), "replayed": len(all_fixes), "from": sp._iso(cut)}
+            else:
+                for f in fixes_now:
+                    state, ds = sp.step(state, stops, f, cfg, route)
+                    decisions += ds
+                _remember(state, fixes_now)
             if _save_state(trip["id"], state, version):
                 _apply_visits(trip, [d for d in decisions if d["type"] == "visit"])
-                ignored = [d for d in decisions if d["type"] == "fix_out_of_order"]
                 rows = _events(trip, [d for d in decisions if d["type"] != "fix_out_of_order"], cfg)
-                if ignored:
+                if dupes and not rebuilt:
                     rows.append(trip_events.make(trip, "progress_fixes_ignored",
-                                                 f"{len(ignored)} fix(es) older than the last one used were ignored for stop progress",
-                                                 {"count": len(ignored), "first": ignored[0]["payload"]}))
+                                                 f"{dupes} fix(es) already used for stop progress arrived again (a re-sent batch) — not counted twice",
+                                                 {"count": dupes, "duplicates": True}))
+                if rebuilt:
+                    rows.append(trip_events.make(trip, "progress_rebuilt",
+                                                 f"{rebuilt['late_fixes']} late fix(es) arrived out of order: stop progress rebuilt "
+                                                 f"from {rebuilt['replayed']} stored fixes in recorded order", rebuilt))
                 trip_events.write(rows)
                 stop_alerts(trip, decisions, stops)
                 for d in decisions:

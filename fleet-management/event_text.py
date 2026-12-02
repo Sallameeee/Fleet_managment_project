@@ -1,0 +1,205 @@
+"""Bilingual texts for EVENTS (event_engine.py) — one short sentence per event,
+in English and in plain formal Arabic, with Cairo times and one numeral style
+per language (Arabic-Indic digits in Arabic, Latin digits in English).
+
+An event that has a start and an end says both in ONE line ("Connection lost
+10:39 AM, back 11:08 AM (29 min)") instead of the two rows the old log points
+were; while it is still going on the same line says "so far". Pure (no
+database), so the live engine, the historical conversion and the replay all
+write exactly the same words.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+from alert_text import ar_distance, ar_duration, ar_minutes, ar_num, en_distance, en_duration, off_route_messages, speeding_messages
+
+CAIRO = ZoneInfo("Africa/Cairo")
+_AR_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def t_en(dt: Optional[datetime]) -> str:
+    if not dt:
+        return "—"
+    return dt.astimezone(CAIRO).strftime("%I:%M %p").lstrip("0")
+
+
+def t_ar(dt: Optional[datetime]) -> str:
+    if not dt:
+        return "—"
+    local = dt.astimezone(CAIRO)
+    return f"{local.strftime('%I:%M').lstrip('0').translate(_AR_DIGITS)} {'ص' if local.hour < 12 else 'م'}"
+
+
+def span_en(seconds: float) -> str:
+    """Human length of a gap / stop: '45 s', '29 min', '1 h 5 min'."""
+    s = max(0, int(round(seconds)))
+    if s < 60:
+        return f"{s} s"
+    m = int(round(s / 60))
+    if m < 60:
+        return f"{m} min"
+    h, mm = divmod(m, 60)
+    return f"{h} h" + (f" {mm} min" if mm else "")
+
+
+def span_ar(seconds: float) -> str:
+    s = max(0, int(round(seconds)))
+    if s < 60:
+        return ar_duration(s)
+    m = int(round(s / 60))
+    if m < 60:
+        return ar_minutes(str(m))
+    h, mm = divmod(m, 60)
+    hours = "ساعة" if h == 1 else ("ساعتين" if h == 2 else f"{ar_num(h)} ساعات")
+    return hours + (f" و{ar_minutes(str(mm))}" if mm else "")
+
+
+def _so_far(ongoing: bool) -> tuple[str, str]:
+    return (" so far", " حتى الآن") if ongoing else ("", "")
+
+
+def speeding(ep: dict, source: str, ongoing: bool) -> tuple[str, str]:
+    en, ar = speeding_messages(ep, source)
+    if ongoing:
+        en = en.replace(" (", " so far (", 1)
+        ar = ar.replace(" (", " حتى الآن (", 1)
+    return en, ar
+
+
+def off_route(ep: dict, basis: str, ongoing: bool) -> tuple[str, str]:
+    en, ar = off_route_messages(ep, basis)
+    if ongoing:
+        en = en.replace(" (limit", " so far (limit", 1)
+        ar = ar.replace(" (الحد", " حتى الآن (الحد", 1)
+    return en, ar
+
+
+def long_stop(duration_s: float, near_m: Optional[float], ongoing: bool) -> tuple[str, str]:
+    where_en = f"{en_distance(near_m)} from the nearest stop" if near_m is not None else "on a route with no stops"
+    where_ar = f"على بعد {ar_distance(near_m)} من أقرب محطة" if near_m is not None else "على مسار بلا محطات"
+    if ongoing:
+        return (f"Standing still for {span_en(duration_s)} so far, away from the stops ({where_en})",
+                f"الحافلة متوقفة منذ {span_ar(duration_s)} بعيدًا عن المحطات ({where_ar})")
+    return (f"Stopped for {span_en(duration_s)} away from the stops ({where_en})",
+            f"توقفت {span_ar(duration_s)} بعيدًا عن المحطات ({where_ar})")
+
+
+def connection_lost(start: datetime, end: Optional[datetime], duration_s: float, *, ongoing: bool,
+                    place: Optional[str] = None, buffered: int = 0, app_alive: bool = False,
+                    gps_off: bool = False, no_fix_yet: bool = False, not_restored: bool = False) -> tuple[str, str]:
+    near_en = f" near {place}" if place else ""
+    near_ar = f" قرب {place}" if place else ""
+    if no_fix_yet:
+        head_en, head_ar = (f"No location received since the trip started {t_en(start)}",
+                            f"لم يصل أي موقع منذ بدء الرحلة {t_ar(start)}")
+    elif ongoing:
+        head_en, head_ar = (f"Connection lost since {t_en(start)} ({span_en(duration_s)} so far), last known position{near_en}",
+                            f"انقطع الاتصال منذ {t_ar(start)} ({span_ar(duration_s)} حتى الآن)، وآخر موقع معروف{near_ar}")
+    elif not_restored:
+        head_en, head_ar = (f"Connection lost {t_en(start)}{near_en} and did not come back before the trip ended ({span_en(duration_s)})",
+                            f"انقطع الاتصال {t_ar(start)}{near_ar} ولم يعد قبل انتهاء الرحلة ({span_ar(duration_s)})")
+    else:
+        head_en, head_ar = (f"Connection lost {t_en(start)}{near_en}, back {t_en(end)} ({span_en(duration_s)})",
+                            f"انقطع الاتصال {t_ar(start)}{near_ar} وعاد {t_ar(end)} ({span_ar(duration_s)})")
+    if no_fix_yet and ongoing:
+        head_en += f" ({span_en(duration_s)} so far)"
+        head_ar += f" ({span_ar(duration_s)} حتى الآن)"
+    tail_en = tail_ar = ""
+    if gps_off or app_alive:
+        tail_en, tail_ar = " — the app was running but location was off", " — التطبيق كان يعمل لكن الموقع كان متوقفًا"
+        if ongoing:
+            tail_en, tail_ar = " — the app is running but location is off", " — التطبيق يعمل لكن الموقع متوقف"
+    if buffered and not ongoing:
+        if buffered == 1:
+            pts_ar = "نقطة واحدة سُجّلت"
+        elif buffered == 2:
+            pts_ar = "نقطتان سُجّلتا"
+        elif buffered <= 10:
+            pts_ar = f"{ar_num(buffered)} نقاط سُجّلت"
+        else:
+            pts_ar = f"{ar_num(buffered)} نقطة سُجّلت"
+        tail_en += f"; {buffered} {'point' if buffered == 1 else 'points'} recorded meanwhile {'was' if buffered == 1 else 'were'} uploaded"
+        tail_ar += f"، ورُفعت {pts_ar} أثناء الانقطاع"
+    return head_en + tail_en, head_ar + tail_ar
+
+
+def offline(start: datetime, end: datetime, duration_s: float) -> tuple[str, str]:
+    return (f"No location recorded {t_en(start)}–{t_en(end)} ({span_en(duration_s)})",
+            f"لم يُسجَّل أي موقع من {t_ar(start)} إلى {t_ar(end)} ({span_ar(duration_s)})")
+
+
+def gps_lost(start: datetime, end: Optional[datetime], duration_s: float, ongoing: bool) -> tuple[str, str]:
+    if ongoing:
+        return (f"The driver app is running but sends no location since {t_en(start)} ({span_en(duration_s)} so far)",
+                f"تطبيق السائق يعمل لكنه لا يرسل الموقع منذ {t_ar(start)} ({span_ar(duration_s)} حتى الآن)")
+    return (f"The driver app was running but sent no location {t_en(start)}–{t_en(end)} ({span_en(duration_s)})",
+            f"كان تطبيق السائق يعمل دون إرسال الموقع من {t_ar(start)} إلى {t_ar(end)} ({span_ar(duration_s)})")
+
+
+def trip_not_started(route: Optional[str], due: datetime, late_s: float, *, ongoing: bool,
+                     started_at: Optional[datetime] = None, moved_from: Optional[str] = None,
+                     moved_at: Optional[datetime] = None) -> tuple[str, str]:
+    r_en = f"route {route}" if route else "the route"
+    r_ar = f"المسار {route}" if route else "المسار"
+    if started_at is not None:
+        en = f"Trip of {r_en} started {span_en(late_s)} late (due {t_en(due)}, started {t_en(started_at)})"
+        ar = f"بدأت رحلة {r_ar} متأخرة {span_ar(late_s)} (الموعد {t_ar(due)}، وبدأت {t_ar(started_at)})"
+    elif ongoing:
+        en = f"Trip of {r_en} due {t_en(due)} is {span_en(late_s)} late and not started yet"
+        ar = f"رحلة {r_ar} موعدها {t_ar(due)} متأخرة {span_ar(late_s)} ولم تبدأ بعد"
+    else:
+        en = f"Trip of {r_en} was not started (due {t_en(due)})"
+        ar = f"لم تبدأ رحلة {r_ar} (الموعد {t_ar(due)})"
+    if moved_at is not None:
+        stop_en = moved_from or "the first stop"
+        stop_ar = moved_from or "المحطة الأولى"
+        en += f" — the bus left {stop_en} at {t_en(moved_at)} without a trip in the app"
+        ar += f" — تحركت الحافلة من {stop_ar} الساعة {t_ar(moved_at)} دون بدء الرحلة في التطبيق"
+    return en, ar
+
+
+def wrong_way(route: Optional[str], start: datetime, end: Optional[datetime], back_m: Optional[float], ongoing: bool) -> tuple[str, str]:
+    r_en = f"route {route}" if route else "its route"
+    r_ar = f"المسار {route}" if route else "مسارها"
+    far_en = f" (about {en_distance(back_m)} backwards)" if back_m else ""
+    far_ar = f" (نحو {ar_distance(back_m)} للخلف)" if back_m else ""
+    if ongoing or end is None or (end - start).total_seconds() < 60:
+        return (f"The bus drove the wrong way along {r_en} at {t_en(start)}{far_en}",
+                f"سارت الحافلة عكس اتجاه {r_ar} الساعة {t_ar(start)}{far_ar}")
+    return (f"The bus drove the wrong way along {r_en} {t_en(start)}–{t_en(end)}{far_en}",
+            f"سارت الحافلة عكس اتجاه {r_ar} من {t_ar(start)} إلى {t_ar(end)}{far_ar}")
+
+
+# What the levels mean, for escalation lines and the detail view.
+LEVEL_WORD = {"green": ("normal", "عادي"), "yellow": ("needs attention", "يحتاج انتباهًا"), "red": ("urgent", "عاجل")}
+
+
+def escalation_line(type_: str, level: str, by: str, value, unit: str, minutes) -> tuple[str, str]:
+    """'Raised to urgent: 41% over the limit' / 'ارتفعت الأهمية إلى «عاجل»: ٤١٪ فوق الحد'."""
+    w_en, w_ar = LEVEL_WORD.get(level, (level, level))
+    lead_en, lead_ar = f"Raised to {w_en}", f"ارتفعت الأهمية إلى «{w_ar}»"
+    if by == "minutes" and minutes is not None:
+        return (f"{lead_en}: lasted {span_en(float(minutes) * 60)}", f"{lead_ar}: استمر {span_ar(float(minutes) * 60)}")
+    if by == "moved":
+        return (f"{lead_en}: the bus moved without a trip", f"{lead_ar}: تحركت الحافلة دون رحلة")
+    if value is None:
+        return (lead_en, lead_ar)
+    v = int(round(float(value)))
+    if unit == "%":
+        what_en = f"{v}% over the limit" if type_ == "speeding" else f"{v}% of the wait skipped"
+        what_ar = f"{ar_num(v)}٪ فوق الحد" if type_ == "speeding" else f"تخطّى {ar_num(v)}٪ من مدة الانتظار"
+    elif unit == "m":
+        what_en, what_ar = en_distance(float(value)), ar_distance(float(value))
+    elif unit == "km/h":
+        what_en, what_ar = f"{v} km/h", f"{ar_num(v)} كم/س"
+    else:
+        what_en, what_ar = str(v), ar_num(v)
+    return (f"{lead_en}: {what_en}", f"{lead_ar}: {what_ar}")
+
+
+__all__ = ["t_en", "t_ar", "span_en", "span_ar", "speeding", "off_route", "long_stop", "connection_lost", "offline",
+           "gps_lost", "trip_not_started", "wrong_way", "escalation_line", "en_duration"]

@@ -12,7 +12,6 @@ import {
   canAccess,
   getManagerSlug,
   getImpersonation,
-  getUnreadAlertCount,
   type ManagerProfile,
   type Impersonation,
 } from "@/lib/manager";
@@ -22,6 +21,7 @@ import Sidebar, { type NavItem } from "@/components/Sidebar";
 import ThemeToggle from "@/components/ThemeToggle";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import NotificationBell from "@/components/NotificationBell";
+import UrgentPulse from "@/components/UrgentPulse";
 import ReauthModal, { SessionStrip } from "@/components/ReauthModal";
 
 // Each nav item: href, translation key, required permission, and — for TOGGLEABLE
@@ -155,22 +155,10 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
     };
   }, [router]);
 
-  const refreshUnread = useCallback(() => {
-    getUnreadAlertCount().then(setUnread).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (!profile) return;
-    refreshUnread();
-    // Refresh when the alerts page marks something read, and periodically.
-    const onChange = () => refreshUnread();
-    window.addEventListener("fleet:alerts-changed", onChange);
-    const id = setInterval(refreshUnread, 30000);
-    return () => {
-      window.removeEventListener("fleet:alerts-changed", onChange);
-      clearInterval(id);
-    };
-  }, [profile, refreshUnread]);
+  // The Alerts badge (yellow + red unread) and urgent (red) cards come from one
+  // light poll: <UrgentPulse> below (/events/pulse every 15 s, and right away
+  // when the alerts page marks something read).
+  const onUnread = useCallback((n: number) => setUnread(n), []);
 
   if (!profile) {
     // Nothing cached yet (first visit in this browser): still never a sign-out.
@@ -310,6 +298,8 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
           <div className="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2">
             {/* School-only: manager notification bell, next to the language toggle. */}
             {isSchool && <NotificationBell />}
+            {/* Both modules: urgent (red) events + the Alerts badge count. */}
+            <UrgentPulse onUnread={onUnread} />
             <LanguageSwitcher />
             <ThemeToggle />
             <span className="hidden text-slate-400 sm:inline">

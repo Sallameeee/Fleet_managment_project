@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n";
 import { useIsSchool } from "@/lib/module";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
+import SeveritySettings from "@/components/SeveritySettings";
 
 /**
  * Edit Logs — per event type: log it or not, and its limit. Backed by
@@ -192,6 +193,8 @@ export default function EditLogsPage() {
           </div>
         </div>
       )}
+      {/* Importance levels: when an event is yellow / red (alerts Task 2). */}
+      <SeveritySettings />
     </div>
   );
 }

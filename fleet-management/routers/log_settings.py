@@ -150,3 +150,79 @@ def patch_auto_trip(body: Dict[str, object], current_user: dict = Depends(requir
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not save settings: {exc}")
     return _auto_view(org_id)
+
+
+# ── Importance levels (event_engine.py): when an event is yellow / red ───────
+# Stored in organizations.log_settings.severity; same permission as Edit Logs.
+# Shared by both modules; the types listed are the module's own catalog types.
+import event_engine  # noqa: E402
+from alert_text import type_label  # noqa: E402
+
+
+def _severity_types(module: str) -> set:
+    """Types whose importance levels the org can adjust: its module's catalog
+    types, plus wrong_way (shared stop-progression rule, logged for both
+    modules without an Edit Logs row of its own)."""
+    return {e["type"] for e in catalog_for_module(module)} | {"wrong_way"}
+
+
+def _severity_view(org_id: str, module: str) -> dict:
+    try:
+        rows = supabase.table("organizations").select("log_settings").eq("id", org_id).limit(1).execute().data
+        ls = (rows[0].get("log_settings") or {}) if rows else {}
+    except Exception:
+        ls = {}
+    saved = ls.get("severity") if isinstance(ls, dict) and isinstance(ls.get("severity"), dict) else {}
+    eff = event_engine.merge_rules(saved)
+    allowed = _severity_types(module)
+    types = []
+    for t, words in event_engine.RULE_WORDS.items():
+        if t not in allowed:
+            continue
+        types.append({
+            "type": t, "label": type_label(t, "en"), "label_ar": type_label(t, "ar"),
+            "measures": [{"key": k, "label": w[0], "label_ar": w[1],
+                          "min": event_engine.RULE_BOUNDS[t][k][0], "max": event_engine.RULE_BOUNDS[t][k][1]}
+                         for k, w in words.items()],
+            "yellow": eff[t]["yellow"], "red": eff[t]["red"],
+            "default_yellow": event_engine.DEFAULT_RULES[t]["yellow"], "default_red": event_engine.DEFAULT_RULES[t]["red"],
+            "explicit": t in saved,
+        })
+    return {"policy_enabled": event_engine.policy_enabled(), "types": types}
+
+
+@router.get("/severity")
+def get_severity(current_user: dict = Depends(require_permission("manage_settings"))):
+    org_id = current_user["org_id"]
+    return _severity_view(org_id, org_module(org_id))
+
+
+@router.patch("/severity")
+def patch_severity(body: Dict[str, object], current_user: dict = Depends(require_permission("manage_settings"))):
+    """{type: {yellow|red: {value?, minutes?}}} — null switches a measure off.
+    {"reset": ["speeding", ...]} puts types back to the defaults."""
+    org_id = current_user["org_id"]
+    module = org_module(org_id)
+    try:
+        rows = supabase.table("organizations").select("log_settings").eq("id", org_id).limit(1).execute().data
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not load settings: {exc}")
+    ls = dict((rows[0].get("log_settings") or {}) if rows else {})
+    current = ls.get("severity") if isinstance(ls.get("severity"), dict) else {}
+    body = dict(body or {})
+    reset = body.pop("reset", None) or []
+    allowed = _severity_types(module)
+    for t in list(body) + list(reset):
+        if t not in allowed:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"'{t}' is not an event type of this organization.")
+    current = {k: v for k, v in current.items() if k not in reset}
+    try:
+        ls["severity"] = event_engine.validate_rules(body, current)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    try:
+        supabase.table("organizations").update({"log_settings": ls}).eq("id", org_id).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not save: {exc}")
+    event_engine.forget_rules(org_id)
+    return _severity_view(org_id, module)

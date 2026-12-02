@@ -62,12 +62,18 @@ def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float
         start, end (datetime of the first / last OVER fix), duration_s,
         peak, peak_at, peak_lat, peak_lng, limit (at the peak), excess (peak - limit),
         start_value, start_lat, start_lng, points (OVER fixes), closed (bool)
-    Episodes below min_points / min_duration_s are left out."""
+    Episodes below min_points / min_duration_s are left out.
+
+    Each episode also carries `samples`: every fix from its first to its last
+    OVER fix (short dips under the limit included) as (t, value, limit, lat,
+    lng) — what the event engine (event_engine.py) reads to judge severity on
+    SUSTAINED values and to find the exact moment and place a level was reached."""
     pts = sorted(points, key=_t)
     out: list = []
     cur: Optional[dict] = None
     last_over_t: Optional[datetime] = None
     prev_t: Optional[datetime] = None
+    pending: list = []  # fixes under the limit since the last OVER fix (a dip)
 
     def _finish(ep: dict, closed: bool) -> None:
         ep["closed"] = closed
@@ -79,27 +85,34 @@ def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float
         t = _t(p)
         if cur is not None and prev_t is not None and (t - prev_t).total_seconds() > max_gap_s:
             _finish(cur, True)  # a data gap: never bridge what nobody saw
-            cur, last_over_t = None, None
+            cur, last_over_t, pending = None, None, []
         v, lim = value(p), limit(p)
         over = v is not None and lim is not None and v >= lim + margin
+        sample = (t, v, lim, p.get("lat"), p.get("lng"))
         if over:
             if cur is not None and last_over_t is not None and (t - last_over_t).total_seconds() > merge_gap_s:
                 _finish(cur, True)
-                cur = None
+                cur, pending = None, []
             if cur is None:
                 cur = {"start": t, "end": t, "peak": v, "peak_at": t, "peak_lat": p.get("lat"), "peak_lng": p.get("lng"),
                        "limit": lim, "excess": v - lim, "start_value": v, "start_lat": p.get("lat"),
-                       "start_lng": p.get("lng"), "points": 0}
+                       "start_lng": p.get("lng"), "points": 0, "samples": []}
             cur["points"] += 1
             cur["end"] = t
+            cur["end_lat"], cur["end_lng"] = p.get("lat"), p.get("lng")
+            cur["samples"] += pending + [sample]
+            pending = []
             if v > cur["peak"]:
                 cur.update(peak=v, peak_at=t, peak_lat=p.get("lat"), peak_lng=p.get("lng"), limit=lim, excess=v - lim)
             last_over_t = t
         elif cur is not None and last_over_t is not None and (t - last_over_t).total_seconds() > merge_gap_s:
             _finish(cur, True)
-            cur, last_over_t = None, None
+            cur, last_over_t, pending = None, None, []
+        elif cur is not None:
+            pending.append(sample)
         prev_t = t
     if cur is not None:
+        cur["last_seen"] = prev_t  # newest fix judged (an open episode may be in a dip)
         _finish(cur, False)
     return out
 
