@@ -63,7 +63,7 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
       {cards.map((c) => {
         const text = (lang === "ar" ? c.message_ar : c.message_en) || c.message_en || "";
         return (
-          <div key={c.id} role="alert" className="pointer-events-auto rounded-xl border border-red-500/50 border-s-4 border-s-red-500 bg-ink-900 p-3 shadow-xl">
+          <div key={c.id} role="alert" className="pointer-events-auto rounded-xl border border-red-500/60 bg-ink-900 p-3 shadow-xl">
             <div className="flex items-center gap-2 text-sm font-semibold text-red-300">
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" />
               {t("pulse.urgent")} · {lang === "ar" ? c.type_label_ar : c.type_label}
