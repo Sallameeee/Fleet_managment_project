@@ -4,11 +4,16 @@ on time, off-route notification. In-memory DB; qa_ fixtures only.
 Checks: an alert row + Trip debug line + (School only) a manager notification;
 once per episode / per assignment per day / per 15 min (not spammy); Edit
 Logs `enabled` and `notify` switches; University never gets notifications;
-before migration 050 it still logs to Trip debug and stores no alert rows."""
+before migration 050 it still logs to Trip debug and stores no alert rows.
+
+The per-type notifications checked here are the LEGACY path, used when the calm
+event policy is switched off (EVENT_POLICY_ENABLED=0); with the policy on, the
+event engine notifies red events only (test_event_engine.py)."""
 import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -70,7 +75,11 @@ def trip_row(org, last_fix_min_ago=6, hb_s_ago=20):
             "last_heartbeat_at": (NOW - timedelta(seconds=hb_s_ago)).isoformat(), "live_state": "online_no_gps"}
 
 
+LEGACY_POLICY = mock.patch.dict(os.environ, {"EVENT_POLICY_ENABLED": "0"})
+
+
 class GpsLost(unittest.TestCase):
+    @LEGACY_POLICY
     def test_school_alert_notification_and_debug_once_per_episode(self):
         seed(ORG_S)
         tr = trip_row(ORG_S)
@@ -140,6 +149,7 @@ class NotStarted(unittest.TestCase):
         return {"id": "qa-asg-1", "org_id": org, "driver_id": DRV, "route_id": "qa-route", "trip_date": today,
                 "start_time": start, "end_time": end, "shift_label": "Morning"}
 
+    @LEGACY_POLICY
     def test_late_assignment_alerts_once(self):
         seed(ORG_S)
         DB.tables["assignments"] = [self._asg(ORG_S)]
@@ -172,6 +182,7 @@ class NotStarted(unittest.TestCase):
 
 
 class OffRouteNotify(unittest.TestCase):
+    @LEGACY_POLICY
     def test_at_most_one_notification_per_15_min(self):
         seed(ORG_S)
         tr = trip_row(ORG_S)
