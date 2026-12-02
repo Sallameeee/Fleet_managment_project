@@ -145,7 +145,9 @@ def effective_log_settings(org_id: str, module: Optional[str] = None) -> dict:
     exists). Never raises."""
     raw, exists = _load_raw(org_id)
     raw = raw or {}
-    out: dict = {"_configurable": exists}
+    out: dict = {"_configurable": exists,
+                 # road speed limits (Task 4): {road_limits, driver_display, grace} — speed_profile.policy()
+                 "_speed_policy": raw.get("speed_policy") if isinstance(raw.get("speed_policy"), dict) else {}}
     for e in LOG_EVENT_CATALOG:
         if module and module not in e["modules"]:
             continue

@@ -25,6 +25,7 @@ import live_status
 import anomalies
 import app_event_text
 import episodes
+import speed_profile
 import event_engine
 import event_text
 import auto_trip
@@ -32,7 +33,7 @@ import progress_runtime
 import trip_events
 import notifications_logic as notify
 import trip_lifecycle as lifecycle
-from alert_text import alert_meta, off_route_messages, speeding_messages
+from alert_text import alert_meta, off_route_messages
 from log_settings_logic import effective_log_settings
 from auth import require_permission, require_role
 from capacity_logic import effective_roster, org_module
@@ -1363,6 +1364,9 @@ def post_pings(
         # when it was ended automatically just now.
         "trip_status": "completed" if auto_end else trip["status"],
         "end_reason": "auto_completed" if auto_end else None,
+        # The speed limit in force at the newest fix (Task 4) — the driver app
+        # shows it when it has no route profile of its own (off the route line).
+        "speed_limit": detection.get("speed_limit") if isinstance(detection, dict) else None,
     }
 
 
@@ -2521,14 +2525,17 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
         settings = effective_log_settings(org_id)
         stops = []
         geometry = None
+        route_cap = None
         if route_id:
             stops = (
                 supabase.table("route_stops").select("id, name, lat, lng, dwell_minutes")
                 .eq("route_id", route_id).execute()
             ).data
             try:
-                rr = supabase.table("routes").select("geometry").eq("id", route_id).limit(1).execute().data
+                cols = "geometry" + (", speed_limit_kmh" if lifecycle.has_col("routes", "speed_limit_kmh") else "")
+                rr = supabase.table("routes").select(cols).eq("id", route_id).limit(1).execute().data
                 geometry = gps_filter.route_line_coords(rr[0].get("geometry")) if rr else None
+                route_cap = rr[0].get("speed_limit_kmh") if rr else None
             except Exception:
                 geometry = None
         rules = _load_active_rules(org_id)
@@ -2546,7 +2553,7 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
         if not stops:
             # No stops -> no geofence/short_stop. Speeding, off-route (against the
             # route line if there is one), long stops and offline gaps still run.
-            _detect_incidents(trip, ordered, rules, settings, summary)
+            _detect_incidents(trip, ordered, rules, settings, summary, geometry, route_cap)
             _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
             _detect_long_stop(trip, ordered, stops, settings, summary)
             return summary
@@ -2610,7 +2617,7 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
                     del open_by_stop[sid]
                     last_inside.pop(sid, None)
 
-        _detect_incidents(trip, ordered, rules, settings, summary)
+        _detect_incidents(trip, ordered, rules, settings, summary, geometry, route_cap)
         _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
         _detect_long_stop(trip, ordered, stops, settings, summary)
     except Exception as exc:
@@ -2820,22 +2827,35 @@ def _parse_ping_row(r: dict) -> dict:
     }
 
 
-def _detect_incidents(trip, ordered_batch, rules, settings, summary) -> None:
+def _detect_incidents(trip, ordered_batch, rules, settings, summary, geometry=None, route_cap=None) -> None:
     """SPEEDING as EPISODES (episodes.py): one alert per real speeding event with
-    its start, end, PEAK speed and duration, updated while the episode grows.
-    Built from the trip's STORED clean fixes around this batch (their original
+    its start, end, PEAK and duration, updated while the episode grows. Built
+    from the trip's STORED clean fixes around this batch (their original
     timestamps), so a buffered backlog uploaded late is judged exactly like live
-    fixes, in any delivery order. ONE limit per trip (_effective_limit)."""
-    lim = _effective_limit(rules, settings, "speeding", trip)
-    if not lim or not ordered_batch:
+    fixes, in any delivery order.
+
+    The limit is the one IN FORCE at each fix (Task 4, speed_limits.py): the
+    road's limit along the route line (an admin's stretch > map data > the law
+    for buses), capped by the strictest of fleet maximum / route / bus / driver
+    limits; road limits off -> the caps only (Task 1-3 behaviour). The limiter
+    only reads in-memory profiles: no provider call on this path, ever."""
+    if not ordered_batch:
         return
-    limit_kmh, source, rule_name = lim
+    limiter = speed_profile.for_trip(trip, rules, settings, geometry, route_cap)
+    if limiter is None:
+        return
     trip_id = trip["id"]
     min_ts = ordered_batch[0]["recorded_dt"]
     max_ts = ordered_batch[-1]["recorded_dt"]
-    window, eps = _episodes_in_window(
-        trip_id, min_ts, max_ts, timedelta(minutes=3), episodes.SPEED_MERGE_GAP_S,
-        lambda w: episodes.speeding_episodes(w, lambda _p: limit_kmh))
+
+    def _find(w):
+        limiter.reset()  # continuity along the line starts again for every window
+        return episodes.speeding_episodes(w, limiter)
+
+    window, eps = _episodes_in_window(trip_id, min_ts, max_ts, timedelta(minutes=3), episodes.SPEED_MERGE_GAP_S, _find)
+    newest = limiter.info.get(ordered_batch[-1]["recorded_dt"])
+    if newest:
+        summary["speed_limit"] = _driver_limit(newest, settings)
     if not window:
         return
     merge = timedelta(seconds=episodes.SPEED_MERGE_GAP_S)
@@ -2843,16 +2863,58 @@ def _detect_incidents(trip, ordered_batch, rules, settings, summary) -> None:
     if not touched:
         return
     existing = _episode_rows(trip_id, "speeding", window[0]["recorded_dt"], window[-1]["recorded_dt"])
-    extra = {"limit_kmh": limit_kmh, "limit_source": source, "rule_name": rule_name}
     for ep in touched:
-        en, ar = speeding_messages(ep, source)
+        d = _speed_detail(ep, limiter)
+        en, ar = event_text.speeding_road(ep, d, False)
+        extra = {"limit_kmh": round(float(ep["limit"]), 1), "limit_source": d["src"], "rule_name": None,
+                 "road": d.get("road_ar") or d.get("road_en") or None, "limit_detail": d["metrics"].get("limit_at_peak")}
         res = _upsert_episode(trip, "speeding", ep, en, ar, extra, existing)
         if res == "new":
             summary["speeding_alerts"] += 1
-        # The EVENT (event_engine): same episode, with severity judged in % over
-        # the limit in force and escalated while it grows.
-        event_engine.episode(trip, "speeding", ep, limit_value=limit_kmh, limit_source=source,
-                             messages=event_text.speeding(ep, source, not ep["closed"]))
+        # The EVENT (event_engine): same episode, severity judged in % over the
+        # limit in force at every fix (the limit can change along the episode).
+        event_engine.episode(trip, "speeding", ep, limit_value=round(float(ep["limit"]), 1), limit_source=d["src"],
+                             messages=event_text.speeding_road(ep, d, not ep["closed"]), metrics=d["metrics"])
+
+
+def _speed_detail(ep: dict, limiter) -> dict:
+    """Where the limit at the peak came from, every limit met during the episode,
+    the top raw speed and the time spent above the fleet maximum."""
+    pk = limiter.info.get(ep["peak_at"]) or {}
+    cap = limiter.cap or {}
+    seen: list = []
+    for smp in ep.get("samples") or []:
+        inf = limiter.info.get(smp[0]) or {}
+        key = (inf.get("kmh"), inf.get("src"), inf.get("name") or inf.get("name_en") or "")
+        if inf and (not seen or seen[-1]["_k"] != key):
+            seen.append({"_k": key, "kmh": inf.get("kmh"), "src": inf.get("src"), "road": key[2] or None,
+                         "from": smp[0].isoformat()})
+    for x in seen:
+        x.pop("_k", None)
+    fleet = cap.get("fleet")
+    over_s = 0.0
+    smp = ep.get("samples") or []
+    if fleet:
+        for a, b in zip(smp, smp[1:]):
+            dt = (b[0] - a[0]).total_seconds()
+            if 0 < dt <= 30 and a[1] is not None and b[1] is not None and min(a[1], b[1]) >= fleet + episodes.SPEED_MARGIN_KMH:
+                over_s += dt
+    keep = ("kmh", "src", "det", "conf", "name", "name_en", "cls", "on", "grace", "grace_to", "road_kmh", "road_src",
+            "cap", "cap_src", "posted", "zone_id", "zone_name", "struct", "c", "d")
+    at_peak = {k: pk.get(k) for k in keep if pk.get(k) is not None}
+    metrics = {"limit_at_peak": at_peak, "limits_seen": seen[:12],
+               "limit_changed": len({x["kmh"] for x in seen}) > 1,
+               "top_speed": round(float(ep.get("top") or ep["peak"]), 1), "top_limit": ep.get("top_limit"),
+               "fleet_max": fleet, "over_fleet_max_s": round(over_s, 1), "over_fleet_max": over_s >= 10.0}
+    return {"src": pk.get("src") or cap.get("src") or "org", "road_ar": pk.get("name") or "",
+            "road_en": pk.get("name_en") or "", "fleet": fleet, "top": ep.get("top"), "metrics": metrics}
+
+
+def _driver_limit(info: dict, settings: dict) -> dict:
+    """The limit at the newest fix, for the driver app (ping response)."""
+    return {"kmh": info.get("kmh"), "source": info.get("src"), "road_ar": info.get("name") or "",
+            "road_en": info.get("name_en") or "", "on_route": info.get("on") in ("line", "parallel"),
+            "grace": bool(info.get("grace")), "display": speed_profile.policy(settings)["driver_display"]}
 
 
 def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, summary) -> None:

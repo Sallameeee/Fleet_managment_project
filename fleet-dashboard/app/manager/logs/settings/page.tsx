@@ -8,6 +8,7 @@ import { useIsSchool } from "@/lib/module";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import SeveritySettings from "@/components/SeveritySettings";
+import SpeedLimitSettings from "@/components/SpeedLimitSettings";
 
 /**
  * Edit Logs — per event type: log it or not, and its limit. Backed by
@@ -193,6 +194,13 @@ export default function EditLogsPage() {
           </div>
         </div>
       )}
+      {/* Road speed limits (alerts Task 4): road limits, driver display, the law. */}
+      <SpeedLimitSettings
+        fleetKmh={(() => {
+          const sp = data?.events.find((e) => e.type === "speeding");
+          return sp && sp.explicit ? (sp.enabled ? sp.threshold : null) : undefined;
+        })()}
+      />
       {/* Importance levels: when an event is yellow / red (alerts Task 2). */}
       <SeveritySettings />
     </div>

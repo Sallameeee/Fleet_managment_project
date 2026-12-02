@@ -151,3 +151,17 @@ app.include_router(_scoring.router)
 from routers import accounts as _accounts  # noqa: E402
 
 app.include_router(_accounts.router)
+# Road speed limits (alerts Task 4; both modules): admin controls + driver profile.
+from routers import speed_limits as _speed_limits  # noqa: E402
+
+app.include_router(_speed_limits.router)
+
+
+@app.on_event("startup")
+def _start_speed_profiles() -> None:
+    """Background upkeep of the road speed-limit profiles (missing / edited /
+    due routes, 2 per 10 minutes; first pass 3 minutes after start). Never on
+    the ping path. Off with ROAD_SPEED_LIMITS=0 or LIFECYCLE_SWEEP=0."""
+    import speed_profile
+
+    speed_profile.start_maintenance()

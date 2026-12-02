@@ -70,6 +70,41 @@ def speeding(ep: dict, source: str, ongoing: bool) -> tuple[str, str]:
     return en, ar
 
 
+def speeding_road(ep: dict, d: dict, ongoing: bool) -> tuple[str, str]:
+    """Road-aware speeding (Task 4), one line:
+    'Speeding up to 82 km/h on Shubra-Banha Road (road limit 60 km/h) for 3 min'
+    'تجاوز السرعة حتى ٨٢ كم/س على طريق شبرا بنها الحر (حد الطريق ٦٠ كم/س) لمدة ٣ دقائق'
+    The speed and limit are those at the PEAK (the moment furthest over the limit
+    in force). Above the fleet maximum while another (lower) limit was in force,
+    that is said too — the fleet maximum is always visible."""
+    from alert_text import en_duration
+    from speed_limits import SRC_LABEL
+    peak = int(round(float(ep["peak"])))
+    lim = int(round(float(ep["limit"])))
+    dur = float(ep.get("duration_s") or 0)
+    src = d.get("src") or "org"
+    l_en, l_ar = SRC_LABEL.get(src, SRC_LABEL["org"])
+    road_ar = (d.get("road_ar") or "").strip()
+    road_en = (d.get("road_en") or "").strip()
+    on_en = f" on {road_en}" if road_en else ""
+    on_ar = f" على {road_ar.translate(_AR_DIGITS)}" if road_ar else ""
+    so_en, so_ar = (" so far", " حتى الآن") if ongoing else ("", "")
+    en = f"Speeding up to {peak} km/h{on_en} ({l_en} {lim} km/h) for {en_duration(dur)}{so_en}"
+    ar = f"تجاوز السرعة حتى {ar_num(peak)} كم/س{on_ar} ({l_ar} {ar_num(lim)} كم/س) لمدة {ar_duration(dur)}{so_ar}"
+    fleet = d.get("fleet")
+    top = d.get("top")
+    # only when a LOWER limit was in force (road 80 = fleet 80 says nothing new),
+    # and the bus really stayed above the fleet maximum (>= 10 s), not one spike
+    lim_peak = ep.get("limit")
+    m = d.get("metrics")
+    held = m.get("over_fleet_max") if m else (top is not None and fleet is not None and top >= float(fleet) + 1.0)
+    lower = lim_peak is not None and float(lim_peak) < float(fleet or 0)
+    if fleet and top is not None and src not in ("org", "default", "rule") and lower and held:
+        en += f" — above the fleet maximum {int(round(float(fleet)))} km/h"
+        ar += f" — وفوق الحد الأقصى للأسطول {ar_num(int(round(float(fleet))))} كم/س"
+    return en, ar
+
+
 def off_route(ep: dict, basis: str, ongoing: bool) -> tuple[str, str]:
     en, ar = off_route_messages(ep, basis)
     if ongoing:

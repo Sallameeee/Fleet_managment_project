@@ -56,7 +56,8 @@ def _t(p: dict) -> datetime:
 def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float]],
                   limit: Callable[[dict], Optional[float]], *, margin: float = 0.0,
                   min_points: int = 1, min_duration_s: float = 0.0,
-                  merge_gap_s: float = 30.0, max_gap_s: float = 90.0) -> list:
+                  merge_gap_s: float = 30.0, max_gap_s: float = 90.0,
+                  rank: Optional[Callable[[float, float], float]] = None) -> list:
     """Episodes over chronologically ordered fixes (dicts with recorded_dt,
     lat, lng). Returns a list of dicts:
         start, end (datetime of the first / last OVER fix), duration_s,
@@ -67,8 +68,14 @@ def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float
     Each episode also carries `samples`: every fix from its first to its last
     OVER fix (short dips under the limit included) as (t, value, limit, lat,
     lng) — what the event engine (event_engine.py) reads to judge severity on
-    SUSTAINED values and to find the exact moment and place a level was reached."""
+    SUSTAINED values and to find the exact moment and place a level was reached.
+
+    `rank(value, limit)` picks the PEAK (default: the highest value). Speeding
+    with a limit that changes along the road ranks by the share over the limit
+    in force, so 82 km/h in a 60 zone beats 95 km/h in a 90 zone; the highest
+    raw value is kept as `top` / `top_at` / `top_limit`."""
     pts = sorted(points, key=_t)
+    score = rank or (lambda v, _lim: v)
     out: list = []
     cur: Optional[dict] = None
     last_over_t: Optional[datetime] = None
@@ -96,14 +103,18 @@ def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float
             if cur is None:
                 cur = {"start": t, "end": t, "peak": v, "peak_at": t, "peak_lat": p.get("lat"), "peak_lng": p.get("lng"),
                        "limit": lim, "excess": v - lim, "start_value": v, "start_lat": p.get("lat"),
-                       "start_lng": p.get("lng"), "points": 0, "samples": []}
+                       "start_lng": p.get("lng"), "points": 0, "samples": [],
+                       "top": v, "top_at": t, "top_limit": lim, "_rank": score(v, lim)}
             cur["points"] += 1
             cur["end"] = t
             cur["end_lat"], cur["end_lng"] = p.get("lat"), p.get("lng")
             cur["samples"] += pending + [sample]
             pending = []
-            if v > cur["peak"]:
-                cur.update(peak=v, peak_at=t, peak_lat=p.get("lat"), peak_lng=p.get("lng"), limit=lim, excess=v - lim)
+            sc = score(v, lim)
+            if sc > cur["_rank"]:
+                cur.update(peak=v, peak_at=t, peak_lat=p.get("lat"), peak_lng=p.get("lng"), limit=lim, excess=v - lim, _rank=sc)
+            if v > cur["top"]:
+                cur.update(top=v, top_at=t, top_limit=lim)
             last_over_t = t
         elif cur is not None and last_over_t is not None and (t - last_over_t).total_seconds() > merge_gap_s:
             _finish(cur, True)
@@ -127,7 +138,7 @@ def speeding_episodes(points: Iterable[dict], limit_kmh: Callable[[dict], Option
             return None
     return find_episodes(points, kmh, limit_kmh, margin=SPEED_MARGIN_KMH, min_points=SPEED_MIN_POINTS,
                          min_duration_s=SPEED_MIN_DURATION_S, merge_gap_s=SPEED_MERGE_GAP_S,
-                         max_gap_s=SPEED_MAX_GAP_S)
+                         max_gap_s=SPEED_MAX_GAP_S, rank=lambda v, lim: (v - lim) / lim if lim else v)
 
 
 def off_route_episodes(points: Iterable[dict], distance_m: Callable[[dict], Optional[float]],

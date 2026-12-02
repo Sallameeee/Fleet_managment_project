@@ -280,8 +280,19 @@ def create_route(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Could not create route stops (route was rolled back): {exc}",
         )
+    _queue_speed_profile(route_id)
     st, wp = _load_points(route_id)
     return _serialize_route(route, st, wp)
+
+
+def _queue_speed_profile(route_id: str) -> None:
+    """Road speed limits (Task 4): read the road limits along the new / edited
+    line in the background. Never blocks or fails the save."""
+    try:
+        import speed_profile
+        speed_profile.schedule_build(route_id, "route saved")
+    except Exception:
+        pass
 
 
 def _usage(route_ids: list) -> dict:
@@ -420,6 +431,7 @@ def update_route(
             detail=f"Could not update route stops (nothing was changed): {exc}",
         )
     _log_switches(org_id, route_id, switched, stops, wps, current_user.get("id"))
+    _queue_speed_profile(route_id)
     st, wp = _load_points(route_id)
     out = _serialize_route(route, st, wp)
     out["switched"] = switched

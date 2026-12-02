@@ -8,6 +8,7 @@ import { getDirections, routeColor, addArrowLayer } from "@/lib/mapbox";
 import { parseHM, fmtDur } from "@/lib/routeTime";
 import { useT } from "@/lib/i18n";
 import MapView, { type MapboxMap } from "@/components/MapView";
+import RouteSpeedPanel from "@/components/RouteSpeedPanel";
 
 export default function RouteDetail({
   route,
@@ -46,6 +47,10 @@ export default function RouteDetail({
   const color = routeColor(route.color);
 
   const mapRef = useRef<MapboxMap | null>(null);
+  // Road speed limits (Task 4): the panel draws its own layers on this map and
+  // redraws them after a base-map style change.
+  const [speedMap, setSpeedMap] = useState<MapboxMap | null>(null);
+  const [styleTick, setStyleTick] = useState(0);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -121,10 +126,13 @@ export default function RouteDetail({
   function handleReady(map: MapboxMap) {
     mapRef.current = map;
     render(map);
+    setSpeedMap(map);
   }
   function handleStyleChange(map: MapboxMap) {
     mapRef.current = map; // style.load can precede (or replace) `load` — bind here too
     render(map); // setStyle wiped layers; redraw
+    setSpeedMap(map);
+    setStyleTick((n) => n + 1);
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,6 +234,8 @@ export default function RouteDetail({
               ))}
             </div>
           )}
+
+          {route.id && <RouteSpeedPanel routeId={route.id} map={speedMap} styleTick={styleTick} />}
 
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {t("routes.stops")} ({stops.length})

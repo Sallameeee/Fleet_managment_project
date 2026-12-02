@@ -1949,6 +1949,157 @@ export async function patchLogSettings(
   return (await res.json()) as LogSettings;
 }
 
+// --- Road speed limits (alerts Task 4; shared by both modules) ---------------
+// Backend routers/speed_limits.py. The limit at a point = the LOWER of the road's
+// limit there (your stretch > map data > the law for buses) and the caps (fleet
+// maximum, route, bus, driver). Road limits off -> the caps only.
+
+export interface SpeedPolicy {
+  road_limits: boolean;
+  driver_display: boolean;
+  grace: boolean;
+}
+
+export interface SpeedSettings {
+  policy: SpeedPolicy;
+  engine: { enabled: boolean; mapbox: boolean };
+  fleet: { enabled: boolean; kmh: number | null; source: string | null; explicit: boolean };
+  law: {
+    ref_en: string;
+    ref_ar: string;
+    table: { road_en: string; road_ar: string; bus: number; car: number }[];
+    posted_to_bus: { posted: number; bus: number }[];
+  };
+  combine: { en: string; ar: string }[];
+}
+
+export interface SpeedPiece {
+  a: number;
+  b: number;
+  kmh: number | null;
+  src: string | null;
+  road_kmh: number | null;
+  road_src: string | null;
+  conf: "high" | "medium" | "low" | "none" | null;
+  det: string | null;
+  name: string;
+  name_en: string;
+  cls: string | null;
+  posted: number | null;
+  map_kmh: number | null;
+  zone_id: string | null;
+  zone_name: string | null;
+  note: string | null;
+  struct: string | null;
+  cap: number | null;
+  cap_src: string | null;
+  grace: boolean;
+  grace_to: number | null;
+  explain_en: string;
+  explain_ar: string;
+  coords: [number, number][];
+}
+
+export interface SpeedCoverage {
+  length_m?: number;
+  tagged_pct?: number;
+  continued_pct?: number;
+  inferred_pct?: number;
+  admin_pct?: number;
+  none_pct?: number;
+  tagged_m?: number;
+  inferred_m?: number;
+  admin_m?: number;
+  none_m?: number;
+}
+
+export interface SpeedZone {
+  id: string;
+  route_id: string | null;
+  name: string | null;
+  limit_kmh: number;
+  coords: [number, number][];
+  from_m: number | null;
+  to_m: number | null;
+  length_m: number | null;
+  map_kmh: number | null;
+  note: string | null;
+  is_active: boolean;
+  on_this_route?: boolean;
+}
+
+export interface RouteSpeedLimits {
+  route_id: string;
+  name: string;
+  policy: SpeedPolicy;
+  in_force: boolean;
+  route_limit_kmh: number | null;
+  route_limit_supported: boolean;
+  fleet: SpeedSettings["fleet"];
+  profile: { status: string; usable: boolean; queued: boolean; built_at?: string | null; sources?: Record<string, unknown> | null };
+  length_m: number;
+  segments: SpeedPiece[];
+  coverage: SpeedCoverage;
+  zones: SpeedZone[];
+}
+
+export async function getSpeedSettings(): Promise<SpeedSettings> {
+  const res = await managerFetch("/speed-limits/settings");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load speed-limit settings."));
+  return (await res.json()) as SpeedSettings;
+}
+
+export async function patchSpeedSettings(body: Partial<SpeedPolicy>): Promise<SpeedSettings> {
+  const res = await managerFetch("/speed-limits/settings", { method: "PATCH", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to save speed-limit settings."));
+  return (await res.json()) as SpeedSettings;
+}
+
+export async function getRouteSpeedLimits(routeId: string): Promise<RouteSpeedLimits> {
+  const res = await managerFetch(`/speed-limits/routes/${routeId}`);
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load the route's speed limits."));
+  return (await res.json()) as RouteSpeedLimits;
+}
+
+export async function setRouteSpeedLimit(routeId: string, kmh: number | null): Promise<RouteSpeedLimits> {
+  const res = await managerFetch(`/speed-limits/routes/${routeId}`, { method: "PATCH", body: JSON.stringify({ speed_limit_kmh: kmh }) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to save the route limit."));
+  return (await res.json()) as RouteSpeedLimits;
+}
+
+export async function rebuildRouteSpeedLimits(routeId: string): Promise<{ queued: boolean; message_en: string; message_ar: string }> {
+  const res = await managerFetch(`/speed-limits/routes/${routeId}/rebuild`, { method: "POST" });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to refresh the map data."));
+  return (await res.json()) as { queued: boolean; message_en: string; message_ar: string };
+}
+
+export async function createSpeedZone(body: {
+  route_id: string;
+  limit_kmh: number;
+  from_m?: number;
+  to_m?: number;
+  from_point?: [number, number];
+  to_point?: [number, number];
+  name?: string;
+  note?: string;
+  all_routes?: boolean;
+}): Promise<SpeedZone> {
+  const res = await managerFetch("/speed-limits/zones", { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to save the stretch."));
+  return (await res.json()) as SpeedZone;
+}
+
+export async function updateSpeedZone(id: string, body: { limit_kmh?: number; name?: string; note?: string; is_active?: boolean }): Promise<SpeedZone> {
+  const res = await managerFetch(`/speed-limits/zones/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to save the stretch."));
+  return (await res.json()) as SpeedZone;
+}
+
+export async function deleteSpeedZone(id: string): Promise<void> {
+  const res = await managerFetch(`/speed-limits/zones/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to remove the stretch."));
+}
+
 // --- Trip debug (admin only: owner / manage_settings) ------------------------
 // The trip decision log + every fix's verdict for ONE trip of the caller's own
 // org (backend routers/trip_debug.py). Module-agnostic: the backend only ever

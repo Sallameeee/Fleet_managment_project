@@ -235,6 +235,13 @@ function Feed() {
                 <td className="px-4 py-3 text-slate-300">
                   {localizeDigits(text, lang)}
                   {!!a.escalation_count && <span className="ms-1 whitespace-nowrap text-[11px] text-slate-500">· {t("ev.raised")}</span>}
+                  {/* Task 4: speeding that also went above the fleet maximum is always flagged */}
+                  {a.type === "speeding" && !["org", "default", "rule"].includes(a.limit_source ?? "") &&
+                    (a.metrics as { over_fleet_max?: boolean } | null | undefined)?.over_fleet_max && (
+                    <span className="ms-1.5 inline-flex whitespace-nowrap rounded-full border border-red-500/50 bg-red-500/10 px-1.5 py-px text-[10px] font-medium text-red-300">
+                      {t("speed.fleetBadge")}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-slate-400">{a.driver_name ?? "—"}</td>
                 <td className="px-4 py-3 text-slate-400">{a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : "—"}</td>

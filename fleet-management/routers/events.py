@@ -39,9 +39,12 @@ LIST_COLS = ("id, org_id, trip_id, driver_id, vehicle_id, route_id, assignment_i
              "peak_lng, value_unit, limit_value, limit_source, metrics, levels, escalations, message_en, message_ar, "
              "is_read, notified_at, notify_sound, source, created_at, updated_at")
 SORTS = ("newest", "oldest", "severity", "longest")
-LIMIT_SOURCE = {"default": ("Default limit", "الحد الافتراضي"), "org": ("Organization limit", "حد المؤسسة"),
+LIMIT_SOURCE = {"default": ("Default fleet maximum", "الحد الأقصى الافتراضي للأسطول"), "org": ("Fleet maximum", "الحد الأقصى للأسطول"),
                 "vehicle": ("Limit for this bus", "حد هذه الحافلة"), "driver": ("Limit for this driver", "حد هذا السائق"),
-                "rule": ("Organization limit", "حد المؤسسة"), "road": ("Road speed limit", "حد سرعة الطريق")}
+                "rule": ("Fleet maximum", "الحد الأقصى للأسطول"), "road": ("Road speed limit", "حد سرعة الطريق"),
+                "road_inferred": ("Legal limit for this road type", "الحد القانوني لهذا النوع من الطرق"),
+                "zone": ("Limit set for this stretch", "الحد المحدد لهذا الجزء من الطريق"),
+                "route": ("Limit for this route", "حد هذا المسار")}
 
 
 class EventUpdate(BaseModel):
