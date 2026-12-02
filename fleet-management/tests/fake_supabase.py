@@ -273,6 +273,36 @@ class RPC:
             keep = [r for r in rows if _dt(r["created_at"]) >= cut]
             self.db.tables["trip_events"] = keep
             return Result(len(rows) - len(keep))
+        if self.name == "route_save_points":  # migration 058: atomic in-place save of stops + waypoints
+            import uuid
+            rid = self.params["p_route_id"]
+            stops, wps = self.params.get("p_stops") or [], self.params.get("p_waypoints") or []
+            rs = self.db.tables.setdefault("route_stops", [])
+            rw = self.db.tables.setdefault("route_waypoints", [])
+            known_s = {r["id"] for r in rs if r.get("route_id") == rid}
+            known_w = {r["id"] for r in rw if r.get("route_id") == rid}
+            kept = [x["id"] for x in stops if x.get("id") and (x["id"] in known_s or x["id"] in known_w)]
+            to_stop = [i for i in kept if i in known_w]
+            old = {r["id"]: r for r in rs if r.get("route_id") == rid}
+            rows = []
+            for x in stops:
+                sid = x["id"] if x.get("id") in kept else str(uuid.uuid4())
+                rows.append({**old.get(sid, {}), "id": sid, "route_id": rid, "name": x.get("name"),
+                             "stop_order": int(x["stop_order"]), "lat": float(x["lat"]), "lng": float(x["lng"]),
+                             "dwell_minutes": int(x.get("dwell_minutes") or 0), "arrival_time": x.get("arrival_time") or None})
+            self.db.tables["route_stops"] = [r for r in rs if r.get("route_id") != rid] + rows
+            self.db.tables["route_waypoints"] = [r for r in rw if r.get("route_id") != rid]
+            to_wp = []
+            for w in wps:
+                wid = w.get("id")
+                if not wid or not (wid in known_s or wid in known_w) or wid in kept:
+                    wid = str(uuid.uuid4())
+                elif wid in known_s:
+                    to_wp.append(wid)
+                self.db.tables["route_waypoints"].append(
+                    {"id": wid, "route_id": rid, **{k: w.get(k) for k in ("after_stop_order", "seq", "lat", "lng", "name",
+                                                                          "stop_dwell_minutes", "stop_arrival_time")}})
+            return Result({"stop_to_waypoint": to_wp, "waypoint_to_stop": to_stop})
         raise APIError(f"unknown rpc {self.name}")
 
 

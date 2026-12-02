@@ -98,6 +98,28 @@ LOG_EVENT_CATALOG += [
      "help_ar": "يُسجَّل عندما يمر هذا الوقت على موعد بدء رحلة مجدولة دون أن تبدأ اليوم. مرة واحدة لكل رحلة في اليوم."},
 ]
 
+# ── Stop schedules (schedule.py; alerts Task 3) ──
+LOG_EVENT_CATALOG += [
+    {"type": "running_late", "label": "Bus running late", "label_ar": "الحافلة متأخرة عن الجدول", "unit": None,
+     "threshold_kind": None, "default_enabled": True, "default_threshold": None,
+     "notifiable": True, "default_notify": True,
+     "modules": ["school", "university"],
+     "help": "A warning BEFORE riders are late: the expected delay at the next stop (live estimate), growing from stop to stop. One event per late stretch of the trip.",
+     "help_ar": "تنبيه مبكر قبل أن يتأخر الركاب فعلًا: التأخير المتوقع عند المحطة التالية (حسب التقدير المباشر)، ويكبر من محطة إلى محطة. حدث واحد لكل فترة تأخير في الرحلة."},
+    {"type": "stop_arrival", "label": "Arrival at a stop (early / on time / late)", "label_ar": "الوصول إلى المحطة (مبكر / في الموعد / متأخر)",
+     "unit": None, "threshold_kind": None, "default_enabled": True, "default_threshold": None,
+     "notifiable": True, "default_notify": True,
+     "modules": ["school", "university"],
+     "help": "Recorded at every stop that has a scheduled time: when the bus arrived and how many minutes early or late. A late arrival does not ring again when the 'running late' warning already rang.",
+     "help_ar": "يُسجَّل عند كل محطة لها موعد: متى وصلت الحافلة وكم دقيقة قبل الموعد أو بعده. الوصول المتأخر لا يرن مرة ثانية إذا رنّ تنبيه «الحافلة متأخرة عن الجدول»."},
+    {"type": "stop_departure", "label": "Left a stop before its time", "label_ar": "مغادرة المحطة قبل موعدها",
+     "unit": None, "threshold_kind": None, "default_enabled": True, "default_threshold": None,
+     "notifiable": True, "default_notify": True,
+     "modules": ["school", "university"],
+     "help": "Recorded when the bus leaves (or drives past) a stop before the time riders were given — someone who comes on time finds no bus. The first stop is always recorded with its departure (early / on time / late).",
+     "help_ar": "يُسجَّل عندما تغادر الحافلة محطة (أو تمر بها) قبل الموعد المعطى للركاب، فمن يأتي في الموعد لا يجد الحافلة. ونقطة البداية تُسجَّل دائمًا بموعد مغادرتها (مبكر / في الموعد / متأخر)."},
+]
+
 CATALOG_BY_TYPE = {e["type"]: e for e in LOG_EVENT_CATALOG}
 
 

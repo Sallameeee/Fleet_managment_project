@@ -119,6 +119,8 @@ def _apply_visits(trip: dict, visits: list) -> int:
                "arrival_time": arrival or datetime.now(timezone.utc).isoformat(), "departure_time": departure,
                "planned_dwell_seconds": (st.get("dwell_minutes") or 0) * 60, "actual_dwell_seconds": dwell,
                "status": v["status"], "closest_m": v.get("closest_m"), "decided_by": "server"}
+        if st.get("name") and lifecycle.has_col("stop_visits", "stop_name"):
+            row["stop_name"] = st["name"]  # history keeps the name even if the stop is later removed
         try:
             supabase.table("stop_visits").upsert(row, on_conflict="trip_id,stop_id").execute()
             written += 1
@@ -359,6 +361,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                         except Exception as exc:
                             log.warning("wrong-way alert %s failed: %s", trip.get("id"), str(exc)[:160])
                 summ = {**sp.summary(state, stops, cfg, route), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+                eta = None
                 try:
                     import eta_runtime
                     eta = eta_runtime.on_progress(trip, state, stops, route, cfg, decisions)
@@ -366,6 +369,9 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                         summ["eta"] = eta
                 except Exception as exc:
                     log.warning("eta update %s failed: %s", trip.get("id"), str(exc)[:200])
+                # Task 3: arrival / departure vs the trip's schedule + "running late".
+                import schedule
+                schedule.on_progress(trip, state, stops, decisions, summ, eta, route)
                 return summ
         trip_events.emit(trip, "progress_conflict", "stop progress not updated: concurrent updates kept winning",
                          {"fixes": len(fixes)})
@@ -390,6 +396,19 @@ def finalize(trip: dict, at: datetime) -> None:
             if _save_state(trip["id"], state, version):
                 _apply_visits(trip, [d for d in decisions if d["type"] == "visit"])
                 trip_events.write(_events(trip, decisions, cfg))
+                try:  # the stop the trip ended at is judged against the schedule too
+                    import schedule
+                    sched = schedule.for_trip(trip, stops)
+                    if sched:
+                        win = {**schedule.window(trip.get("org_id")), "on": schedule.types_on(trip.get("org_id"))}
+                        by_id = {s["id"]: s for s in stops}
+                        for d in decisions:
+                            if d["type"] == "visit" and d.get("stop_id") in by_id:
+                                schedule._visit_events(trip, sched, by_id[d["stop_id"]], d, win,
+                                                       first=d["stop_id"] == stops[0]["id"],
+                                                       rec=(state.get("stops") or {}).get(d["stop_id"]))
+                except Exception as exc:
+                    log.warning("schedule finalize %s failed: %s", trip.get("id"), str(exc)[:160])
                 return
     except Exception as exc:
         log.warning("progress finalize %s failed: %s", trip.get("id"), str(exc)[:200])

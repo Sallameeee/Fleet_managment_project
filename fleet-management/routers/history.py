@@ -57,6 +57,27 @@ def _derive_school_log(trip: dict, visits: list) -> dict:
     return {"session": "afternoon", "pickup_time": started, "school_arrival_time": None, "home_arrival_time": last or ended}
 
 
+def _waypoint_ids(stop_ids: list) -> set:
+    """Ids among `stop_ids` that are now pass-through points (migration 058)."""
+    if not stop_ids:
+        return set()
+    try:
+        return {r["id"] for r in supabase.table("route_waypoints").select("id").in_("id", list(stop_ids)).execute().data or []}
+    except Exception:
+        return set()
+
+
+def _saved_stop_names(trip_ids: list) -> dict:
+    """(trip_id, stop_id) -> the stop name stored with the visit (migration 058)."""
+    if not trip_ids or not lifecycle.has_col("stop_visits", "stop_name"):
+        return {}
+    try:
+        rows = supabase.table("stop_visits").select("trip_id, stop_id, stop_name").in_("trip_id", list(trip_ids)).execute().data or []
+        return {(r["trip_id"], r["stop_id"]): r.get("stop_name") for r in rows if r.get("stop_name")}
+    except Exception:
+        return {}
+
+
 @router.get("")
 def get_history(
     current_user: dict = Depends(require_permission("view_tracking")),
@@ -178,11 +199,18 @@ def get_history(
                 r["id"]: r["name"]
                 for r in supabase.table("route_stops").select("id, name").in_("id", sv_stop_ids).execute().data
             }
+        # A point that is now a pass-through point (route_waypoints) is not a
+        # stop: its old visit rows are kept in the database but not reported.
+        # A removed stop keeps the name it had (stop_visits.stop_name).
+        now_wp = _waypoint_ids(sv_stop_ids)
+        saved_names = _saved_stop_names(trip_ids)
         for v in sv_rows:
+            if v.get("stop_id") in now_wp:
+                continue
             visits_by_trip[v["trip_id"]].append(
                 {
                     "stop_id": v.get("stop_id"),
-                    "stop_name": sv_names.get(v.get("stop_id")),
+                    "stop_name": sv_names.get(v.get("stop_id")) or saved_names.get((v["trip_id"], v.get("stop_id"))),
                     "stop_order": v.get("stop_order"),
                     "arrival_time": v.get("arrival_time"),
                     "departure_time": v.get("departure_time"),

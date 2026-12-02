@@ -81,6 +81,10 @@ TYPES: dict = {
     "stop_missed": {"kind": "instant", "value": "speed", "unit": "km/h"},
     "trip_started": {"kind": "instant", "value": None, "unit": None, "fixed": "green"},
     "trip_ended": {"kind": "instant", "value": None, "unit": None},
+    # Task 3 — stop schedules (schedule.py). value = minutes vs the trip's schedule.
+    "stop_arrival": {"kind": "instant", "value": "minutes", "unit": "min", "quiet_if": "running_late"},
+    "stop_departure": {"kind": "instant", "value": "minutes", "unit": "min"},
+    "running_late": {"kind": "episode", "value": "minutes", "unit": "min"},
 }
 # connection_restored is never an event of its own: it is the END of connection_lost.
 
@@ -95,6 +99,12 @@ DEFAULT_RULES: dict = {
     "wrong_way": {"yellow": {"value": 0, "minutes": None}, "red": {"value": 1000, "minutes": 5}},
     "short_stop": {"yellow": {"value": 50, "minutes": None}, "red": {"value": None, "minutes": None}},
     "stop_missed": {"yellow": {"value": 0, "minutes": None}, "red": {"value": None, "minutes": None}},
+    # Arrival: minutes LATE (an early arrival is never a problem by itself).
+    "stop_arrival": {"yellow": {"value": 10, "minutes": None}, "red": {"value": 20, "minutes": None}},
+    # Departure: minutes EARLY — leaving before the time riders were given strands them.
+    "stop_departure": {"yellow": {"value": 1, "minutes": None}, "red": {"value": 3, "minutes": None}},
+    # Running late: the EXPECTED delay at the next stop — warns before riders are late.
+    "running_late": {"yellow": {"value": 10, "minutes": None}, "red": {"value": 20, "minutes": None}},
 }
 RULE_BOUNDS: dict = {  # (min, max) for value / minutes, per type
     "speeding": {"value": (1, 200), "minutes": (1, 120)},
@@ -106,6 +116,9 @@ RULE_BOUNDS: dict = {  # (min, max) for value / minutes, per type
     "wrong_way": {"value": (0, 50000), "minutes": (1, 240)},
     "short_stop": {"value": (1, 100)},
     "stop_missed": {"value": (0, 200)},
+    "stop_arrival": {"value": (1, 240)},
+    "stop_departure": {"value": (1, 120)},
+    "running_late": {"value": (1, 240)},
 }
 # Settings page: plain words, Arabic first (what the two numbers of a level mean).
 RULE_WORDS: dict = {
@@ -118,6 +131,9 @@ RULE_WORDS: dict = {
     "wrong_way": {"value": ("metres the wrong way", "مترًا عكس الاتجاه"), "minutes": ("minutes the wrong way", "دقائق عكس الاتجاه")},
     "short_stop": {"value": ("% of the waiting time skipped", "٪ من مدة الانتظار لم تُنتظر")},
     "stop_missed": {"value": ("km/h or faster when passing the stop", "كم/س أو أكثر عند المرور بالمحطة")},
+    "running_late": {"value": ("minutes behind the schedule (expected at the next stop)", "دقائق تأخير متوقعة عند المحطة التالية")},
+    "stop_arrival": {"value": ("minutes late at the stop", "دقائق تأخير عند الوصول إلى المحطة")},
+    "stop_departure": {"value": ("minutes before the scheduled time", "دقائق قبل الموعد")},
 }
 TIME_DRIVEN = {"connection_lost", "gps_lost", "trip_not_started"}  # grow with the clock while ongoing
 END_REASON_LEVEL = {"app_closed": "yellow", "device_power": "yellow", "uncertain": "yellow"}  # others green
@@ -455,6 +471,17 @@ def _notify(ev: dict, now: datetime) -> dict:
             return {"notified_at": _iso(now), "notify_sound": False, "notify_count": int(ev.get("notify_count") or 0) + 1}
     except Exception:
         pass
+    quiet = TYPES.get(ev.get("type"), {}).get("quiet_if")
+    if quiet and ev.get("trip_id"):
+        # A late ARRIVAL does not ring again when the trip's "running late"
+        # warning already rang red: the admin already knows the bus is late.
+        try:
+            for r in supabase.table(TABLE).select("id, notify_sound").eq("trip_id", ev["trip_id"]).eq("type", quiet)                     .eq("severity", "red").execute().data or []:
+                if r.get("notify_sound"):
+                    grouped = True
+                    break
+        except Exception:
+            pass
     try:
         q = supabase.table(TABLE).select("id, notified_at, notify_sound").eq("org_id", ev["org_id"]).eq("type", ev["type"])
         q = q.eq("trip_id", ev["trip_id"]) if ev.get("trip_id") else q.eq("driver_id", ev.get("driver_id"))
@@ -833,6 +860,13 @@ def on_log_point(trip: dict, type_: str, *, occurred_at: datetime, lat=None, lng
         log.warning("on_log_point %s/%s failed: %s", trip.get("id"), type_, str(exc)[:160])
 
 
+def update_instant_metrics(r: dict, metrics: dict) -> None:
+    """Store new metrics on an existing event row (no re-judging)."""
+    if r.get("id"):
+        _update(r["id"], {"metrics": metrics})
+        r["metrics"] = metrics
+
+
 def update_instant(trip_id: str, type_: str, fields: dict) -> None:
     for r in _select(trip_id=trip_id, type=type_):
         _update(r["id"], fields)
@@ -968,6 +1002,10 @@ def _close(trip: dict, r: dict, at: datetime, *, reason: str) -> None:
             en, ar = tx.long_stop((end - s).total_seconds(), m.get("near_m"), False)
         elif t == "wrong_way":
             en, ar = tx.wrong_way(m.get("route_name"), s, end, m.get("back_m"), False)
+        elif t == "running_late":
+            pk = r.get("peak_value")
+            en, ar = tx.running_late(float(pk or 0) * 60.0, None, None, None, ongoing=False, start=s, end=end,
+                                     peak_s=float(pk or 0) * 60.0, peak_name=m.get("peak_stop_name"))
     m["closed_by"] = reason
     record(trip, t, start=s, end=end, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
            end_lat=r.get("end_lat"), end_lng=r.get("end_lng"), limit_value=r.get("limit_value"),
@@ -1091,6 +1129,15 @@ def sweep(now: Optional[datetime] = None, only_trip_ids: Optional[set] = None) -
                     _close(trip, r, last, reason="no_longer_seen")
                     out["closed"] += 1
                 continue
+            elif t == "running_late":
+                # Still late while no fix arrives: the delay grows with the clock
+                # (schedule.py re-judges it; never closed for missing fixes).
+                try:
+                    import schedule as sched
+                    res = sched.sweep_running_late(trip, r, now)
+                except Exception as exc:
+                    log.warning("running_late sweep %s failed: %s", r.get("id"), str(exc)[:160])
+                    res = None
             else:  # speeding / off_route / long_stop: fed by fixes; closed when the fixes stop
                 last = _dt(r.get("last_seen_at")) or s
                 if (now - last).total_seconds() >= STALE_S:

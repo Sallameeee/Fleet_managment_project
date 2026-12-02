@@ -181,6 +181,86 @@ def wrong_way(route: Optional[str], start: datetime, end: Optional[datetime], ba
             f"سارت الحافلة عكس اتجاه {r_ar} من {t_ar(start)} إلى {t_ar(end)}{far_ar}")
 
 
+# ── stop schedules (alerts Task 3, schedule.py) ─────────────────────────────
+def _by_ar(m: int) -> str:
+    """'بدقيقة واحدة' / 'بدقيقتين' / 'بـ٤ دقائق'."""
+    if m == 1:
+        return "بدقيقة واحدة"
+    if m == 2:
+        return "بدقيقتين"
+    return "بـ" + ar_minutes(str(m))
+
+
+def _vs(status: str, delta_s: float, *, verb_ar: str = "") -> tuple[str, str]:
+    """('12 min late', 'متأخرة ١٢ دقيقة') / ('4 min early', 'قبل موعدها بـ٤ دقائق') / ('on time', 'في الموعد')."""
+    m = int(round(abs(delta_s) / 60.0))
+    if status == "late":
+        return f"{m} min late", f"متأخرة {ar_minutes(str(m))}"
+    if status == "early":
+        return f"{m} min early", f"قبل موعدها {_by_ar(m)}"
+    return "on time", "في الموعد"
+
+
+def stop_arrival(name: str, arrived: datetime, planned: datetime, delta_s: float, status: str,
+                 departed: Optional[datetime] = None) -> tuple[str, str]:
+    """'Arrived at X 12 min late: 8:52 AM (scheduled 8:40 AM), left 8:56 AM'."""
+    v_en, v_ar = _vs(status, delta_s)
+    en = f"Arrived at {name} {v_en}: {t_en(arrived)} (scheduled {t_en(planned)})"
+    ar = f"وصلت الحافلة إلى «{name}» {v_ar}: {t_ar(arrived)} (الموعد {t_ar(planned)})"
+    if departed is not None:
+        en += f", left {t_en(departed)}"
+        ar += f"، وغادرت {t_ar(departed)}"
+    return en, ar
+
+
+def stop_departure(name: str, departed: datetime, planned: datetime, delta_s: float, status: str, *,
+                   first: bool = False, passed: bool = False) -> tuple[str, str]:
+    """Departure vs the scheduled time. delta_s > 0 = left EARLY (before the time
+    riders were given), < 0 = late. A first stop says so; a stop driven past
+    without stopping says that too."""
+    m = int(round(abs(delta_s) / 60.0))
+    if status == "early":
+        v_en, v_ar = f"{m} min before its time", f"قبل موعدها {_by_ar(m)}"
+    elif status == "late":
+        v_en, v_ar = f"{m} min late", f"متأخرة {ar_minutes(str(m))}"
+    else:
+        v_en, v_ar = "on time", "في الموعد"
+    where_en = f"{name} (the start)" if first else name
+    where_ar = f"«{name}» (نقطة البداية)" if first else f"«{name}»"
+    if passed:
+        en = f"Drove past {where_en} without stopping, {v_en}: {t_en(departed)} (scheduled {t_en(planned)})"
+        ar = f"مرّت الحافلة بـ{where_ar} دون توقف {v_ar}: {t_ar(departed)} (الموعد {t_ar(planned)})"
+    else:
+        en = f"Left {where_en} {v_en}: {t_en(departed)} (scheduled {t_en(planned)})"
+        ar = f"غادرت الحافلة {where_ar} {v_ar}: {t_ar(departed)} (الموعد {t_ar(planned)})"
+    if status == "early" and not first:
+        en += " — a rider who came on time could have missed the bus"
+        ar += " — قد يفوت الحافلةَ من جاء في الموعد"
+    return en, ar
+
+
+def running_late(late_s: float, name: Optional[str], expected: Optional[datetime], planned: Optional[datetime], *,
+                 ongoing: bool, start: Optional[datetime] = None, end: Optional[datetime] = None,
+                 peak_s: Optional[float] = None, peak_name: Optional[str] = None) -> tuple[str, str]:
+    """Ongoing: 'Running 14 min late so far: expected at X 9:52 AM instead of 9:38 AM'.
+    Ended:   'Ran behind the schedule 8:10 AM–9:40 AM, up to 26 min late (at X)'."""
+    if ongoing:
+        m = int(round(max(0.0, late_s) / 60.0))
+        en = f"Running {m} min late so far"
+        ar = f"الحافلة متأخرة عن الجدول {ar_minutes(str(m))} حتى الآن"
+        if name and expected and planned:
+            en += f": expected at {name} {t_en(expected)} instead of {t_en(planned)}"
+            ar += f": يُتوقع وصولها إلى «{name}» {t_ar(expected)} بدل {t_ar(planned)}"
+        return en, ar
+    pk = int(round(max(0.0, peak_s if peak_s is not None else late_s) / 60.0))
+    en = f"Ran behind the schedule {t_en(start)}–{t_en(end)}, up to {pk} min late"
+    ar = f"تأخرت الحافلة عن الجدول من {t_ar(start)} إلى {t_ar(end)}، وأقصى تأخير {ar_minutes(str(pk))}"
+    if peak_name:
+        en += f" (at {peak_name})"
+        ar += f" (عند «{peak_name}»)"
+    return en, ar
+
+
 # What the levels mean, for escalation lines and the detail view.
 LEVEL_WORD = {"green": ("normal", "عادي"), "yellow": ("needs attention", "يحتاج انتباهًا"), "red": ("urgent", "عاجل")}
 
@@ -203,10 +283,15 @@ def escalation_line(type_: str, level: str, by: str, value, unit: str, minutes) 
         what_en, what_ar = en_distance(float(value)), ar_distance(float(value))
     elif unit == "km/h":
         what_en, what_ar = f"{v} km/h", f"{ar_num(v)} كم/س"
+    elif unit == "min":
+        early = type_ == "stop_departure"
+        what_en = f"{v} min {'early' if early else 'late'}"
+        what_ar = f"{ar_minutes(str(v))} {'قبل الموعد' if early else 'تأخير'}"
     else:
         what_en, what_ar = str(v), ar_num(v)
     return (f"{lead_en}: {what_en}", f"{lead_ar}: {what_ar}")
 
 
 __all__ = ["t_en", "t_ar", "span_en", "span_ar", "speeding", "off_route", "long_stop", "connection_lost", "offline",
-           "gps_lost", "trip_not_started", "wrong_way", "escalation_line", "en_duration"]
+           "gps_lost", "trip_not_started", "wrong_way", "escalation_line", "en_duration",
+           "stop_arrival", "stop_departure", "running_late"]

@@ -112,6 +112,9 @@ TYPE_LABELS: dict = {
     "gps_lost": ("Location stopped (app running)", "توقف إرسال الموقع والتطبيق يعمل"),
     "trip_not_started": ("Trip not started on time", "تأخر بدء الرحلة"),
     "wrong_way": ("Wrong direction on the route", "السير عكس اتجاه المسار"),
+    "stop_arrival": ("Arrival at a stop", "الوصول إلى المحطة"),
+    "stop_departure": ("Left a stop before its time", "مغادرة المحطة قبل موعدها"),
+    "running_late": ("Bus running late", "الحافلة متأخرة عن الجدول"),
 }
 
 

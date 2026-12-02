@@ -188,7 +188,13 @@ def _severity_view(org_id: str, module: str) -> dict:
             "default_yellow": event_engine.DEFAULT_RULES[t]["yellow"], "default_red": event_engine.DEFAULT_RULES[t]["red"],
             "explicit": t in saved,
         })
-    return {"policy_enabled": event_engine.policy_enabled(), "types": types}
+    import schedule as sched
+    win = sched.window(org_id)
+    return {"policy_enabled": event_engine.policy_enabled(), "types": types,
+            # Task 3: when a bus counts as early / on time / late (labels only).
+            "schedule": {"early_min": win["early_min"], "late_min": win["late_min"],
+                         "default_early_min": sched.EARLY_MIN, "default_late_min": sched.LATE_MIN,
+                         "bounds": sched.WINDOW_BOUNDS}}
 
 
 @router.get("/severity")
@@ -211,6 +217,15 @@ def patch_severity(body: Dict[str, object], current_user: dict = Depends(require
     current = ls.get("severity") if isinstance(ls.get("severity"), dict) else {}
     body = dict(body or {})
     reset = body.pop("reset", None) or []
+    win = body.pop("schedule", None)
+    if win is not None:
+        import schedule as sched
+        try:
+            ls["schedule"] = {**(ls.get("schedule") if isinstance(ls.get("schedule"), dict) else {}),
+                              **sched.validate_window(win if isinstance(win, dict) else {})}
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        sched.forget_window(org_id)
     allowed = _severity_types(module)
     for t in list(body) + list(reset):
         if t not in allowed:

@@ -11,6 +11,7 @@ Gating split:
   * list (GET)   -> manager view, require_permission("manage_trips"), org-scoped.
 """
 
+import logging
 import math
 from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional, Union
@@ -36,6 +37,8 @@ from log_settings_logic import effective_log_settings
 from auth import require_permission, require_role
 from capacity_logic import effective_roster, org_module
 from database import is_transient, retry_transient, supabase
+
+log = logging.getLogger("trips")
 
 router = APIRouter(prefix="/trips", tags=["trips"])
 
@@ -1627,7 +1630,20 @@ def trip_route_stops(
         .execute()
         .data
     )
-    return {"trip_id": trip_id, "route_id": trip["route_id"], "stops": stops}
+    out = {"trip_id": trip_id, "route_id": trip["route_id"], "stops": stops}
+    # Task 3: this trip's planned time per stop (the route's times shifted to the
+    # trip's own start; the first stop's time is when the bus leaves it). Older
+    # apps ignore the extra fields. Waypoints are never in this list.
+    try:
+        import schedule
+        times = schedule.stop_times(trip, stops)
+        if times:
+            for s_ in stops:
+                s_["scheduled_at"] = times.get(s_["id"])
+            out["schedule"] = {**schedule.window(trip.get("org_id")), "first_is_departure": True}
+    except Exception as exc:
+        log.warning("route-stops schedule %s failed: %s", trip_id, str(exc)[:160])
+    return out
 
 
 def _route_rows(route_ids: list) -> list:
@@ -1789,6 +1805,7 @@ def my_schedule(
 @router.get("/route-map/{route_id}")
 def route_map(
     route_id: str,
+    assignment_id: Optional[str] = Query(None, description="Shift the planned stop times to this assignment's start."),
     current_user: dict = Depends(require_role("driver")),
 ):
     """Route polyline geometry + ordered stops for the driver's in-app map.
@@ -1812,13 +1829,13 @@ def route_map(
     r = route[0]
     stops = (
         supabase.table("route_stops")
-        .select("id, name, lat, lng, stop_order")
+        .select("id, name, lat, lng, stop_order, dwell_minutes, arrival_time")
         .eq("route_id", route_id)
         .order("stop_order", desc=False)
         .execute()
         .data
     )
-    return {
+    out = {
         "route_id": r["id"],
         "name": r.get("name"),
         "color": r.get("color"),
@@ -1828,6 +1845,27 @@ def route_map(
         "est_minutes": r.get("est_minutes"),
         "stops": stops,
     }
+    # Task 3: the planned time of every stop for the driver's run (shifted to the
+    # assignment's start when given). Older apps ignore it.
+    try:
+        import schedule
+        if schedule.enabled():
+            a = None
+            if assignment_id:
+                rows = (supabase.table("assignments").select("id, trip_date, start_time").eq("id", assignment_id)
+                        .eq("org_id", org_id).eq("route_id", route_id).limit(1).execute().data)
+                a = rows[0] if rows else None
+            full = supabase.table("routes").select("start_time").eq("id", route_id).limit(1).execute().data
+            times = schedule.preview({"start_time": (full[0] if full else {}).get("start_time"), "updated_at": r.get("updated_at")},
+                                     stops, a)
+            if times:
+                out["start_time"] = (full[0] if full else {}).get("start_time")
+                for s_ in stops:
+                    s_["scheduled_at"] = times.get(s_["id"])
+                out["schedule"] = {**schedule.window(org_id), "first_is_departure": True}
+    except Exception as exc:
+        log.warning("route-map schedule %s failed: %s", route_id, str(exc)[:160])
+    return out
 
 
 @router.get("/route-version/{route_id}")
@@ -2092,7 +2130,7 @@ def record_stop_visit(
 
     st = (
         supabase.table("route_stops")
-        .select("id, stop_order, dwell_minutes")
+        .select("id, stop_order, dwell_minutes, name")
         .eq("id", body.stop_id)
         .eq("route_id", trip["route_id"])  # the stop must belong to THIS route
         .limit(1)
@@ -2150,6 +2188,8 @@ def record_stop_visit(
         "actual_dwell_seconds": actual,
         "status": status_new,
     }
+    if stop.get("name") and lifecycle.has_col("stop_visits", "stop_name"):
+        payload["stop_name"] = stop["name"]
     if lifecycle.has_col("stop_visits", "closest_m"):
         payload["decided_by"] = "app"
         if body.closest_m is not None:
@@ -2217,8 +2257,22 @@ def list_stop_visits(
             r["id"]: r["name"]
             for r in supabase.table("route_stops").select("id, name").in_("id", list(stop_ids)).execute().data
         }
+    # Points that are now pass-through points are not stops (rows kept, not reported);
+    # a removed stop keeps the name stored with its visit.
+    try:
+        now_wp = {r["id"] for r in supabase.table("route_waypoints").select("id").in_("id", list(stop_ids)).execute().data or []} if stop_ids else set()
+    except Exception:
+        now_wp = set()
+    saved = {}
+    if lifecycle.has_col("stop_visits", "stop_name"):
+        try:
+            saved = {r["stop_id"]: r.get("stop_name") for r in supabase.table("stop_visits").select("stop_id, stop_name")
+                     .eq("trip_id", trip_id).execute().data or []}
+        except Exception:
+            saved = {}
+    visits = [v for v in visits if v.get("stop_id") not in now_wp]
     for v in visits:
-        v["stop_name"] = names.get(v["stop_id"])
+        v["stop_name"] = names.get(v["stop_id"]) or saved.get(v["stop_id"])
     return {"count": len(visits), "trip_id": trip_id, "stop_visits": visits}
 
 
