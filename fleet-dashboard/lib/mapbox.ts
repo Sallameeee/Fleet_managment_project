@@ -193,6 +193,28 @@ export interface DirectionsResult {
   spurs?: RouteSpur[];
   /** metres of out-and-back loops removed at stops (see trimStopLoops) */
   loops_removed_m?: number;
+  /** distance (m) / duration (s) of each consecutive pair of points */
+  legs?: { distance: number; duration: number }[];
+  /** points the line makes a LONG detour to reach (a pin on a side road next to
+   * the main road): index in the points list + the extra metres */
+  detours?: { point: number; extra_m: number }[];
+}
+
+/** A leg is a detour when the road distance is far beyond the straight line. */
+function findDetours(pts: [number, number][], legs: { distance: number }[]): { point: number; extra_m: number }[] {
+  if (legs.length !== pts.length - 1) return [];
+  const bad = legs.map((l, i) => {
+    const straight = hav(pts[i], pts[i + 1]);
+    return l.distance > Math.max(straight * 2.5, straight + 3000) ? l.distance - straight * 1.4 : 0;
+  });
+  const out: { point: number; extra_m: number }[] = [];
+  for (let j = 1; j < pts.length - 1; j++) {
+    if (bad[j - 1] > 0 && bad[j] > 0) out.push({ point: j, extra_m: Math.round(bad[j - 1] + bad[j]) });
+  }
+  bad.forEach((b, i) => {
+    if (b > 0 && !out.some((o) => o.point === i || o.point === i + 1)) out.push({ point: i + 1, extra_m: Math.round(b) });
+  });
+  return out;
 }
 
 function hav(a: [number, number], b: [number, number]): number {
@@ -282,39 +304,119 @@ export function trimStopLoops(coords: [number, number][], stops: [number, number
   return { coords: cur, removed_m: removed, spurs: [] };
 }
 
-/**
- * Driving directions through the given waypoints, following streets.
- * `stopIdx` = which waypoints are STOPS (the rest are shaping points). Loops the
- * line makes to touch a stop are removed when the through line still passes the
- * stop (trimStopLoops); the ones that cannot be removed safely come back as
- * `spurs` so the editor can tell the admin exactly which stop to fix.
- */
-export async function getDirections(coords: LngLat[], stopIdx?: number[]): Promise<DirectionsResult | null> {
-  if (coords.length < 2 || !hasMapboxToken()) return null;
-  const pts = coords.map((c) => [c[0], c[1]] as [number, number]);
-  const stopPts = (stopIdx ?? pts.map((_, i) => i)).map((i) => pts[i]);
-  const path = pts.map((c) => `${c[0]},${c[1]}`).join(";");
-  const url =
-    `https://api.mapbox.com/directions/v5/mapbox/driving/${path}` +
-    `?geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`;
-  try {
+/** Mapbox Directions accepts at most 25 coordinates per request. */
+const MAX_COORDS = 25;
+
+/** Split a coordinate list into requests of <= 25 that share their boundary point. */
+function chunks(pts: [number, number][]): [number, number][][] {
+  if (pts.length <= MAX_COORDS) return [pts];
+  const out: [number, number][][] = [];
+  let i = 0;
+  while (i < pts.length - 1) {
+    const part = pts.slice(i, i + MAX_COORDS);
+    out.push(part);
+    i += part.length - 1;
+  }
+  return out;
+}
+
+interface RawRoute {
+  coords: [number, number][];
+  distance: number;
+  duration: number;
+  legs: { distance: number; duration: number }[];
+}
+
+async function directionsRaw(pts: [number, number][], profile: "driving" | "driving-traffic", extra = "", overview = true): Promise<RawRoute | null> {
+  const parts = chunks(pts);
+  const out: RawRoute = { coords: [], distance: 0, duration: 0, legs: [] };
+  for (const part of parts) {
+    const path = part.map((c) => `${c[0]},${c[1]}`).join(";");
+    const url =
+      `https://api.mapbox.com/directions/v5/mapbox/${profile}/${path}` +
+      `?geometries=geojson&overview=${overview ? "full" : "false"}${extra}&access_token=${MAPBOX_TOKEN}`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
     const route = data.routes?.[0];
     if (!route) return null;
-    const line = route.geometry.coordinates as [number, number][];
-    const trimmed = trimStopLoops(line, stopPts);
-    const km = Math.max(0, route.distance - trimmed.removed_m) / 1000;
-    const minutes = route.distance > 0 ? (route.duration / 60) * (km * 1000 / route.distance) : route.duration / 60;
+    if (overview) {
+      const line = route.geometry.coordinates as [number, number][];
+      out.coords = out.coords.length ? out.coords.concat(line.slice(1)) : line;
+    }
+    out.distance += route.distance;
+    out.duration += route.duration;
+    for (const l of route.legs ?? []) out.legs.push({ distance: l.distance, duration: l.duration });
+  }
+  return out;
+}
+
+/**
+ * Driving directions through ALL the route's points in order (stops and
+ * pass-through points), following streets; more than 25 points are routed in
+ * several requests. Loops the line makes to touch a point are removed when the
+ * through line still passes it (trimStopLoops); the ones that cannot be removed
+ * come back as `spurs` (index = position in `coords`) so the editor can tell
+ * the admin exactly which point to fix. `legs` = one per consecutive pair.
+ */
+export async function getDirections(coords: LngLat[], _stopIdx?: number[]): Promise<DirectionsResult | null> {
+  if (coords.length < 2 || !hasMapboxToken()) return null;
+  const pts = coords.map((c) => [c[0], c[1]] as [number, number]);
+  try {
+    const raw = await directionsRaw(pts, "driving");
+    if (!raw) return null;
+    const trimmed = trimStopLoops(raw.coords, pts);
+    const km = Math.max(0, raw.distance - trimmed.removed_m) / 1000;
+    const minutes = raw.distance > 0 ? (raw.duration / 60) * (km * 1000 / raw.distance) : raw.duration / 60;
     return {
       geometry: { type: "LineString", coordinates: trimmed.coords },
       km: Math.round(km * 100) / 100,
       minutes: Math.round(minutes),
       spurs: trimmed.spurs,
       loops_removed_m: trimmed.removed_m,
+      legs: raw.legs,
+      detours: findDetours(pts, raw.legs),
     };
   } catch {
     return null;
   }
+}
+
+/** Next working-day date (Egypt: Friday and Saturday are the weekend) as YYYY-MM-DD, Cairo. */
+function nextWorkday(): string {
+  const now = new Date();
+  for (let add = 1; add <= 7; add++) {
+    const d = new Date(now.getTime() + add * 86400000);
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" }).formatToParts(d);
+    const wd = parts.find((p) => p.type === "weekday")?.value;
+    if (wd === "Fri" || wd === "Sat") continue;
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    return `${y}-${m}-${day}`;
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Travel time of every consecutive pair of points, traffic-aware: Mapbox
+ * driving-traffic with the typical traffic of a working day at `startHM`
+ * (Cairo). Falls back to plain driving times when traffic is unavailable.
+ */
+export async function getLegTimes(coords: LngLat[], startHM?: string): Promise<{ legs: { distance: number; duration: number }[]; traffic: boolean } | null> {
+  if (coords.length < 2 || !hasMapboxToken()) return null;
+  const pts = coords.map((c) => [c[0], c[1]] as [number, number]);
+  try {
+    if (startHM && /^\d{2}:\d{2}$/.test(startHM)) {
+      const t = await directionsRaw(pts, "driving-traffic", `&depart_at=${nextWorkday()}T${startHM}`, false);
+      if (t && t.legs.length === pts.length - 1) return { legs: t.legs, traffic: true };
+    }
+    const t = await directionsRaw(pts, "driving-traffic", "", false);
+    if (t && t.legs.length === pts.length - 1) return { legs: t.legs, traffic: true };
+    const d = await directionsRaw(pts, "driving", "", false);
+    if (d && d.legs.length === pts.length - 1) return { legs: d.legs, traffic: false };
+  } catch {
+    /* fall through */
+  }
+  return null;
 }

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
-import { deleteRoute, getRouteQuality, type ManagerRoute, type RouteQuality } from "@/lib/manager";
+import { deleteRoute, getRouteOnTime, getRouteQuality, type ManagerRoute, type OnTimeReport, type RouteQuality } from "@/lib/manager";
+import { localizeDigits } from "@/lib/time";
 import { getDirections, routeColor, addArrowLayer } from "@/lib/mapbox";
 import { parseHM, fmtDur } from "@/lib/routeTime";
 import { useT } from "@/lib/i18n";
@@ -31,6 +32,17 @@ export default function RouteDetail({
     };
   }, [route.id]);
   const stopIssue = (id?: string) => quality?.issues.find((i) => i.stop_id && i.stop_id === id);
+  // On-time performance of every stop (last 30 days), with the time buses
+  // really arrive where they are consistently early or late (Task 3).
+  const [onTime, setOnTime] = useState<OnTimeReport | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (route.id) getRouteOnTime(route.id, 30).then((r) => live && setOnTime(r));
+    return () => {
+      live = false;
+    };
+  }, [route.id]);
+  const L = (x: string) => localizeDigits(x, lang);
   const color = routeColor(route.color);
 
   const mapRef = useRef<MapboxMap | null>(null);
@@ -286,6 +298,52 @@ export default function RouteDetail({
               );
             })}
           </ol>
+
+          {(route.waypoints?.length ?? 0) > 0 && (
+            <p className="text-[11px] text-slate-500">{L(t("routes.passesVia").replace("{n}", String(route.waypoints?.length ?? 0)))}</p>
+          )}
+
+          {onTime && (
+            <section className="space-y-2 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.onTime.title")}</h3>
+                {onTime.on_time_pct != null && (
+                  <span className={"text-sm font-semibold " + (onTime.on_time_pct >= 80 ? "text-brand-sage" : onTime.on_time_pct >= 60 ? "text-amber-300" : "text-red-300")}>
+                    {L(t("routes.onTime.overall").replace("{pct}", String(Math.round(onTime.on_time_pct))))}
+                  </span>
+                )}
+              </div>
+              {onTime.trips === 0 ? (
+                <p className="text-[11px] text-slate-500">{t("routes.onTime.none")}</p>
+              ) : (
+                <>
+                  <p className="text-[10px] text-slate-500">
+                    {L(t("routes.onTime.sub").replace("{days}", String(onTime.days)).replace("{trips}", String(onTime.trips))
+                      .replace("{early}", String(onTime.window.early_min)).replace("{late}", String(onTime.window.late_min)))}
+                  </p>
+                  <ul className="space-y-1">
+                    {onTime.stops.filter((x) => x.n > 0).map((x) => (
+                      <li key={x.stop_id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                        <span className="min-w-0 flex-1 truncate text-slate-300">{x.name}</span>
+                        <span className="text-slate-400">{L(t("routes.onTime.stopLine").replace("{on}", String(x.on_time)).replace("{n}", String(x.n)))}</span>
+                        {x.median_delta_min != null && Math.abs(x.median_delta_min) >= 1 && (
+                          <span className={x.median_delta_min > 0 ? "text-amber-300" : "text-sky-300"}>
+                            {L(t("routes.onTime.usually").replace("{min}", String(Math.round(Math.abs(x.median_delta_min))))
+                              .replace("{dir}", t(x.median_delta_min > 0 ? "routes.onTime.late" : "routes.onTime.early")))}
+                          </span>
+                        )}
+                        {x.suggest && (
+                          <span title={t("routes.onTime.suggestHint")} className="rounded-full border border-sky-500/40 bg-sky-500/10 px-1.5 text-[10px] text-sky-200">
+                            {L(t("routes.onTime.suggest").replace("{time}", x.suggest))}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          )}
         </aside>
       </div>
 

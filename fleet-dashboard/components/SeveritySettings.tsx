@@ -32,12 +32,15 @@ export default function SeveritySettings() {
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Task 3: when a bus counts as early / on time / late (labels only).
+  const [win, setWin] = useState<{ early: string; late: string }>({ early: "", late: "" });
 
   useEffect(() => {
     getSeveritySettings()
       .then((d) => {
         setData(d);
         setDraft(toDraft(d.types));
+        if (d.schedule) setWin({ early: String(d.schedule.early_min), late: String(d.schedule.late_min) });
       })
       .catch((e) => setError(e instanceof Error ? e.message : t("common.loadFailed")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,9 +67,13 @@ export default function SeveritySettings() {
           Object.fromEntries(ty.measures.map((m) => [m.key, l[m.key]?.trim() === "" || l[m.key] == null ? null : Number(l[m.key])]));
         body[ty.type] = { yellow: level(d.yellow), red: level(d.red) };
       }
+      if (data.schedule && win.early.trim() !== "" && win.late.trim() !== "") {
+        body.schedule = { early_min: Number(win.early), late_min: Number(win.late) };
+      }
       const next = await patchSeveritySettings(body);
       setData(next);
       setDraft(toDraft(next.types));
+      if (next.schedule) setWin({ early: String(next.schedule.early_min), late: String(next.schedule.late_min) });
       toast.success(t("sevset.saved"));
     } catch (e) {
       setError(e instanceof Error ? e.message : t("common.failed"));
@@ -94,6 +101,28 @@ export default function SeveritySettings() {
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">{t("sevset.policyOff")}</div>
       )}
       {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+      {data?.schedule && (
+        <div className="rounded-xl border border-ink-800 px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-medium text-white">{t("sevset.window.title")}</div>
+            <button
+              type="button"
+              onClick={() => data.schedule && setWin({ early: String(data.schedule.default_early_min), late: String(data.schedule.default_late_min) })}
+              className="text-xs text-slate-500 hover:text-white"
+            >
+              {t("sevset.reset")}
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-300">
+            <span>{t("sevset.window.line")}</span>
+            <input type="number" min={0} max={30} value={win.early} onChange={(e) => setWin((w) => ({ ...w, early: e.target.value }))} className={inputCls} />
+            <span className="text-slate-400">{t("sevset.window.early")}</span>
+            <input type="number" min={1} max={60} value={win.late} onChange={(e) => setWin((w) => ({ ...w, late: e.target.value }))} className={inputCls} />
+            <span className="text-slate-400">{t("sevset.window.late")}</span>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">{t("sevset.window.note")}</p>
+        </div>
+      )}
       {data && (
         <div className="divide-y divide-ink-800 rounded-xl border border-ink-800">
           {data.types.map((ty) => {
@@ -106,6 +135,8 @@ export default function SeveritySettings() {
                   <button type="button" onClick={() => defaults(ty)} className="text-xs text-slate-500 hover:text-white">{t("sevset.reset")}</button>
                 </div>
                 {ty.type === "speeding" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.speedNote")}</p>}
+                {ty.type === "running_late" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.scheduleNote")}</p>}
+                {ty.type === "stop_departure" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.departNote")}</p>}
                 {(["yellow", "red"] as const).map((level) => (
                   <div key={level} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-300">
                     <span className={"inline-flex w-full items-center gap-1.5 sm:w-auto " + (level === "red" ? "text-red-300" : "text-amber-300")}>

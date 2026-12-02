@@ -80,9 +80,10 @@ export function alertText(lang: string, type: string | null | undefined, detail:
   return localizeDigits(stripRule(raw), lang);
 }
 
-/** Every alert type the backend can write (alert_type enum), in display order. */
+/** Every event type the backend can write, in display order (the schedule
+ * types — running late, arrival, early departure — are events only). */
 export const ALL_ALERT_TYPES = [
-  "speeding", "off_route", "stop_missed", "short_stop", "long_stop", "wrong_way",
+  "speeding", "off_route", "running_late", "stop_arrival", "stop_departure", "stop_missed", "short_stop", "long_stop", "wrong_way",
   "connection_lost", "connection_restored", "gps_lost", "offline",
   "trip_started", "trip_ended", "trip_not_started",
 ];

@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
-import { createRoute, updateRoute, type ManagerRoute } from "@/lib/manager";
+import { createRoute, getLearnedTimes, updateRoute, type ManagerRoute, type RoutePoint } from "@/lib/manager";
 import {
   reverseGeocode,
   getDirections,
+  getLegTimes,
   type DirectionsResult,
   DEFAULT_ROUTE_COLOR,
   ROUTE_PALETTE,
 } from "@/lib/mapbox";
-import { parseHM, fmtDur } from "@/lib/routeTime";
+import { parseHM } from "@/lib/routeTime";
+import { localizeDigits } from "@/lib/time";
 import {
   googleAutocomplete,
   googlePlaceDetails,
@@ -22,67 +24,100 @@ import { useT } from "@/lib/i18n";
 import MapView, { type MapboxMap } from "@/components/MapView";
 import Button from "@/components/Button";
 
-interface EStop {
-  id: string;
+/** Feature flags (ON unless set to "0"). */
+const WAYPOINTS_ON = process.env.NEXT_PUBLIC_ROUTE_WAYPOINTS !== "0";
+const AUTOFILL_ON = process.env.NEXT_PUBLIC_SCHEDULE_AUTOFILL !== "0";
+
+/**
+ * One point of the route, in order.
+ *  stop      numbered; has a waiting time and a scheduled arrival time
+ *  waypoint  "pass-through point (no stop)": only makes the line follow a road.
+ *            Its stop data (name, arrival, waiting) is kept aside, so switching
+ *            it back to a stop restores everything.
+ */
+interface EPoint {
+  id: string; // local id
+  sid?: string; // server id: keeps the point's identity (and its history) across saves and switches
+  kind: "stop" | "waypoint";
   name: string;
   lng: number;
   lat: number;
   arrival: string; // "HH:MM"
   dwell: number;
+  suggested?: boolean; // arrival filled with a suggestion the admin has not touched yet
 }
-// A shaping point: forces the road path through it for one segment (seg = the
-// stop index it sits after). Not a stop; used only to reroute via Directions.
-interface ShapePoint {
-  id: string;
-  seg: number;
-  lng: number;
-  lat: number;
-}
-
-function segDist(p: [number, number], a: [number, number], b: [number, number]): number {
-  const [px, py] = p, [ax, ay] = a, [bx, by] = b;
-  const dx = bx - ax, dy = by - ay;
-  const len2 = dx * dx + dy * dy || 1e-12;
-  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
-  t = Math.max(0, Math.min(1, t));
-  const cx = ax + t * dx, cy = ay + t * dy;
-  return Math.hypot(px - cx, py - cy);
-}
-function nearestSegment(stops: EStop[], lng: number, lat: number): number {
-  let idx = 0, best = Infinity;
-  for (let i = 0; i < stops.length - 1; i++) {
-    const d = segDist([lng, lat], [stops[i].lng, stops[i].lat], [stops[i + 1].lng, stops[i + 1].lat]);
-    if (d < best) { best = d; idx = i; }
-  }
-  return idx;
-}
-// Directions waypoints = stops in order, with each segment's shaping points
-// interleaved right after the stop that starts the segment.
-function directionCoords(stops: EStop[], shapes: ShapePoint[]): [number, number][] {
-  const out: [number, number][] = [];
-  stops.forEach((s, i) => {
-    out.push([s.lng, s.lat]);
-    shapes.filter((sp) => sp.seg === i).forEach((sp) => out.push([sp.lng, sp.lat]));
-  });
-  return out;
-}
-// Index of each STOP inside directionCoords (shaping points sit between them).
-function stopWaypointIdx(stops: EStop[], shapes: ShapePoint[]): number[] {
-  const out: number[] = [];
-  let n = 0;
-  stops.forEach((_s, i) => {
-    out.push(n);
-    n += 1 + shapes.filter((sp) => sp.seg === i).length;
-  });
-  return out;
-}
-
-let seedCounter = 0;
-const seedId = () => `seed-${++seedCounter}`;
 
 type Menu = { id: string; lng: number; lat: number } | null;
 type LineAdd = { lng: number; lat: number; insertAfter: number } | null;
 type PendingAdd = { lng: number; lat: number } | null;
+type Sugg = { hm: string; source: "traffic" | "road" | "history" };
+type AutofillState = { status: "idle" | "working" | "ready" | "error" | "needStart"; traffic?: boolean; learned?: number };
+
+let seedCounter = 0;
+const seedId = () => `seed-${++seedCounter}`;
+
+function hm(min: number): string {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+function fmtDurL(min: number, lang: string): string {
+  const m = Math.max(0, Math.round(min));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  const txt = lang === "ar" ? (h > 0 ? `${h} س ${r} د` : `${r} د`) : h > 0 ? `${h}h ${r}m` : `${r}m`;
+  return localizeDigits(txt, lang);
+}
+
+/** Index of the point a dragged / clicked line position belongs AFTER (the leg it is on). */
+function legIndexAt(line: [number, number][], pts: EPoint[], lng: number, lat: number): number {
+  if (pts.length < 2) return 0;
+  if (line.length < 2) return 0;
+  const k = Math.cos((lat * Math.PI) / 180);
+  const d2 = (a: [number, number], x: number, y: number) => ((a[0] - x) * k) ** 2 + (a[1] - y) ** 2;
+  let v = 0;
+  let best = Infinity;
+  line.forEach((c, i) => {
+    const d = d2(c, lng, lat);
+    if (d < best) { best = d; v = i; }
+  });
+  const marks: number[] = [];
+  let from = 0;
+  for (const p of pts) {
+    let bi = from;
+    let bd = Infinity;
+    for (let i = from; i < line.length; i++) {
+      const d = d2(line[i], p.lng, p.lat);
+      if (d < bd) { bd = d; bi = i; }
+    }
+    marks.push(bi);
+    from = bi;
+  }
+  let after = 0;
+  for (let i = 0; i < marks.length - 1; i++) if (marks[i] <= v) after = i;
+  return Math.max(0, Math.min(pts.length - 2, after));
+}
+
+function fromRoute(route?: ManagerRoute): EPoint[] {
+  if (!route) return [];
+  const pts: RoutePoint[] =
+    route.points && route.points.length
+      ? route.points
+      : [...route.stops].sort((a, b) => a.stop_order - b.stop_order).map((s) => ({ ...s, kind: "stop" as const }));
+  return pts.map((p) => {
+    const aside = p.kind === "waypoint" ? p.aside ?? {} : {};
+    return {
+      id: seedId(),
+      sid: p.id,
+      kind: p.kind,
+      name: p.name ?? "",
+      lng: p.lng,
+      lat: p.lat,
+      arrival: ((p.kind === "waypoint" ? aside.arrival_time : p.arrival_time) ?? "").slice(0, 5),
+      dwell: (p.kind === "waypoint" ? aside.dwell_minutes : p.dwell_minutes) ?? 4,
+    };
+  });
+}
 
 export default function RouteEditor({
   onClose,
@@ -94,52 +129,27 @@ export default function RouteEditor({
   onSaved: (saved: ManagerRoute) => void;
   route?: ManagerRoute;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const editing = !!route;
-
-  // Start / End labels are derived purely from ORDER (first = start point,
-  // last = end point), so they recompute on every add/remove/drag. Middle
-  // stops are free. Shared by the list rows, the map markers and the name
-  // fallback used at save time.
-  function roleLabel(i: number, n: number): string | null {
-    if (n === 0) return null;
-    if (i === 0) return t("routes.startPoint");
-    if (i === n - 1 && n > 1) return t("routes.endPoint");
-    return null;
-  }
+  const L = (s: string) => localizeDigits(s, lang);
 
   const [name, setName] = useState(route?.name ?? "");
   const [startTime, setStartTime] = useState((route?.start_time ?? "").slice(0, 5));
   const [color, setColor] = useState(route?.color ?? DEFAULT_ROUTE_COLOR);
-  const [stops, setStops] = useState<EStop[]>(
-    route
-      ? [...route.stops]
-          .sort((a, b) => a.stop_order - b.stop_order)
-          .map((s) => ({
-            id: seedId(),
-            name: s.name,
-            lng: s.lng,
-            lat: s.lat,
-            arrival: (s.arrival_time ?? "").slice(0, 5),
-            dwell: s.dwell_minutes ?? 4,
-          }))
-      : [],
-  );
-  const [shapePoints, setShapePoints] = useState<ShapePoint[]>([]);
+  const [points, setPoints] = useState<EPoint[]>(() => fromRoute(route));
   const [dir, setDir] = useState<DirectionsResult | null>(null);
   const [routing, setRouting] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moveId, setMoveId] = useState<string | null>(null);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
 
   const [menu, setMenu] = useState<Menu>(null);
   const [lineAdd, setLineAdd] = useState<LineAdd>(null);
   const [pendingAdd, setPendingAdd] = useState<PendingAdd>(null);
   const [overlayTick, setOverlayTick] = useState(0);
+  const [endsHint, setEndsHint] = useState(false);
 
-  // "+ Add stop" opens a small panel with the place search AND "Pick on the
-  // map". It starts open on a brand-new route so the first action is obvious.
   const [addOpen, setAddOpen] = useState(!route || route.stops.length === 0);
-  // Pick mode: the NEXT map click adds a stop right there (no "+" confirm).
   const [pickMode, setPickMode] = useState(false);
   const pickModeRef = useRef(false);
   pickModeRef.current = pickMode;
@@ -151,17 +161,21 @@ export default function RouteEditor({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ stop: EStop; index: number } | null>(null);
+  const [undo, setUndo] = useState<{ point: EPoint; index: number } | null>(null);
+
+  const [sugg, setSugg] = useState<Record<string, Sugg>>({});
+  const [autofill, setAutofill] = useState<AutofillState>({ status: "idle" });
 
   const mapRef = useRef<MapboxMap | null>(null);
   const [mapReady, setMapReady] = useState(false);
-  const [styleVersion, setStyleVersion] = useState(0); // bumped on base-map style change
+  const [styleVersion, setStyleVersion] = useState(0);
   const markersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
-  const shapeMarkersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
-  const listRefs = useRef<Map<string, HTMLLIElement | null>>(new Map());
+  const listRefs = useRef<Map<string, HTMLElement | null>>(new Map());
   const idRef = useRef(0);
-  const stopsRef = useRef<EStop[]>(stops);
-  stopsRef.current = stops;
+  const pointsRef = useRef<EPoint[]>(points);
+  pointsRef.current = points;
+  const dirRef = useRef<DirectionsResult | null>(dir);
+  dirRef.current = dir;
   const menuRef = useRef<Menu>(menu);
   menuRef.current = menu;
   const lineAddRef = useRef<LineAdd>(lineAdd);
@@ -172,7 +186,25 @@ export default function RouteEditor({
   colorRef.current = color;
   const interactingRef = useRef(false);
   const dragSuppressRef = useRef(false);
-  const newId = () => String(++idRef.current);
+  const lineDragRef = useRef<{ x: number; y: number; lng: number; lat: number; moved: boolean; marker?: mapboxgl.Marker } | null>(null);
+  const newId = () => `p${++idRef.current}`;
+
+  // Stop numbers (waypoints are not counted) and role labels by order of STOPS.
+  const stopNo = useMemo(() => {
+    const m = new Map<string, number>();
+    let n = 0;
+    points.forEach((p) => p.kind === "stop" && m.set(p.id, ++n));
+    return m;
+  }, [points]);
+  const stopCount = stopNo.size;
+  function roleLabel(p: EPoint): string | null {
+    const n = stopNo.get(p.id);
+    if (!n) return null;
+    if (n === 1) return t("routes.startPoint");
+    if (n === stopCount && stopCount > 1) return t("routes.endPoint");
+    return null;
+  }
+  const isEnd = (idx: number) => idx === 0 || idx === points.length - 1;
 
   const closeOverlays = useCallback(() => {
     setMenu(null);
@@ -181,49 +213,109 @@ export default function RouteEditor({
     setPickMode(false);
   }, []);
 
-  // Adding/removing/reordering stops shifts segment indices, which would
-  // invalidate shaping points — so we drop them on any structural change.
-  function clearShaping() {
-    setShapePoints([]);
-  }
-
-  // ---- add / mutate stops --------------------------------------------------
+  // ---- add / mutate points --------------------------------------------------
   const addStop = useCallback(
     async (lng: number, lat: number, presetName?: string) => {
       const id = newId();
-      const fallback = `${t("routes.stop")} ${stopsRef.current.length + 1}`;
-      setShapePoints([]);
-      setStops((s) => [...s, { id, name: presetName || fallback, lng, lat, arrival: "", dwell: 4 }]);
+      const fallback = `${t("routes.stop")} ${pointsRef.current.filter((p) => p.kind === "stop").length + 1}`;
+      setPoints((s) => [...s, { id, kind: "stop", name: presetName || fallback, lng, lat, arrival: "", dwell: 4 }]);
       setSelectedId(id);
       if (!presetName) {
         const rn = await reverseGeocode(lng, lat);
-        if (rn) setStops((s) => s.map((st) => (st.id === id ? { ...st, name: rn } : st)));
+        if (rn) setPoints((s) => s.map((st) => (st.id === id ? { ...st, name: rn } : st)));
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [t],
   );
 
-  function updateStop(id: string, patch: Partial<EStop>) {
-    setStops((s) => s.map((st) => (st.id === id ? { ...st, ...patch } : st)));
+  function updatePoint(id: string, patch: Partial<EPoint>) {
+    setPoints((s) => s.map((st) => (st.id === id ? { ...st, ...patch } : st)));
   }
-  function removeStop(id: string) {
-    clearShaping();
-    setStops((s) => {
+  function removePoint(id: string) {
+    setPoints((s) => {
       const idx = s.findIndex((x) => x.id === id);
-      if (idx >= 0) setUndo({ stop: s[idx], index: idx });
+      if (idx >= 0) setUndo({ point: s[idx], index: idx });
       return s.filter((x) => x.id !== id);
     });
     if (selectedId === id) setSelectedId(null);
+    setSugg((m) => {
+      const c = { ...m };
+      delete c[id];
+      return c;
+    });
   }
   function doUndo() {
     if (!undo) return;
-    clearShaping();
-    setStops((s) => {
+    setPoints((s) => {
       const c = [...s];
-      c.splice(Math.min(undo.index, c.length), 0, undo.stop);
+      c.splice(Math.min(undo.index, c.length), 0, undo.point);
       return c;
     });
     setUndo(null);
+  }
+
+  /** A suggested arrival for the point at `idx` (it is becoming a stop): the
+   * previous scheduled stop's departure + the drive time of the legs between. */
+  function suggestArrival(idx: number, pts: EPoint[]): string {
+    const legs = dirRef.current?.legs;
+    if (!legs || legs.length !== pts.length - 1) return "";
+    for (let j = idx - 1; j >= 0; j--) {
+      const p = pts[j];
+      if (p.kind !== "stop") continue;
+      let base: number | null;
+      if (j === 0) base = parseHM(startTime) ?? parseHM(p.arrival);
+      else {
+        const a = parseHM(p.arrival);
+        base = a === null ? null : a + (p.dwell || 0);
+      }
+      if (base === null) return "";
+      let secs = 0;
+      for (let k = j; k < idx; k++) secs += legs[k]?.duration ?? 0;
+      return hm(base + secs / 60);
+    }
+    return "";
+  }
+
+  /** ONE action, both directions, no dialog: the point keeps its place. */
+  function toggleKind(id: string) {
+    const cur = pointsRef.current;
+    const idx = cur.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    if (isEndIdx(idx, cur.length)) {
+      setEndsHint(true);
+      window.setTimeout(() => setEndsHint(false), 3500);
+      return;
+    }
+    const p = cur[idx];
+    if (p.kind === "stop") {
+      updatePoint(id, { kind: "waypoint", suggested: false }); // name / arrival / waiting stay aside
+      setSugg((m) => {
+        const c = { ...m };
+        delete c[id];
+        return c;
+      });
+      return;
+    }
+    const patch: Partial<EPoint> = { kind: "stop", dwell: p.dwell > 0 ? p.dwell : 4 };
+    if (!p.arrival) {
+      const s = suggestArrival(idx, cur);
+      if (s) {
+        patch.arrival = s;
+        patch.suggested = true;
+      }
+    }
+    if (!p.name.trim() || p.name === "…") {
+      patch.name = "…";
+      reverseGeocode(p.lng, p.lat).then((n) =>
+        setPoints((s) => s.map((st) => (st.id === id ? { ...st, name: n || `${t("routes.stop")}` } : st))),
+      );
+    }
+    updatePoint(id, patch);
+    setSelectedId(id);
+  }
+  function isEndIdx(idx: number, n: number) {
+    return idx === 0 || idx === n - 1;
   }
 
   // ---- marker context-menu actions -----------------------------------------
@@ -233,7 +325,7 @@ export default function RouteEditor({
     setMoveId(id);
   }
   function duplicateAt(id: string) {
-    const cur = stopsRef.current;
+    const cur = pointsRef.current;
     const idx = cur.findIndex((x) => x.id === id);
     if (idx < 0) return;
     const orig = cur[idx];
@@ -246,9 +338,8 @@ export default function RouteEditor({
       lat = np.lat;
     }
     const cid = newId();
-    const copy: EStop = { id: cid, name: orig.name, lng, lat, arrival: orig.arrival, dwell: orig.dwell };
-    clearShaping();
-    setStops((s) => {
+    const copy: EPoint = { id: cid, kind: orig.kind, name: orig.name, lng, lat, arrival: orig.arrival, dwell: orig.dwell };
+    setPoints((s) => {
       const i = s.findIndex((x) => x.id === id);
       const c = [...s];
       c.splice(i < 0 ? c.length : i + 1, 0, copy);
@@ -259,31 +350,24 @@ export default function RouteEditor({
   }
   function removeFromMenu(id: string) {
     setMenu(null);
-    removeStop(id);
+    removePoint(id);
   }
 
-  // ---- line + / reshape ----------------------------------------------------
-  function confirmLineInsert() {
-    const la = lineAddRef.current;
-    if (!la) return;
-    const { lng, lat, insertAfter } = la;
+  // ---- line: "+" stop / pass-through point, or drag the line ----------------
+  function insertAt(after: number, lng: number, lat: number, kind: "stop" | "waypoint") {
     const id = newId();
-    clearShaping();
-    setStops((s) => {
+    setPoints((s) => {
       const c = [...s];
-      c.splice(insertAfter + 1, 0, { id, name: "…", lng, lat, arrival: "", dwell: 4 });
+      c.splice(after + 1, 0, { id, kind, name: kind === "stop" ? "…" : "", lng, lat, arrival: "", dwell: 4 });
       return c;
     });
     setSelectedId(id);
-    setLineAdd(null);
-    reverseGeocode(lng, lat).then(
-      (n) => n && setStops((s) => s.map((st) => (st.id === id ? { ...st, name: n } : st))),
-    );
+    reverseGeocode(lng, lat).then((n) => n && setPoints((s) => s.map((st) => (st.id === id ? { ...st, name: n } : st))));
   }
-  function startReshape() {
+  function confirmLineInsert(kind: "stop" | "waypoint") {
     const la = lineAddRef.current;
     if (!la) return;
-    setShapePoints((sp) => [...sp, { id: newId(), seg: la.insertAfter, lng: la.lng, lat: la.lat }]);
+    insertAt(la.insertAfter, la.lng, la.lat, kind);
     setLineAdd(null);
   }
   function confirmPendingAdd() {
@@ -309,11 +393,19 @@ export default function RouteEditor({
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": lineColor, "line-width": 5, "line-opacity": 0.85 },
       });
-      map.on("mouseenter", "route-line", () => (map.getCanvas().style.cursor = "copy"));
-      map.on("mouseleave", "route-line", () => (map.getCanvas().style.cursor = ""));
+      // A wide invisible layer makes the line easy to grab.
+      map.addLayer({
+        id: "route-hit",
+        type: "line",
+        source: "route",
+        paint: { "line-color": "#000", "line-width": 18, "line-opacity": 0 },
+      });
+      map.on("mouseenter", "route-hit", () => (map.getCanvas().style.cursor = WAYPOINTS_ON ? "grab" : "copy"));
+      map.on("mouseleave", "route-hit", () => (map.getCanvas().style.cursor = ""));
     }
   }, []);
   const clearRoute = useCallback((map: MapboxMap) => {
+    if (map.getLayer("route-hit")) map.removeLayer("route-hit");
     if (map.getLayer("route-line")) map.removeLayer("route-line");
     if (map.getSource("route")) map.removeSource("route");
   }, []);
@@ -321,13 +413,9 @@ export default function RouteEditor({
   function handleMapReady(map: MapboxMap) {
     mapRef.current = map;
 
-    // General click: dismiss overlays first; else on empty road propose a "+"
-    // (does NOT add a stop until the + is clicked). Line clicks handled below.
     map.on("click", (e) => {
       if (interactingRef.current) return;
       if (pickModeRef.current) {
-        // "Pick on the map": one click = one new stop (appended, becomes the
-        // new end point). Leaves pick mode so a stray click can't add more.
         setPickMode(false);
         void addStop(e.lngLat.lng, e.lngLat.lat);
         return;
@@ -337,35 +425,70 @@ export default function RouteEditor({
         return;
       }
       const onLine =
-        map.getLayer("route-line") &&
-        map.queryRenderedFeatures(e.point, { layers: ["route-line"] }).length > 0;
+        map.getLayer("route-hit") && map.queryRenderedFeatures(e.point, { layers: ["route-hit"] }).length > 0;
       if (onLine) return;
       setPendingAdd({ lng: e.lngLat.lng, lat: e.lngLat.lat });
     });
 
-    // Quick click on the line → offer "+" (insert) and a reshape handle for
-    // that segment. Press-drag on the line still pans (we don't preventDefault).
-    map.on("click", "route-line", (e) => {
-      const base = stopsRef.current;
+    // Quick click on the line → "+ stop" / "+ pass-through point" for that stretch.
+    map.on("click", "route-hit", (e) => {
+      if (interactingRef.current) return;
+      const base = pointsRef.current;
       if (base.length < 2) return;
-      const insertAfter = nearestSegment(base, e.lngLat.lng, e.lngLat.lat);
+      const line = (dirRef.current?.geometry.coordinates ?? []) as [number, number][];
+      const insertAfter = legIndexAt(line, base, e.lngLat.lng, e.lngLat.lat);
       setMenu(null);
       setPendingAdd(null);
       setLineAdd({ lng: e.lngLat.lng, lat: e.lngLat.lat, insertAfter });
     });
 
+    // Press and drag the line onto another road → a pass-through point is
+    // created where you drop it (like dragging a route in Google Maps).
+    if (WAYPOINTS_ON) {
+      map.on("mousedown", "route-hit", (e) => {
+        if (e.originalEvent.button !== 0 || pointsRef.current.length < 2) return;
+        e.preventDefault(); // this press drags the line, not the map
+        lineDragRef.current = { x: e.point.x, y: e.point.y, lng: e.lngLat.lng, lat: e.lngLat.lat, moved: false };
+        const onMove = (ev: mapboxgl.MapMouseEvent) => {
+          const d = lineDragRef.current;
+          if (!d) return;
+          if (!d.moved && Math.hypot(ev.point.x - d.x, ev.point.y - d.y) < 6) return;
+          d.moved = true;
+          interactingRef.current = true;
+          map.getCanvas().style.cursor = "grabbing";
+          if (!d.marker) {
+            const el = document.createElement("div");
+            el.style.cssText = `width:14px;height:14px;border-radius:9999px;background:#fff;border:3px solid ${colorRef.current};box-shadow:0 1px 4px rgba(0,0,0,.5)`;
+            d.marker = new mapboxgl.Marker({ element: el }).setLngLat(ev.lngLat).addTo(map);
+          } else d.marker.setLngLat(ev.lngLat);
+        };
+        const onUp = (ev: mapboxgl.MapMouseEvent) => {
+          map.off("mousemove", onMove);
+          map.off("mouseup", onUp);
+          const d = lineDragRef.current;
+          lineDragRef.current = null;
+          map.getCanvas().style.cursor = "";
+          if (!d) return;
+          d.marker?.remove();
+          if (!d.moved) return; // a plain click: the click handler offers "+"
+          const line = (dirRef.current?.geometry.coordinates ?? []) as [number, number][];
+          const after = legIndexAt(line, pointsRef.current, d.lng, d.lat);
+          insertAt(after, ev.lngLat.lng, ev.lngLat.lat, "waypoint");
+          window.setTimeout(() => (interactingRef.current = false), 80);
+        };
+        map.on("mousemove", onMove);
+        map.on("mouseup", onUp);
+      });
+    }
+
     setMapReady(true);
   }
 
   function handleStyleChange(map: MapboxMap) {
-    // setStyle wipes style layers (the route line) but NOT DOM markers. Re-add the
-    // line, and bump styleVersion so the numbered stop markers rebuild too — so a
-    // base-map switch never makes the route or its stops disappear.
     if (dir) drawRoute(map, dir.geometry, colorRef.current);
     setStyleVersion((n) => n + 1);
   }
 
-  // Esc closes any open overlay.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeOverlays();
@@ -374,36 +497,39 @@ export default function RouteEditor({
     return () => window.removeEventListener("keydown", onKey);
   }, [closeOverlays]);
 
-  const stopKey = stops.map((s) => `${s.id}:${s.lng.toFixed(5)},${s.lat.toFixed(5)}`).join(";");
-  const shapeKey = shapePoints.map((sp) => `${sp.id}@${sp.seg}:${sp.lng.toFixed(5)},${sp.lat.toFixed(5)}`).join(";");
+  const coordKey = points.map((s) => `${s.id}:${s.lng.toFixed(5)},${s.lat.toFixed(5)}`).join(";");
+  const markerKey = coordKey + "|" + points.map((p) => p.kind[0]).join("");
 
-  // stop markers (rebuild on coords/order/selection/move/color change)
+  // markers: numbered stops, small pass-through dots
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = new Map();
-    stops.forEach((s, i) => {
+    points.forEach((s) => {
       const selected = s.id === selectedId;
-      const moving = s.id === moveId;
-      const ring = moving ? "#f59e0b" : selected ? "#fde68a" : "#fff";
-      const glow = moving
-        ? "0 0 0 4px rgba(245,158,11,.45)"
-        : selected
-          ? "0 0 0 3px rgba(253,230,138,.5)"
-          : "0 0 0 0";
       const el = document.createElement("div");
-      el.textContent = String(i + 1);
-      const role = roleLabel(i, stops.length);
-      el.title = role ? `${role} · ${s.name}` : s.name;
-      el.style.cssText =
-        `width:26px;height:26px;border-radius:9999px;background:${color};color:#fff;` +
-        `display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;` +
-        `cursor:${moving ? "grab" : "pointer"};border:2px solid ${ring};` +
-        `box-shadow:${glow},0 1px 4px rgba(0,0,0,.4)`;
-      const marker = new mapboxgl.Marker({ element: el, draggable: moving })
-        .setLngLat([s.lng, s.lat])
-        .addTo(map);
+      let marker: mapboxgl.Marker;
+      if (s.kind === "waypoint") {
+        el.title = `${t("routes.kindWaypoint")}${s.name ? " · " + s.name : ""}`;
+        el.style.cssText =
+          `width:12px;height:12px;border-radius:9999px;background:#fff;border:3px solid ${color};` +
+          `cursor:grab;box-shadow:${selected ? "0 0 0 3px rgba(253,230,138,.7)," : ""}0 1px 3px rgba(0,0,0,.45)`;
+        marker = new mapboxgl.Marker({ element: el, draggable: true }).setLngLat([s.lng, s.lat]).addTo(map);
+      } else {
+        const moving = s.id === moveId;
+        const ring = moving ? "#f59e0b" : selected ? "#fde68a" : "#fff";
+        const glow = moving ? "0 0 0 4px rgba(245,158,11,.45)" : selected ? "0 0 0 3px rgba(253,230,138,.5)" : "0 0 0 0";
+        el.textContent = L(String(stopNo.get(s.id) ?? ""));
+        const role = roleLabel(s);
+        el.title = role ? `${role} · ${s.name}` : s.name;
+        el.style.cssText =
+          `width:26px;height:26px;border-radius:9999px;background:${color};color:#fff;` +
+          `display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;` +
+          `cursor:${moving ? "grab" : "pointer"};border:2px solid ${ring};` +
+          `box-shadow:${glow},0 1px 4px rgba(0,0,0,.4)`;
+        marker = new mapboxgl.Marker({ element: el, draggable: moving }).setLngLat([s.lng, s.lat]).addTo(map);
+      }
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (dragSuppressRef.current) {
@@ -422,56 +548,33 @@ export default function RouteEditor({
       });
       marker.on("dragend", () => {
         const ll = marker.getLngLat();
-        updateStop(s.id, { lng: ll.lng, lat: ll.lat });
+        updatePoint(s.id, { lng: ll.lng, lat: ll.lat });
         setMoveId(null);
-        window.setTimeout(() => (interactingRef.current = false), 60);
+        window.setTimeout(() => {
+          interactingRef.current = false;
+          dragSuppressRef.current = false;
+        }, 60);
       });
       markersRef.current.set(s.id, marker);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stopKey, selectedId, moveId, color, mapReady, styleVersion]);
+  }, [markerKey, selectedId, moveId, color, mapReady, styleVersion, lang]);
 
-  // reshape handle markers (draggable diamonds)
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    shapeMarkersRef.current.forEach((m) => m.remove());
-    shapeMarkersRef.current = new Map();
-    shapePoints.forEach((sp) => {
-      const el = document.createElement("div");
-      el.title = t("routes.reshape");
-      el.style.cssText =
-        `width:15px;height:15px;transform:rotate(45deg);background:${color};` +
-        `border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5);cursor:grab`;
-      const marker = new mapboxgl.Marker({ element: el, draggable: true })
-        .setLngLat([sp.lng, sp.lat])
-        .addTo(map);
-      marker.on("dragstart", () => (interactingRef.current = true));
-      marker.on("dragend", () => {
-        const ll = marker.getLngLat();
-        setShapePoints((list) => list.map((x) => (x.id === sp.id ? { ...x, lng: ll.lng, lat: ll.lat } : x)));
-        window.setTimeout(() => (interactingRef.current = false), 60);
-      });
-      shapeMarkersRef.current.set(sp.id, marker);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shapeKey, color, mapReady, styleVersion]);
-
-  // directions (reroute on stop/shape change)
+  // directions (reroute when a point is added / removed / moved)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     let cancelled = false;
-    if (stops.length >= 2) {
+    if (points.length >= 2) {
       setRouting(true);
-      getDirections(directionCoords(stops, shapePoints), stopWaypointIdx(stops, shapePoints))
+      getDirections(points.map((p) => [p.lng, p.lat]))
         .then((d) => {
           if (cancelled) return;
           setDir(d);
           if (d) {
             drawRoute(map, d.geometry, colorRef.current);
             const b = new mapboxgl.LngLatBounds();
-            stops.forEach((s) => b.extend([s.lng, s.lat]));
+            points.forEach((s) => b.extend([s.lng, s.lat]));
             map.fitBounds(b, { padding: 70, maxZoom: 14, duration: 400 });
           }
         })
@@ -479,21 +582,19 @@ export default function RouteEditor({
     } else {
       setDir(null);
       clearRoute(map);
-      if (stops.length === 1) map.flyTo({ center: [stops[0].lng, stops[0].lat], zoom: 13 });
+      if (points.length === 1) map.flyTo({ center: [points[0].lng, points[0].lat], zoom: 13 });
     }
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stopKey, shapeKey, mapReady]);
+  }, [coordKey, mapReady]);
 
-  // live line recolor without a reroute
   useEffect(() => {
     const map = mapRef.current;
     if (map && mapReady && map.getLayer("route-line")) map.setPaintProperty("route-line", "line-color", color);
   }, [color, mapReady]);
 
-  // keep overlays glued to their point as the map moves
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || (!menu && !lineAdd && !pendingAdd)) return;
@@ -504,12 +605,11 @@ export default function RouteEditor({
     };
   }, [menu, lineAdd, pendingAdd, mapReady]);
 
-  // selecting a stop scrolls it into view in the list
   useEffect(() => {
     if (selectedId) listRefs.current.get(selectedId)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedId]);
 
-  // ---- Google search (debounced autocomplete) ------------------------------
+  // ---- Google search --------------------------------------------------------
   useEffect(() => {
     if (!query.trim()) {
       setSuggestions([]);
@@ -545,14 +645,11 @@ export default function RouteEditor({
     mapRef.current?.flyTo({ center: [det.lng, det.lat], zoom: 14 });
   }
 
-  // ---- reorder -------------------------------------------------------------
-  // Touch screens have no HTML5 drag-and-drop, so every row also gets ▲/▼
-  // buttons. Same state change as a drop, so Start/End labels recompute.
-  function moveStop(from: number, delta: number) {
+  // ---- reorder (whole points) -------------------------------------------------
+  function movePoint(from: number, delta: number) {
     const to = from + delta;
-    if (to < 0 || to >= stopsRef.current.length) return;
-    clearShaping();
-    setStops((s) => {
+    if (to < 0 || to >= pointsRef.current.length) return;
+    setPoints((s) => {
       const c = [...s];
       const [moved] = c.splice(from, 1);
       c.splice(to, 0, moved);
@@ -564,8 +661,7 @@ export default function RouteEditor({
     const from = dragIndexRef.current;
     dragIndexRef.current = null;
     if (from === null || from === toIndex) return;
-    clearShaping();
-    setStops((s) => {
+    setPoints((s) => {
       const c = [...s];
       const [moved] = c.splice(from, 1);
       c.splice(toIndex, 0, moved);
@@ -573,19 +669,92 @@ export default function RouteEditor({
     });
   }
 
+  // ---- auto-fill the schedule (secondary, suggestions only) -----------------
+  async function runAutofill() {
+    const start = parseHM(startTime);
+    if (start === null) {
+      setAutofill({ status: "needStart" });
+      return;
+    }
+    const pts = pointsRef.current;
+    if (pts.filter((p) => p.kind === "stop").length < 2) return;
+    setAutofill({ status: "working" });
+    const [legsRes, learned] = await Promise.all([
+      getLegTimes(pts.map((p) => [p.lng, p.lat]), startTime),
+      editing && route ? getLearnedTimes(route.id, startTime) : Promise.resolve(null),
+    ]);
+    if (!legsRes) {
+      setAutofill({ status: "error" });
+      return;
+    }
+    const learnedBy = new Map<string, number>();
+    learned?.stretches.forEach((s) => learnedBy.set(`${s.from_stop_id}>${s.to_stop_id}`, s.median_s));
+    const out: Record<string, Sugg> = {};
+    let t0 = start; // the bus leaves the first stop at the start time
+    let prevStop = 0;
+    let usedHistory = false;
+    let usedRoad = false;
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i];
+      if (p.kind !== "stop") continue;
+      let secs = 0;
+      for (let k = prevStop; k < i; k++) secs += legsRes.legs[k]?.duration ?? 0;
+      let source: Sugg["source"] = legsRes.traffic ? "traffic" : "road";
+      const a = pts[prevStop].sid;
+      const b = p.sid;
+      const hist = a && b ? learnedBy.get(`${a}>${b}`) : undefined;
+      if (hist !== undefined) {
+        secs = hist;
+        source = "history";
+        usedHistory = true;
+      } else usedRoad = true;
+      const arr = t0 + secs / 60;
+      out[p.id] = { hm: hm(arr), source };
+      t0 = Math.round(arr) + (p.dwell || 0);
+      prevStop = i;
+    }
+    setSugg(out);
+    setAutofill({ status: "ready", traffic: legsRes.traffic && usedRoad, learned: usedHistory ? learned?.trips_learned ?? 0 : 0 });
+  }
+  function applySugg(mode: "empty" | "all" | string) {
+    setPoints((s) =>
+      s.map((p) => {
+        const g = sugg[p.id];
+        if (!g || p.kind !== "stop") return p;
+        if (mode === "all" || (mode === "empty" && !p.arrival) || mode === p.id) return { ...p, arrival: g.hm, suggested: false };
+        return p;
+      }),
+    );
+    if (mode === "all" || mode === "empty") {
+      setSugg({});
+      setAutofill({ status: "idle" });
+    } else {
+      setSugg((m) => {
+        const c = { ...m };
+        delete c[mode];
+        return c;
+      });
+    }
+  }
+  const emptyWithSugg = points.filter((p) => p.kind === "stop" && !p.arrival && sugg[p.id]).length;
+
   // ---- save ----------------------------------------------------------------
   async function save() {
     if (!name.trim()) {
       setError(t("routes.needName"));
       return;
     }
-    if (stops.length < 2) {
+    if (stopCount < 2) {
       setError(t("routes.needTwoStops"));
       return;
     }
-    // A stop with no coordinates or a "…" placeholder name (geocode still
-    // pending / failed) is an empty stop — never save it.
-    const empty = stops.find((s) => !Number.isFinite(s.lat) || !Number.isFinite(s.lng) || s.name.trim() === "…");
+    if (points[0]?.kind !== "stop" || points[points.length - 1]?.kind !== "stop") {
+      setError(t("routes.endsMustBeStops"));
+      return;
+    }
+    const empty = points.find(
+      (s) => !Number.isFinite(s.lat) || !Number.isFinite(s.lng) || (s.kind === "stop" && s.name.trim() === "…"),
+    );
     if (empty) {
       setSelectedId(empty.id);
       setError(t("routes.emptyStopName"));
@@ -594,6 +763,17 @@ export default function RouteEditor({
     setSaving(true);
     setError(null);
     try {
+      let order = 0;
+      const stopsLegacy = points
+        .filter((p) => p.kind === "stop")
+        .map((s) => ({
+          name: s.name.trim() || roleLabel(s) || `${t("routes.stop")} ${++order}`,
+          lat: s.lat,
+          lng: s.lng,
+          stop_order: stopNo.get(s.id) ?? 0,
+          dwell_minutes: s.dwell,
+          arrival_time: s.arrival || null,
+        }));
       const payload = {
         name: name.trim(),
         start_time: startTime || undefined,
@@ -601,13 +781,15 @@ export default function RouteEditor({
         total_km: dir?.km,
         est_minutes: dir?.minutes,
         geometry: dir?.geometry,
-        stops: stops.map((s, i) => ({
-          name: s.name.trim() || roleLabel(i, stops.length) || `${t("routes.stop")} ${i + 1}`,
-          lat: s.lat,
-          lng: s.lng,
-          stop_order: i + 1,
-          dwell_minutes: s.dwell,
-          arrival_time: s.arrival || null,
+        stops: stopsLegacy,
+        points: points.map((p) => ({
+          id: p.sid,
+          kind: p.kind,
+          name: p.kind === "stop" ? p.name.trim() || roleLabel(p) || `${t("routes.stop")} ${stopNo.get(p.id)}` : p.name.trim() || null,
+          lat: p.lat,
+          lng: p.lng,
+          dwell_minutes: p.dwell,
+          arrival_time: p.arrival || null,
         })),
       };
       const saved = editing && route ? await updateRoute(route.id, payload) : await createRoute(payload);
@@ -619,13 +801,26 @@ export default function RouteEditor({
     }
   }
 
-  function diffBadge(a: string, b: string) {
-    const ma = parseHM(a);
-    const mb = parseHM(b);
-    if (ma === null || mb === null) return { text: "—", invalid: false };
-    const d = mb - ma;
-    if (d < 0) return { text: t("routes.invalidArrival"), invalid: true };
-    return { text: `+${fmtDur(d)}`, invalid: false };
+  // Between consecutive STOPS: drive time (Mapbox legs through the pass-through
+  // points) and the scheduled gap.
+  function gapInfo(fromIdx: number, toIdx: number) {
+    const a = points[fromIdx];
+    const b = points[toIdx];
+    const legs = dir?.legs && dir.legs.length === points.length - 1 ? dir.legs : null;
+    let drive: number | null = null;
+    if (legs) {
+      let secs = 0;
+      for (let k = fromIdx; k < toIdx; k++) secs += legs[k].duration;
+      drive = secs / 60;
+    }
+    const ma = fromIdx === 0 ? parseHM(startTime) ?? parseHM(a.arrival) : parseHM(a.arrival);
+    const mb = parseHM(b.arrival);
+    let gap: { text: string; invalid: boolean } | null = null;
+    if (ma !== null && mb !== null) {
+      const d = mb - ma;
+      gap = d < 0 ? { text: t("routes.invalidArrival"), invalid: true } : { text: `+${fmtDurL(d, lang)}`, invalid: false };
+    }
+    return { drive, gap };
   }
 
   // ---- overlay geometry ----------------------------------------------------
@@ -640,23 +835,27 @@ export default function RouteEditor({
     if (menu) {
       const p = map.project([menu.lng, menu.lat]);
       const below = p.y < 84;
-      menuPos = { x: Math.max(70, Math.min(W - 70, p.x)), y: below ? Math.min(H - 24, p.y + 22) : Math.max(24, p.y - 46) };
+      menuPos = { x: Math.max(110, Math.min(W - 110, p.x)), y: below ? Math.min(H - 24, p.y + 24) : Math.max(24, p.y - 48) };
     }
     if (lineAdd) {
       const p = map.project([lineAdd.lng, lineAdd.lat]);
       const below = p.y < 84;
-      linePos = { x: Math.max(60, Math.min(W - 60, p.x)), y: below ? Math.min(H - 24, p.y + 22) : Math.max(24, p.y - 46) };
+      linePos = { x: Math.max(110, Math.min(W - 110, p.x)), y: below ? Math.min(H - 24, p.y + 24) : Math.max(24, p.y - 48) };
     }
     if (pendingAdd) {
       const p = map.project([pendingAdd.lng, pendingAdd.lat]);
       pendingPos = { x: Math.max(20, Math.min(W - 20, p.x)), y: Math.max(20, Math.min(H - 20, p.y)) };
     }
   }
+  const menuPoint = menu ? points.find((p) => p.id === menu.id) : undefined;
+  const menuIdx = menu ? points.findIndex((p) => p.id === menu.id) : -1;
 
   const circleBtn =
     "flex h-11 w-11 items-center justify-center rounded-full border border-ink-700 bg-ink-900/95 text-white shadow-lg transition-colors hover:bg-ink-800 md:h-9 md:w-9";
   const circleAdd =
     "flex h-11 w-11 items-center justify-center rounded-full bg-brand text-xl font-bold leading-none text-white shadow-lg ring-2 ring-white transition hover:brightness-110 md:h-9 md:w-9 md:text-lg";
+  const pillBtn =
+    "flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-700 bg-ink-900/95 px-3 text-xs font-medium text-white shadow-lg transition-colors hover:border-brand hover:bg-ink-800 md:h-9";
 
   const topHint = pickMode
     ? t("routes.pickHint")
@@ -664,7 +863,67 @@ export default function RouteEditor({
       ? t("routes.moveHint")
       : pendingAdd
         ? t("routes.pendingAddHint")
-        : t("routes.mapHint");
+        : WAYPOINTS_ON
+          ? t("routes.mapHint2")
+          : t("routes.mapHint");
+
+  const usage = route?.usage;
+  const routeLegsMinutes = dir?.minutes;
+
+  // List rows: stops, and runs of consecutive pass-through points (grouped when > 2).
+  type Row = { kind: "stop"; idx: number } | { kind: "wps"; idxs: number[]; key: string };
+  const rows: Row[] = [];
+  points.forEach((p, i) => {
+    if (p.kind === "stop") rows.push({ kind: "stop", idx: i });
+    else {
+      const last = rows[rows.length - 1];
+      if (last && last.kind === "wps") last.idxs.push(i);
+      else rows.push({ kind: "wps", idxs: [i], key: p.id });
+    }
+  });
+
+  const toggleIcon = (toStop: boolean) =>
+    toStop ? (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0Z" /><circle cx="12" cy="10" r="3" /></svg>
+    ) : (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M3 12h4M17 12h4" /></svg>
+    );
+
+  function waypointRow(i: number, nested: boolean) {
+    const p = points[i];
+    const selected = p.id === selectedId;
+    return (
+      <div
+        key={p.id}
+        ref={(el) => { listRefs.current.set(p.id, el); }}
+        draggable
+        onDragStart={() => (dragIndexRef.current = i)}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={() => onListDrop(i)}
+        onClick={() => setSelectedId(p.id)}
+        className={
+          "flex items-center gap-2 rounded-md border border-dashed px-2 py-1 text-[11px] transition-colors " +
+          (selected ? "border-brand/60 bg-brand/5" : "border-ink-800 hover:border-ink-700") +
+          (nested ? " ms-3" : "")
+        }
+      >
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full border-2 bg-white" style={{ borderColor: color }} />
+        <span className="min-w-0 flex-1 truncate text-slate-500" title={t("routes.waypointHint")}>
+          {t("routes.kindWaypoint")}
+          {p.name ? <span className="text-slate-600"> · {p.name}</span> : null}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); toggleKind(p.id); }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-brand hover:text-white"
+          title={t("routes.makeStop")}
+        >
+          {toggleIcon(true)} {t("routes.makeStopShort")}
+        </button>
+        <button onClick={(e) => { e.stopPropagation(); removePoint(p.id); }} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-red-300" title={t("routes.remove")}>✕</button>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink-950">
@@ -674,66 +933,93 @@ export default function RouteEditor({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        {/* Map (kept LTR so it never mirrors under Arabic/RTL). On phones it takes
-            the top ~42% of the screen and the stop panel scrolls underneath. */}
         <div className="flex h-[42dvh] min-w-0 shrink-0 flex-col md:h-auto md:flex-1">
-          {/* Hint as a slim bar ABOVE the map: it used to float over the map and
-              covered the zoom +/- control (and most of the map on phones). */}
           <div className="shrink-0 border-b border-ink-800 bg-ink-900/80 px-3 py-1.5 text-[11px] leading-snug text-slate-300 sm:text-xs">
             {topHint}
           </div>
           <div dir="ltr" className="relative min-h-0 flex-1">
-          <MapView className="h-full w-full" styleSwitcher onReady={handleMapReady} onStyleChange={handleStyleChange} />
+            <MapView className="h-full w-full" styleSwitcher onReady={handleMapReady} onStyleChange={handleStyleChange} />
 
-          {/* Marker context menu */}
-          {menu && menuPos && (
-            <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: menuPos.x, top: menuPos.y }}>
-              <div className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
-                <button className={circleBtn} title={t("routes.move")} aria-label={t("routes.move")} onClick={(e) => { e.stopPropagation(); startMove(menu.id); }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="5 9 2 12 5 15" /><polyline points="9 5 12 2 15 5" /><polyline points="15 19 12 22 9 19" /><polyline points="19 9 22 12 19 15" /><line x1="2" y1="12" x2="22" y2="12" /><line x1="12" y1="2" x2="12" y2="22" /></svg>
-                </button>
-                <button className={circleBtn} title={t("routes.duplicate")} aria-label={t("routes.duplicate")} onClick={(e) => { e.stopPropagation(); duplicateAt(menu.id); }}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                </button>
-                <button className={circleBtn + " hover:bg-red-500/20"} title={t("routes.remove")} aria-label={t("routes.remove")} onClick={(e) => { e.stopPropagation(); removeFromMenu(menu.id); }}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                </button>
+            {/* Point menu: the stop ⇄ pass-through switch is one tap, right on the point */}
+            {menu && menuPos && menuPoint && (
+              <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: menuPos.x, top: menuPos.y }}>
+                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
+                  {WAYPOINTS_ON && (
+                    <button
+                      className={pillBtn + (isEnd(menuIdx) ? " opacity-50" : "")}
+                      title={isEnd(menuIdx) ? t("routes.endsMustBeStops") : menuPoint.kind === "stop" ? t("routes.makeWaypoint") : t("routes.makeStop")}
+                      onClick={(e) => { e.stopPropagation(); toggleKind(menuPoint.id); setMenu(null); }}
+                    >
+                      {toggleIcon(menuPoint.kind === "waypoint")}
+                      {menuPoint.kind === "stop" ? t("routes.makeWaypointShort") : t("routes.makeStopShort")}
+                    </button>
+                  )}
+                  {menuPoint.kind === "stop" && (
+                    <>
+                      <button className={circleBtn} title={t("routes.move")} aria-label={t("routes.move")} onClick={(e) => { e.stopPropagation(); startMove(menu.id); }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="5 9 2 12 5 15" /><polyline points="9 5 12 2 15 5" /><polyline points="15 19 12 22 9 19" /><polyline points="19 9 22 12 19 15" /><line x1="2" y1="12" x2="22" y2="12" /><line x1="12" y1="2" x2="12" y2="22" /></svg>
+                      </button>
+                      <button className={circleBtn} title={t("routes.duplicate")} aria-label={t("routes.duplicate")} onClick={(e) => { e.stopPropagation(); duplicateAt(menu.id); }}>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      </button>
+                    </>
+                  )}
+                  <button className={circleBtn + " hover:bg-red-500/20"} title={t("routes.remove")} aria-label={t("routes.remove")} onClick={(e) => { e.stopPropagation(); removeFromMenu(menu.id); }}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                  </button>
+                </div>
+                {endsHint && (
+                  <div className="mt-1.5 max-w-[220px] rounded-md bg-ink-900/95 px-2 py-1 text-center text-[11px] text-amber-200 shadow-lg ring-1 ring-amber-500/40">{t("routes.endsMustBeStops")}</div>
+                )}
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Line click → add "+" OR reshape handle */}
-          {lineAdd && linePos && (
-            <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: linePos.x, top: linePos.y }}>
-              <div className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
-                <button className={circleAdd} title={t("routes.addStopHere")} aria-label={t("routes.addStopHere")} onClick={(e) => { e.stopPropagation(); confirmLineInsert(); }}>+</button>
-                <button className={circleBtn} title={t("routes.reshape")} aria-label={t("routes.reshape")} onClick={(e) => { e.stopPropagation(); startReshape(); }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="5 9 2 12 5 15" /><polyline points="9 5 12 2 15 5" /><polyline points="15 19 12 22 9 19" /><polyline points="19 9 22 12 19 15" /><line x1="2" y1="12" x2="22" y2="12" /><line x1="12" y1="2" x2="12" y2="22" /></svg>
-                </button>
+            {/* Line click → add a stop or a pass-through point on this stretch */}
+            {lineAdd && linePos && (
+              <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: linePos.x, top: linePos.y }}>
+                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
+                  <button className={circleAdd} title={t("routes.addStopHere")} aria-label={t("routes.addStopHere")} onClick={(e) => { e.stopPropagation(); confirmLineInsert("stop"); }}>+</button>
+                  {WAYPOINTS_ON && (
+                    <button className={pillBtn} title={t("routes.waypointHint")} onClick={(e) => { e.stopPropagation(); confirmLineInsert("waypoint"); }}>
+                      {toggleIcon(false)} {t("routes.addWaypointHere")}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Empty-road click → proposed "+" (adds only when clicked) */}
-          {pendingAdd && pendingPos && (
-            <button
-              data-tick={overlayTick}
-              onClick={(e) => { e.stopPropagation(); confirmPendingAdd(); }}
-              title={t("routes.addStopHere")}
-              aria-label={t("routes.addStopHere")}
-              className={circleAdd + " absolute z-20 -translate-x-1/2 -translate-y-1/2"}
-              style={{ left: pendingPos.x, top: pendingPos.y }}
-            >
-              +
-            </button>
-          )}
+            {pendingAdd && pendingPos && (
+              <button
+                data-tick={overlayTick}
+                onClick={(e) => { e.stopPropagation(); confirmPendingAdd(); }}
+                title={t("routes.addStopHere")}
+                aria-label={t("routes.addStopHere")}
+                className={circleAdd + " absolute z-20 -translate-x-1/2 -translate-y-1/2"}
+                style={{ left: pendingPos.x, top: pendingPos.y }}
+              >
+                +
+              </button>
+            )}
+
+            {/* Legend: what the two kinds of point look like */}
+            {WAYPOINTS_ON && points.some((p) => p.kind === "waypoint") && (
+              <div dir={lang === "ar" ? "rtl" : "ltr"} className="pointer-events-none absolute bottom-2 start-2 z-10 flex items-center gap-3 rounded-lg bg-ink-900/85 px-2.5 py-1.5 text-[11px] text-slate-300 shadow ring-1 ring-ink-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white" style={{ background: color }}>{L("1")}</span>
+                  {t("routes.kindStop")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full border-2 bg-white" style={{ borderColor: color }} />
+                  {t("routes.kindWaypoint")}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Side panel */}
         <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-ink-800 bg-ink-900/50 md:w-96 md:flex-none md:border-s md:border-t-0">
           <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-4">
-            {/* Section 1 — basics */}
             <section className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.basics")}</h3>
               <input
@@ -751,7 +1037,6 @@ export default function RouteEditor({
                   className="rounded-lg border border-ink-700 bg-ink-850 px-2 py-1.5 text-sm text-slate-100 focus:border-brand focus:outline-none"
                 />
               </label>
-              {/* color picker */}
               <div className="space-y-1.5">
                 <span className="block text-sm text-slate-300">{t("routes.color")}</span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -774,40 +1059,57 @@ export default function RouteEditor({
               </div>
             </section>
 
-            {/* Section 2 — totals */}
             <section className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.totals")}</h3>
               <div className="flex gap-2 text-xs">
                 <div className="flex-1 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2">
                   <div className="text-slate-500">{t("routes.totalKm")}</div>
-                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : dir ? dir.km : "—"}</div>
+                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : dir ? L(String(dir.km)) : "—"}</div>
                 </div>
                 <div className="flex-1 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2">
                   <div className="text-slate-500">{t("routes.totalTime")}</div>
-                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : dir ? fmtDur(dir.minutes) : "—"}</div>
+                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : routeLegsMinutes != null ? fmtDurL(routeLegsMinutes, lang) : "—"}</div>
                 </div>
               </div>
               {!routing && dir?.spurs && dir.spurs.length > 0 && (
                 <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                   <div className="font-semibold">{t("routes.loopTitle")}</div>
                   <ul className="mt-1 list-disc space-y-0.5 ps-4">
-                    {dir.spurs.map((sp, i) => (
-                      <li key={i}>
-                        {t("routes.loopAt")
-                          .replace("{stop}", stops[sp.stop]?.name || `#${sp.stop + 1}`)
-                          .replace("{km}", (sp.extra_m / 1000).toFixed(1))}
-                      </li>
-                    ))}
+                    {dir.spurs.map((sp, i) => {
+                      const p = points[sp.stop];
+                      const label = p ? (p.kind === "stop" ? p.name || `#${stopNo.get(p.id)}` : `${t("routes.kindWaypoint")}${p.name ? " · " + p.name : ""}`) : `#${sp.stop + 1}`;
+                      return <li key={i}>{L(t("routes.loopAt").replace("{stop}", label).replace("{km}", (sp.extra_m / 1000).toFixed(1)))}</li>;
+                    })}
                   </ul>
-                  <div className="mt-1 text-amber-200/80">{t("routes.loopFix")}</div>
+                  <div className="mt-1 text-amber-200/80">{t("routes.loopFix2")}</div>
+                </div>
+              )}
+              {!routing && dir?.detours && dir.detours.length > 0 && (
+                <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <div className="font-semibold">{t("routes.detourTitle")}</div>
+                  <ul className="mt-1 list-disc space-y-0.5 ps-4">
+                    {dir.detours.map((d, i) => {
+                      const p = points[d.point];
+                      const label = p ? (p.kind === "stop" ? p.name || `#${stopNo.get(p.id)}` : `${t("routes.kindWaypoint")}${p.name ? " · " + p.name : ""}`) : `#${d.point + 1}`;
+                      return (
+                        <li key={i}>
+                          <button type="button" className="text-start underline-offset-2 hover:underline" onClick={() => { if (p) { setSelectedId(p.id); mapRef.current?.flyTo({ center: [p.lng, p.lat], zoom: 15 }); } }}>
+                            {L(t("routes.detourAt").replace("{point}", label).replace("{km}", (d.extra_m / 1000).toFixed(0)))}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="mt-1 text-amber-200/80">{t("routes.detourFix")}</div>
                 </div>
               )}
             </section>
 
-            {/* Section 3 — stops */}
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.stops")} ({stops.length})</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  {t("routes.stops")} ({L(String(stopCount))})
+                </h3>
                 <button
                   type="button"
                   onClick={() => { setAddOpen((o) => !o); setPickMode(false); }}
@@ -817,7 +1119,61 @@ export default function RouteEditor({
                   + {t("routes.addStop")}
                 </button>
               </div>
-              <p className="text-[10px] text-slate-600">{t("routes.orderHint")}</p>
+              <p className="text-[10px] text-slate-600">{t("routes.scheduleHint")}</p>
+
+              {/* Where this schedule applies (runs at other times / a trip running now) */}
+              {usage && (usage.upcoming_runs > 0 || usage.active_trips > 0) && (
+                <div className="space-y-1 rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 text-[11px] text-sky-200">
+                  {usage.start_times.length > 0 && (
+                    <div>{L(t("routes.usageNote").replace("{times}", usage.start_times.join(lang === "ar" ? "، " : ", ")))}</div>
+                  )}
+                  {usage.active_trips > 0 && <div>{t("routes.activeNote")}</div>}
+                </div>
+              )}
+
+              {/* Auto-fill: a clearly secondary action; results are suggestions only */}
+              {AUTOFILL_ON && stopCount >= 2 && (
+                <div className="space-y-1.5">
+                  {autofill.status !== "ready" && (
+                    <button
+                      type="button"
+                      onClick={runAutofill}
+                      disabled={autofill.status === "working"}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 underline-offset-2 hover:text-white hover:underline disabled:opacity-60"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                      {autofill.status === "working" ? t("routes.autofillWorking") : t("routes.autofill")}
+                    </button>
+                  )}
+                  {autofill.status === "needStart" && <p className="text-[11px] text-amber-300">{t("routes.autofillNeedStart")}</p>}
+                  {autofill.status === "error" && <p className="text-[11px] text-amber-300">{t("routes.autofillFailed")}</p>}
+                  {autofill.status === "ready" && (
+                    <div className="space-y-1.5 rounded-lg border border-ink-700 bg-ink-900/70 px-2.5 py-2 text-[11px] text-slate-300">
+                      <div>
+                        {autofill.traffic
+                          ? L(t("routes.autofillReady").replace("{time}", startTime))
+                          : t("routes.autofillReadyNoTraffic")}
+                        {autofill.learned ? L(t("routes.autofillHistory").replace("{n}", String(autofill.learned))) : ""}
+                        {". "}
+                        {t("routes.autofillNote")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {emptyWithSugg > 0 && (
+                          <button type="button" onClick={() => applySugg("empty")} className="rounded-md border border-brand/60 bg-brand/15 px-2 py-0.5 text-[11px] text-white hover:bg-brand/25">
+                            {L(t("routes.autofillFillEmpty").replace("{n}", String(emptyWithSugg)))}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => applySugg("all")} className="rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-slate-200 hover:border-brand">
+                          {t("routes.autofillReplaceAll")}
+                        </button>
+                        <button type="button" onClick={() => { setSugg({}); setAutofill({ status: "idle" }); }} className="px-1 text-[11px] text-slate-500 hover:text-white">
+                          {t("routes.autofillDismiss")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {addOpen && (
                 <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900/60 p-2">
@@ -854,18 +1210,44 @@ export default function RouteEditor({
                 </div>
               )}
 
-              {stops.length === 0 && (
+              {points.length === 0 && (
                 <div className="rounded-lg border border-dashed border-ink-700 px-3 py-6 text-center text-xs text-slate-500">{t("routes.noStopsYet")}</div>
               )}
 
-              <ol className="space-y-0">
-                {stops.map((s, i) => {
-                  const next = stops[i + 1];
-                  const badge = next ? diffBadge(s.arrival, next.arrival) : null;
+              <div className="space-y-0">
+                {rows.map((row, ri) => {
+                  if (row.kind === "wps") {
+                    const open = openGroups.has(row.key) || row.idxs.length <= 2 || row.idxs.some((i) => points[i].id === selectedId);
+                    return (
+                      <div key={row.key} className="space-y-1 py-1 ps-2.5">
+                        {open ? (
+                          row.idxs.map((i) => waypointRow(i, false))
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setOpenGroups((g) => new Set(g).add(row.key))}
+                            className="flex w-full items-center gap-2 rounded-md border border-dashed border-ink-800 px-2 py-1 text-start text-[11px] text-slate-500 hover:border-ink-700 hover:text-slate-300"
+                          >
+                            <span className="flex gap-0.5">{[0, 1, 2].map((k) => <span key={k} className="h-1.5 w-1.5 rounded-full border bg-white" style={{ borderColor: color }} />)}</span>
+                            {L(t("routes.passesVia").replace("{n}", String(row.idxs.length)))}
+                            <span className="ms-auto">▾</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+                  const i = row.idx;
+                  const s = points[i];
                   const selected = s.id === selectedId;
-                  const role = roleLabel(i, stops.length);
+                  const role = roleLabel(s);
+                  const no = stopNo.get(s.id) ?? 0;
+                  // next stop for the gap line
+                  let nextStopIdx = -1;
+                  for (let j = i + 1; j < points.length; j++) if (points[j].kind === "stop") { nextStopIdx = j; break; }
+                  const gi = nextStopIdx > 0 ? gapInfo(i, nextStopIdx) : null;
+                  const sg = sugg[s.id];
                   return (
-                    <li key={s.id} ref={(el) => { listRefs.current.set(s.id, el); }}>
+                    <div key={s.id} ref={(el) => { listRefs.current.set(s.id, el); }}>
                       <div
                         draggable
                         onDragStart={() => (dragIndexRef.current = i)}
@@ -875,56 +1257,78 @@ export default function RouteEditor({
                         className={"rounded-lg border p-2 transition-colors " + (selected ? "border-brand bg-brand/10 ring-1 ring-brand/40" : "border-ink-800 hover:border-ink-700")}
                       >
                         <div className="flex items-center gap-2">
-                          <span className="flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: color }} title={t("routes.dragToReorder")}>{i + 1}</span>
+                          <span className="flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: color }} title={t("routes.dragToReorder")}>{L(String(no))}</span>
                           {role && (
-                            <span className={"shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium " + (i === 0 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-rose-500/40 bg-rose-500/10 text-rose-300")}>
+                            <span className={"shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium " + (no === 1 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-rose-500/40 bg-rose-500/10 text-rose-300")}>
                               {role}
                             </span>
                           )}
                           <input
                             value={s.name}
-                            onChange={(e) => updateStop(s.id, { name: e.target.value })}
+                            onChange={(e) => updatePoint(s.id, { name: e.target.value })}
                             placeholder={role ?? t("routes.stopNamePh")}
                             className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-850 px-2 py-1 text-xs text-slate-100 focus:border-brand focus:outline-none"
                           />
                           <span className="flex shrink-0 flex-col">
-                            <button type="button" aria-label="Move up" disabled={i === 0} onClick={(e) => { e.stopPropagation(); moveStop(i, -1); }} className="min-h-[22px] min-w-[34px] rounded-t-md border border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▲</button>
-                            <button type="button" aria-label="Move down" disabled={i === stops.length - 1} onClick={(e) => { e.stopPropagation(); moveStop(i, 1); }} className="min-h-[22px] min-w-[34px] rounded-b-md border border-t-0 border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▼</button>
+                            <button type="button" aria-label="Move up" disabled={i === 0} onClick={(e) => { e.stopPropagation(); movePoint(i, -1); }} className="min-h-[22px] min-w-[34px] rounded-t-md border border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▲</button>
+                            <button type="button" aria-label="Move down" disabled={i === points.length - 1} onClick={(e) => { e.stopPropagation(); movePoint(i, 1); }} className="min-h-[22px] min-w-[34px] rounded-b-md border border-t-0 border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▼</button>
                           </span>
-                          <button onClick={(e) => { e.stopPropagation(); removeStop(s.id); }} className="shrink-0 rounded-md border border-red-500/40 px-2.5 py-2 text-[12px] text-red-300 hover:bg-red-500/10 md:px-1.5 md:py-1 md:text-[10px]" title={t("routes.remove")}>✕</button>
+                          <button onClick={(e) => { e.stopPropagation(); removePoint(s.id); }} className="shrink-0 rounded-md border border-red-500/40 px-2.5 py-2 text-[12px] text-red-300 hover:bg-red-500/10 md:px-1.5 md:py-1 md:text-[10px]" title={t("routes.remove")}>✕</button>
                         </div>
-                        <div className="mt-1.5 flex items-center gap-3 ps-7 text-[11px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 ps-7 text-[11px] text-slate-500">
                           <label className="flex items-center gap-1">
-                            {t("routes.arrival")}
-                            <input type="time" value={s.arrival} onChange={(e) => updateStop(s.id, { arrival: e.target.value })} className="rounded-md border border-ink-700 bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none" />
+                            {no === 1 ? t("routes.arrivalOptional") : t("routes.arrival")}
+                            <input type="time" value={s.arrival} onChange={(e) => updatePoint(s.id, { arrival: e.target.value, suggested: false })} className={"rounded-md border bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none " + (s.suggested ? "border-sky-500/60" : "border-ink-700")} />
                           </label>
+                          {s.suggested && <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-1.5 text-[10px] text-sky-300">{t("routes.suggested")}</span>}
                           <label className="flex items-center gap-1">
                             {t("routes.dwellMin")}
-                            <input type="number" min={0} value={s.dwell} onChange={(e) => updateStop(s.id, { dwell: Number(e.target.value) || 0 })} className="w-14 rounded-md border border-ink-700 bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none" />
+                            <input type="number" min={0} value={s.dwell} onChange={(e) => updatePoint(s.id, { dwell: Number(e.target.value) || 0 })} className="w-14 rounded-md border border-ink-700 bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none" />
                           </label>
+                          {WAYPOINTS_ON && (
+                            <button
+                              type="button"
+                              disabled={isEnd(i)}
+                              onClick={(e) => { e.stopPropagation(); toggleKind(s.id); }}
+                              title={isEnd(i) ? t("routes.endsMustBeStops") : t("routes.makeWaypoint")}
+                              className="ms-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {toggleIcon(false)} {t("routes.makeWaypointShort")}
+                            </button>
+                          )}
                         </div>
+                        {sg && sg.hm !== s.arrival && (
+                          <div className="mt-1 flex items-center gap-2 ps-7 text-[11px]">
+                            <button type="button" onClick={(e) => { e.stopPropagation(); applySugg(s.id); }} className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-sky-200 hover:bg-sky-500/20">
+                              {L(t("routes.useSuggestion").replace("{time}", sg.hm))}
+                            </button>
+                            <span className="text-slate-600">{sg.source === "history" ? t("routes.fromHistory") : sg.source === "traffic" ? t("routes.fromTraffic") : t("routes.fromRoad")}</span>
+                          </div>
+                        )}
                       </div>
-                      {badge && (
+                      {gi && ri < rows.length - 1 && (
                         <div className="flex items-center gap-2 py-1 ps-2.5 text-[10px]">
                           <span className="text-slate-600">⋮</span>
-                          <span className={"rounded-full border px-2 py-0.5 " + (badge.invalid ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-ink-700 text-slate-400")}>↓ {badge.text}</span>
+                          {gi.drive !== null && <span className="text-slate-500">{L(t("routes.drive").replace("{dur}", fmtDurL(gi.drive, lang)))}</span>}
+                          {gi.gap && (
+                            <span className={"rounded-full border px-2 py-0.5 " + (gi.gap.invalid ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-ink-700 text-slate-400")}>↓ {gi.gap.text}</span>
+                          )}
                         </div>
                       )}
-                    </li>
+                    </div>
                   );
                 })}
-              </ol>
+              </div>
 
               {undo && (
                 <div className="flex items-center justify-between rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-xs text-slate-300">
-                  <span>{t("routes.removed")}</span>
+                  <span>{undo.point.kind === "stop" ? t("routes.removed") : t("routes.removedWaypoint")}</span>
                   <button onClick={doUndo} className="font-medium text-brand-sage hover:underline">{t("routes.undo")}</button>
                 </div>
               )}
             </section>
           </div>
 
-          {/* Floating footer */}
           <div className="space-y-2 border-t border-ink-800 bg-ink-900 px-4 py-3 shadow-[0_-8px_20px_-8px_rgba(0,0,0,0.6)]">
             {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>}
             <div className="flex justify-end gap-2">

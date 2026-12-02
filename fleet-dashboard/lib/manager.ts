@@ -468,6 +468,36 @@ export interface RouteStop {
   arrival_time?: string | null; // "HH:MM"
 }
 
+/** A pass-through point: only shapes the route line (never a stop). */
+export interface RouteWaypoint {
+  id: string;
+  name?: string | null;
+  lat: number;
+  lng: number;
+  after_stop_order: number;
+  seq: number;
+}
+
+/** One point of a route in order — a stop or a pass-through point (Task 3). */
+export interface RoutePoint {
+  id?: string;
+  kind: "stop" | "waypoint";
+  name?: string | null;
+  lat: number;
+  lng: number;
+  stop_order?: number;
+  dwell_minutes?: number | null;
+  arrival_time?: string | null;
+  /** waypoint only: the stop data set aside, restored if it becomes a stop again */
+  aside?: { dwell_minutes?: number | null; arrival_time?: string | null };
+}
+
+export interface RouteUsage {
+  upcoming_runs: number;
+  start_times: string[];
+  active_trips: number;
+}
+
 export interface ManagerRoute {
   id: string;
   name: string;
@@ -478,7 +508,11 @@ export interface ManagerRoute {
   geometry?: { type: "LineString"; coordinates: [number, number][] } | null;
   is_active: boolean;
   created_at?: string;
+  updated_at?: string | null;
   stops: RouteStop[];
+  waypoints?: RouteWaypoint[];
+  points?: RoutePoint[];
+  usage?: RouteUsage | null;
 }
 
 export async function listRoutes(): Promise<ManagerRoute[]> {
@@ -494,8 +528,62 @@ export interface CreateRouteInput {
   start_time?: string; // "HH:MM" — departure of the first stop
   color?: string; // hex line color
   stops: RouteStop[];
+  /** Ordered stops AND pass-through points (newer backend); `stops` is then ignored. */
+  points?: RoutePoint[];
   // GeoJSON LineString of the road-following path (from Mapbox Directions).
   geometry?: { type: "LineString"; coordinates: [number, number][] };
+}
+
+/** What this route's real trips took between consecutive stops (trusted buckets). */
+export interface LearnedTimes {
+  route_id: string;
+  trips_learned: number;
+  stretches: { from_stop_id: string; to_stop_id: string; median_s: number; p75_s: number; n: number; trips?: number; level: string }[];
+  dwell: { stop_id: string; median_s: number; n: number }[];
+}
+
+export async function getLearnedTimes(routeId: string, start?: string): Promise<LearnedTimes | null> {
+  try {
+    const q = start ? `?start=${encodeURIComponent(start)}` : "";
+    const res = await managerFetch(`/routes/${routeId}/learned-times${q}`);
+    if (!res.ok) return null;
+    return (await res.json()) as LearnedTimes;
+  } catch {
+    return null;
+  }
+}
+
+export interface OnTimeStop {
+  stop_id: string;
+  name: string;
+  stop_order: number;
+  first: boolean;
+  scheduled: string | null;
+  n: number;
+  on_time: number;
+  early: number;
+  late: number;
+  median_delta_min: number | null;
+  suggest: string | null;
+}
+
+export interface OnTimeReport {
+  route_id: string;
+  days: number;
+  trips: number;
+  window: { early_min: number; late_min: number };
+  on_time_pct: number | null;
+  stops: OnTimeStop[];
+}
+
+export async function getRouteOnTime(routeId: string, days = 30): Promise<OnTimeReport | null> {
+  try {
+    const res = await managerFetch(`/routes/${routeId}/on-time?days=${days}`);
+    if (!res.ok) return null;
+    return (await res.json()) as OnTimeReport;
+  } catch {
+    return null;
+  }
 }
 
 export async function createRoute(input: CreateRouteInput): Promise<ManagerRoute> {
@@ -791,9 +879,19 @@ export interface SeverityType {
   explicit: boolean;
 }
 
+export interface ScheduleWindow {
+  early_min: number;
+  late_min: number;
+  default_early_min: number;
+  default_late_min: number;
+  bounds: Record<string, [number, number]>;
+}
+
 export interface SeveritySettings {
   policy_enabled: boolean;
   types: SeverityType[];
+  /** When a bus counts as early / on time / late (Task 3; newer backend). */
+  schedule?: ScheduleWindow;
 }
 
 export async function getSeveritySettings(): Promise<SeveritySettings> {
