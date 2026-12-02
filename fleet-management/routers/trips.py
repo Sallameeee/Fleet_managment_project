@@ -1883,6 +1883,56 @@ def route_version(route_id: str, current_user: dict = Depends(require_role("driv
     return {"route_id": route_id, "updated_at": r[0].get("updated_at")}
 
 
+@router.get("/route-guidance/{route_id}")
+def route_guidance_get(route_id: str, current_user: dict = Depends(require_role("driver"))):
+    """Navigation data for the driver app: the stored route line, every
+    manoeuvre along it (at = metres along the line, road name in Arabic and
+    English, roundabout exit, lanes) and every stop placed on the line with the
+    side of the road and the stopping point. Built in the background from the
+    admin's planned line (route_guidance.py); this read never calls Mapbox. A
+    route without a build yet gets turns from the line's shape (status
+    "pending") and a build is queued. Org-scoped; no active trip needed, so the
+    app can store it on the phone before the trip (works without signal)."""
+    import route_guidance
+    if not route_guidance.enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Navigation is off.")
+    org_id = current_user["org_id"]
+    r = (supabase.table("routes").select("id, geometry, updated_at").eq("id", route_id).eq("org_id", org_id)
+         .limit(1).execute().data)
+    if not r:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route not found.")
+    stops = (supabase.table("route_stops").select("id, lat, lng, stop_order").eq("route_id", route_id)
+             .order("stop_order", desc=False).execute().data) or []
+    return route_guidance.for_route(r[0], stops)
+
+
+class RejoinIn(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+    heading: Optional[float] = Field(None, ge=0, le=360)
+    from_m: Optional[float] = Field(None, ge=0)   # where along the line the bus left it
+    to_m: Optional[float] = Field(None, ge=0)     # the next stop along the line (never skipped)
+
+
+@router.post("/route-guidance/{route_id}/rejoin")
+def route_guidance_rejoin(route_id: str, body: RejoinIn, current_user: dict = Depends(require_role("driver"))):
+    """A short way from a bus that left the planned line back onto it, ahead of
+    where it left and never past the next stop (Mapbox Directions; one request
+    per driver per 15 s). 503 when the service is unavailable: the app then
+    points back to the line by itself."""
+    import route_guidance
+    org_id = current_user["org_id"]
+    r = (supabase.table("routes").select("id, geometry").eq("id", route_id).eq("org_id", org_id)
+         .limit(1).execute().data)
+    if not r:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route not found.")
+    try:
+        return route_guidance.rejoin(r[0], str(current_user["id"]), body.lat, body.lng, body.heading,
+                                     body.from_m, body.to_m)
+    except route_guidance.RejoinError as exc:
+        raise HTTPException(status_code=exc.code, detail=exc.detail)
+
+
 class AttendanceIn(BaseModel):
     student_id: str = Field(..., min_length=1)
     boarded: bool

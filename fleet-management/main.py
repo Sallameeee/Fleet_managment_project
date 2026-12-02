@@ -165,3 +165,13 @@ def _start_speed_profiles() -> None:
     import speed_profile
 
     speed_profile.start_maintenance()
+
+
+@app.on_event("startup")
+def _start_route_guidance() -> None:
+    """Background upkeep of the driver navigation data (route_guidance.py):
+    missing / edited / due routes, 2 per 10 minutes; first pass 4 minutes after
+    start. Off with ROUTE_GUIDANCE=0 or LIFECYCLE_SWEEP=0."""
+    import route_guidance
+
+    route_guidance.start_maintenance()

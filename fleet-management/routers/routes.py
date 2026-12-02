@@ -293,6 +293,12 @@ def _queue_speed_profile(route_id: str) -> None:
         speed_profile.schedule_build(route_id, "route saved")
     except Exception:
         pass
+    # Driver navigation: the manoeuvres along the new / edited line.
+    try:
+        import route_guidance
+        route_guidance.schedule_build(route_id, "route saved")
+    except Exception:
+        pass
 
 
 def _usage(route_ids: list) -> dict:
