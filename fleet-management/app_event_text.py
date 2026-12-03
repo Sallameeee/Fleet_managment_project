@@ -61,6 +61,8 @@ TRIP_BROKEN = {
     "location_on": "location services were turned OFF",
     "location_permission": "the app lost location access",
     "battery_saver": "power saving mode was turned ON",
+    "location_always": "location became allowed only while the app is open",
+    "airplane": "airplane mode was turned ON",
 }
 CONTEXT = {"pre_trip": "before starting the trip", "menu": "from the menu", "trip": "during the trip", "launch": "when the app opened"}
 UPDATE = {
@@ -122,6 +124,21 @@ def describe(type_: str, data: Optional[dict] = None, message: Optional[str] = N
                f" ({d.get('stops', '?')} stops, next #{_n((d.get('next_index') or 0) + 1)})."
     elif t == "svc.restarted":
         text = "Tracking service was killed and restarted by the watchdog."
+    elif t == "svc.exit":
+        import phone_cause
+        said = phone_cause.text(phone_cause.from_exit(d))
+        text = (f"Android's record: the app had stopped ({said[0]})" if said else "Android's record: the app had stopped") +                (f" at {d.get('at')}." if d.get("at") else ".")
+        return text  # the app's message repeats Android's raw words
+    elif t == "svc.boot":
+        text = "The phone had been restarted (or switched off and on) during the trip."
+    elif t == "gps.switch":
+        text = "Location (GPS) was switched " + ("ON on the phone." if d.get("on") else "OFF on the phone — no position can be recorded.")
+    elif t == "trip.server_ended":
+        kind = {"auto": "ended automatically (last stop reached)", "cancelled": "cancelled by the office",
+                "deactivated": "ended: the driver's account was stopped", "ended": "ended on another phone or by the office",
+                "silence": "closed after a long silence", "gone": "no longer on the server"}.get(str(d.get("kind")), str(d.get("kind")))
+        text = f"Phone learned the trip was {kind}" + (" (it had no connection when the trip ended)." if d.get("late") else ".") +                " The driver saw a card explaining it."
+        return text
     elif t == "svc.stopped":
         text = (f"Tracking stopped ({d.get('reason', '?')}): {d.get('fixes', '?')} fixes recorded, "
                 f"{d.get('sent', '?')} uploaded, {d.get('gps_restarts', 0)} GPS restarts.")

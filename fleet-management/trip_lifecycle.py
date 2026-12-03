@@ -66,6 +66,13 @@ PLACE_MAX_M = 300                  # a fix within this of a route stop is "at <s
 TRIP_LIFECYCLE_COLS = "last_signal_at, last_heartbeat_at, last_battery, last_net_state, app_closed_at, conn_lost_at, end_reason, end_detail"
 
 
+def lifecycle_cols() -> str:
+    """TRIP_LIFECYCLE_COLS + the phone's last reported state (061) when present."""
+    if has_col("trips", "last_phone"):
+        return TRIP_LIFECYCLE_COLS + ", last_phone, last_phone_at"
+    return TRIP_LIFECYCLE_COLS
+
+
 # ── schema probes (cached; re-checked every few minutes so a migration applied
 #    while the server runs is picked up without a restart) ──────────────────
 _probe: dict = {}
@@ -203,6 +210,9 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
                     f"لم يصل أي موقع منذ بدء الرحلة {fmt_time_ar(t)}")
         tail_en = " — app still alive, GPS not reporting" if alive else ""
         tail_ar = " — التطبيق يعمل لكن الموقع لا يُرسَل" if alive else ""
+        said = _cause_words(p.get("cause"))
+        if said:
+            tail_en, tail_ar = f" — cause: {said[0]}", f" — السبب: {said[1]}"
         return (f"Connection lost {fmt_time_en(t)} (last known fix{near_en}){tail_en}",
                 f"انقطع الاتصال {fmt_time_ar(t)} (آخر موقع معروف{near_ar}){tail_ar}")
     if type_ == "connection_restored":
@@ -223,40 +233,57 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
             ar += f" — ورُفعت {pts_ar}"
         return (en, ar)
     if type_ == "trip_ended":
-        r = p.get("reason") or "uncertain"
-        ls = parse_dt(p.get("last_signal"))
-        batt = p.get("battery")
-        if r == "normal":
-            # reported_at: the End was pressed OFFLINE and reached the server later.
-            rep = parse_dt(p.get("reported_at"))
-            tail_en = f" (offline; delivered {fmt_time_en(rep)} when the connection returned)" if rep else ""
-            tail_ar = f" (دون إنترنت، ووصل الإنهاء {fmt_time_ar(rep)} بعد عودة الاتصال)" if rep else ""
-            return (f"Trip ended normally {fmt_time_en(t)}{at_en} — driver pressed End Trip{tail_en}",
-                    f"انتهت الرحلة {fmt_time_ar(t)}{at_ar}: أنهى السائق الرحلة{tail_ar}")
-        if r == "auto_completed":
-            if p.get("auto_en") and p.get("auto_ar"):
-                return (p["auto_en"], p["auto_ar"])
-            return (f"Trip ended automatically {fmt_time_en(t)}{at_en}", f"انتهت الرحلة تلقائيًا {fmt_time_ar(t)}{at_ar}")
-        if r == "cancelled":
-            return (f"Trip cancelled by the manager {fmt_time_en(t)}", f"تم إلغاء الرحلة من الإدارة {fmt_time_ar(t)}")
-        if r == "driver_deactivated":
-            return (f"Trip ended {fmt_time_en(t)}: the driver's account was deactivated",
-                    f"انتهت الرحلة {fmt_time_ar(t)}: تم إيقاف حساب السائق")
-        if r == "app_closed":
-            return (f"Trip ended: driver closed the app (last signal {fmt_time_en(ls)}{at_en})",
-                    f"انتهت الرحلة: أغلق السائق التطبيق (آخر إشارة {fmt_time_ar(ls)}{at_ar})")
-        if r == "network_lost_resumed":
-            gap = int(p.get("gap_min") or 0)
-            return (f"Network connection was lost ({en_minutes(gap)}) then resumed — the trip was closed at {fmt_time_en(ls)}",
-                    f"انقطع الاتصال بالشبكة ({ar_minutes(gap)}) ثم عاد — أُغلقت الرحلة {fmt_time_ar(ls)}")
-        if r == "device_power":
-            b_en = f", last battery {batt}%" if batt is not None else ""
-            b_ar = f"، وآخر شحن {ar_num(batt)}٪" if batt is not None else ""
-            return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} — the phone was probably switched off or its battery ran out{b_en}",
-                    f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar}، والأرجح أن الهاتف أُغلق أو نفدت بطاريته{b_ar}")
-        return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} (cause unknown)",
-                f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar} (السبب غير معروف)")
+        en, ar = _trip_ended_messages(p, t, at_en, at_ar)
+        said = _cause_words(p.get("cause")) if (p.get("reason") or "uncertain") in INFERRED_REASONS + ("network_lost_resumed",) else None
+        if said:
+            en = en.replace(" (cause unknown)", "") + f" — cause: {said[0]}"
+            ar = ar.replace(" (السبب غير معروف)", "") + f" — السبب: {said[1]}"
+        return (en, ar)
     return (type_, type_)
+
+
+def _cause_words(cause: Optional[str]) -> Optional[tuple[str, str]]:
+    """Admin words for the cause the PHONE reported (phone_cause.py), or None."""
+    if not cause:
+        return None
+    import phone_cause
+    return phone_cause.text(cause) if phone_cause.enabled() else None
+
+
+def _trip_ended_messages(p: dict, t, at_en: str, at_ar: str) -> tuple[str, str]:
+    r = p.get("reason") or "uncertain"
+    ls = parse_dt(p.get("last_signal"))
+    batt = p.get("battery")
+    if r == "normal":
+        # reported_at: the End was pressed OFFLINE and reached the server later.
+        rep = parse_dt(p.get("reported_at"))
+        tail_en = f" (offline; delivered {fmt_time_en(rep)} when the connection returned)" if rep else ""
+        tail_ar = f" (دون إنترنت، ووصل الإنهاء {fmt_time_ar(rep)} بعد عودة الاتصال)" if rep else ""
+        return (f"Trip ended normally {fmt_time_en(t)}{at_en} — driver pressed End Trip{tail_en}",
+                f"انتهت الرحلة {fmt_time_ar(t)}{at_ar}: أنهى السائق الرحلة{tail_ar}")
+    if r == "auto_completed":
+        if p.get("auto_en") and p.get("auto_ar"):
+            return (p["auto_en"], p["auto_ar"])
+        return (f"Trip ended automatically {fmt_time_en(t)}{at_en}", f"انتهت الرحلة تلقائيًا {fmt_time_ar(t)}{at_ar}")
+    if r == "cancelled":
+        return (f"Trip cancelled by the manager {fmt_time_en(t)}", f"تم إلغاء الرحلة من الإدارة {fmt_time_ar(t)}")
+    if r == "driver_deactivated":
+        return (f"Trip ended {fmt_time_en(t)}: the driver's account was deactivated",
+                f"انتهت الرحلة {fmt_time_ar(t)}: تم إيقاف حساب السائق")
+    if r == "app_closed":
+        return (f"Trip ended: driver closed the app (last signal {fmt_time_en(ls)}{at_en})",
+                f"انتهت الرحلة: أغلق السائق التطبيق (آخر إشارة {fmt_time_ar(ls)}{at_ar})")
+    if r == "network_lost_resumed":
+        gap = int(p.get("gap_min") or 0)
+        return (f"Network connection was lost ({en_minutes(gap)}) then resumed — the trip was closed at {fmt_time_en(ls)}",
+                f"انقطع الاتصال بالشبكة ({ar_minutes(gap)}) ثم عاد — أُغلقت الرحلة {fmt_time_ar(ls)}")
+    if r == "device_power":
+        b_en = f", last battery {batt}%" if batt is not None else ""
+        b_ar = f"، وآخر شحن {ar_num(batt)}٪" if batt is not None else ""
+        return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} — the phone was probably switched off or its battery ran out{b_en}",
+                f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar}، والأرجح أن الهاتف أُغلق أو نفدت بطاريته{b_ar}")
+    return (f"Trip closed by the system: no signal since {fmt_time_en(ls)}{at_en} (cause unknown)",
+            f"أغلق النظام الرحلة: لا توجد إشارة منذ {fmt_time_ar(ls)}{at_ar} (السبب غير معروف)")
 
 
 # ── low-level persistence (never raises) ─────────────────────────────────────
@@ -275,7 +302,7 @@ def load_signals(trip_id: str) -> dict:
     if not has_col("trips", "last_signal_at"):
         return {}
     try:
-        rows = supabase.table("trips").select(TRIP_LIFECYCLE_COLS).eq("id", trip_id).limit(1).execute().data
+        rows = supabase.table("trips").select(lifecycle_cols()).eq("id", trip_id).limit(1).execute().data
         return rows[0] if rows else {}
     except Exception:
         return {}
@@ -358,9 +385,13 @@ def _find_event(trip_id: str, type_: str) -> Optional[dict]:
 
 # ── signals from the phone ───────────────────────────────────────────────────
 def record_signal(trip_id: str, *, at: Optional[datetime] = None, battery=None, net_state=None,
-                  heartbeat: bool = False, app_state: Optional[str] = None) -> None:
+                  heartbeat: bool = False, app_state: Optional[str] = None, phone: Optional[dict] = None,
+                  phone_at: Optional[datetime] = None) -> None:
     at = at or now_utc()
     fields: dict = {"last_signal_at": at.isoformat()}
+    if isinstance(phone, dict):  # 061: what the phone last said about itself (phone_cause.py)
+        fields["last_phone"] = phone
+        fields["last_phone_at"] = (phone_at or at).isoformat()
     if heartbeat:
         fields["last_heartbeat_at"] = at.isoformat()
     if battery is not None:
@@ -380,6 +411,10 @@ def store_heartbeats(trip: dict, beats: list) -> int:
         return 0
     rows = [{"trip_id": trip["id"], "org_id": trip["org_id"], "driver_id": trip.get("driver_id"),
              "sent_at": b["sent_at"].isoformat(), "battery": b.get("battery"), "net_state": b.get("net_state")} for b in beats]
+    if has_col("trip_heartbeats", "phone"):  # 061
+        for r, b in zip(rows, beats):
+            if isinstance(b.get("phone"), dict):
+                r["phone"] = b["phone"]
     try:
         return len(supabase.table("trip_heartbeats").upsert(rows, on_conflict="trip_id,sent_at", ignore_duplicates=True).execute().data)
     except Exception:
@@ -490,7 +525,64 @@ def on_trip_ended(trip: dict, reason: str, *, at: Optional[datetime] = None, det
     if reason == "auto_completed" and isinstance(detail, dict):
         params["auto_en"], params["auto_ar"] = detail.get("message_en"), detail.get("message_ar")
         params["rule"] = detail.get("rule")
+    if isinstance(detail, dict) and detail.get("cause"):
+        params["cause"] = detail["cause"]
     log_event(trip, "trip_ended", occurred_at=at, lat=fx.get("lat"), lng=fx.get("lng"), params=params)
+
+
+def phone_cause_now(sig: dict, since: Optional[datetime]) -> tuple[Optional[str], dict]:
+    """The cause the phone's LAST report shows, if it was sent at or after
+    `since` (the moment fixes stopped). (None, {}) otherwise."""
+    import phone_cause as pc
+    if not pc.enabled() or not isinstance(sig.get("last_phone"), dict):
+        return None, {}
+    at = parse_dt(sig.get("last_phone_at"))
+    if not at or (since and at < since - timedelta(seconds=30)):
+        return None, {}
+    c = pc.from_phone(sig["last_phone"], sig.get("last_net_state"))
+    if c == "no_network":
+        return None, {}  # the phone's report arrived, so it was online then
+    return (c, {"source": "heartbeat", "at": at.isoformat(), "issues": sig["last_phone"].get("issues") or [],
+                "gps": sig["last_phone"].get("gps")}) if c else (None, {})
+
+
+def note_end_cause(trip: dict, beats: list) -> bool:
+    """Heartbeats reached a trip the sweeper had closed for SILENCE: the phone's
+    own report (sent offline, or carried by its restart: Android's record of
+    why the app had stopped) says why it was silent. Add it to the trip's end
+    and rewrite the trip-ended event. Returns True when it changed."""
+    import phone_cause as pc
+    if not pc.enabled():
+        return False
+    try:
+        sig = load_signals(trip["id"])
+        reason = sig.get("end_reason")
+        if reason not in INFERRED_REASONS + ("network_lost_resumed",):
+            return False
+        ended = parse_dt(trip.get("ended_at"))
+        if not ended:
+            return False
+        detail = dict(sig.get("end_detail") or {})
+        cause, ev = pc.cause_for(ended, None, beats)
+        if not cause or pc.rank(cause) >= pc.rank(detail.get("cause")):
+            return False
+        detail.update({"cause": cause, "cause_evidence": ev})
+        update_trip(trip["id"], {"end_detail": detail})
+        e = _find_event(trip["id"], "trip_ended")
+        if e:
+            meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
+            p = {**{k: v for k, v in meta.items() if k not in ("event", "message_en", "message_ar")},
+                 "time": e.get("occurred_at"), "reason": reason, "cause": cause}
+            en, ar = build_messages("trip_ended", p)
+            _update_event(e["id"], {"detail": en, "meta": {**meta, "cause": cause, "message_en": en, "message_ar": ar}})
+            import event_engine
+            for r in event_engine._select(trip_id=trip["id"], type="trip_ended"):
+                event_engine._update(r["id"], {"message_en": en, "message_ar": ar,
+                                               "metrics": {**(r.get("metrics") or {}), "cause": cause}})
+        return True
+    except Exception as exc:
+        log.warning("note_end_cause %s failed: %s", trip.get("id"), str(exc)[:160])
+        return False
 
 
 def revise_to_driver_end(trip: dict, *, at: datetime, reported_at: datetime) -> Optional[dict]:
@@ -598,6 +690,10 @@ def _last_arrival(trip_id: str) -> Optional[dict]:
 def _auto_close(trip: dict, sig: dict, last_signal_at: datetime, now: datetime) -> None:
     reason, evidence = infer_end_reason(sig, last_signal_at)
     evidence["auto_closed_at"] = now.isoformat()
+    fx_at = parse_dt((last_fix(trip["id"]) or {}).get("recorded_at"))
+    cause, cev = phone_cause_now(sig, fx_at)
+    if cause:  # the phone's own last report (location off, permission removed, ...)
+        evidence["cause"], evidence["cause_evidence"] = cause, cev
     ended_at = last_signal_at  # honest: the trip effectively ended when the phone went silent
     try:
         upd = (
@@ -629,7 +725,7 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
     if live_cols:
         cols += ", last_fix_at, live_state, live_state_at"
     try:
-        q = supabase.table("trips").select(cols + (", " + TRIP_LIFECYCLE_COLS if full else "")).eq("status", "active")
+        q = supabase.table("trips").select(cols + (", " + lifecycle_cols() if full else "")).eq("status", "active")
         if only_trip_ids:
             q = q.in_("id", list(only_trip_ids))
         trips = q.execute().data
@@ -660,9 +756,11 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
                 # as "app alive, GPS not reporting" while the phone was simply offline).
                 app_alive = bool(hb and hb > silent_since + timedelta(seconds=30) and (now - hb).total_seconds() <= grace_s * 2)
                 occurred = parse_dt(fx.get("recorded_at")) or silent_since
+                cause, cev = phone_cause_now(sig, occurred)
                 ev = log_event(trip, "connection_lost", occurred_at=occurred, lat=fx.get("lat"), lng=fx.get("lng"),
                                params={"app_alive": app_alive, "silent_since": silent_since.isoformat(),
-                                       **({"no_fix_yet": True} if not fx else {})})
+                                       **({"no_fix_yet": True} if not fx else {}),
+                                       **({"cause": cause, "cause_evidence": cev} if cause else {})})
                 if ev:
                     update_trip(trip["id"], {"conn_lost_at": silent_since.isoformat()})
                     out["connection_lost"] += 1

@@ -51,6 +51,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import event_text as tx
+import phone_cause as pc
 import trip_lifecycle as lc
 from database import supabase
 
@@ -878,7 +879,7 @@ def _conn_messages(r: dict, *, start, end, ongoing, now, not_restored=False) -> 
     return tx.connection_lost(start, end, dur, ongoing=ongoing, place=m.get("place"), buffered=int(m.get("buffered") or 0),
                               app_alive=bool(m.get("app_alive")), gps_off=bool(m.get("gps_off")),
                               no_fix_yet=bool(m.get("no_fix_yet")), not_restored=not_restored,
-                              data_gap_s=m.get("data_gap_s"))
+                              data_gap_s=m.get("data_gap_s"), cause=m.get("cause"))
 
 
 def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, params: Optional[dict] = None,
@@ -888,6 +889,9 @@ def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, para
     place = p.get("place")
     metrics = {"place": place, "app_alive": bool(p.get("app_alive")), "silent_since": p.get("silent_since"),
                "no_fix_yet": bool(p.get("no_fix_yet"))}
+    if p.get("cause"):  # what the phone itself last reported (phone_cause.py)
+        metrics["cause"] = p["cause"]
+        metrics["cause_evidence"] = p.get("cause_evidence") or {}
     # Flapping: lost again within FLAP_MERGE_S of coming back = the same event, reopened.
     prev = None
     for r in _select(trip_id=trip["id"], type="connection_lost"):
@@ -899,6 +903,8 @@ def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, para
         pm = prev.get("metrics") or {}
         metrics = {**pm, **{k: v for k, v in metrics.items() if v}, "interruptions": int(pm.get("interruptions") or 1) + 1}
         metrics["buffered"] = pm.get("buffered")
+        if pm.get("cause") and pc.rank(pm.get("cause")) <= pc.rank(metrics.get("cause")):
+            metrics["cause"], metrics["cause_evidence"] = pm["cause"], pm.get("cause_evidence") or {}
     en, ar = _conn_messages({"metrics": metrics}, start=start, end=None, ongoing=True, now=now)
     return record(trip, "connection_lost", start=start, ongoing=True, key=prev["event_key"] if prev else None,
                   match="key" if prev else "overlap", lat=lat if not prev else prev.get("lat"),
@@ -944,6 +950,62 @@ def recorded_gap_s(trip_id: str, start: datetime, end: datetime) -> Optional[flo
         return None
 
 
+def _phone_beats(trip_id: str, since: datetime) -> list:
+    """The trip's heartbeats that carry the phone's state (061), from `since`
+    (minus a margin: an exit record rides on the first beat after a restart)."""
+    try:
+        import trip_lifecycle as lc
+        if not lc.has_col("trip_heartbeats", "phone"):
+            return []
+        rows = (
+            supabase.table("trip_heartbeats").select("sent_at, net_state, phone").eq("trip_id", trip_id)
+            .gte("sent_at", _iso(since - timedelta(minutes=2))).order("sent_at", desc=False).limit(2000).execute().data
+        ) or []
+        return [r for r in rows if isinstance(r.get("phone"), dict)]
+    except Exception:
+        return []
+
+
+def apply_phone_cause(trip: dict, beats: Optional[list] = None, now: Optional[datetime] = None) -> int:
+    """Heartbeats with the phone's own state arrived (live or as an offline
+    backlog): give every connection-loss / no-location event of the trip the
+    cause they prove — location switched off, permission removed, battery saver,
+    airplane mode, the app closed (and by whom), the phone restarted. Stronger
+    evidence replaces weaker; nothing is guessed. Returns events updated."""
+    if not pc.enabled():
+        return 0
+    now = now or _now()
+    try:
+        rows = [r for t in ("connection_lost", "gps_lost") for r in _select(trip_id=trip["id"], type=t)]
+        if not rows:
+            return 0
+        since = min(_span(r)[0] for r in rows if _span(r)[0]) if any(_span(r)[0] for r in rows) else now
+        stored = _phone_beats(trip["id"], since)
+        seen = {str(b.get("sent_at"))[:19] for b in stored}
+        extra = [b for b in (beats or []) if str(_iso(b["sent_at"]) if isinstance(b.get("sent_at"), datetime) else b.get("sent_at"))[:19] not in seen]
+        allbeats = stored + extra
+        n = 0
+        for r in rows:
+            s, e = _span(r)
+            ongoing = r.get("status") == "ongoing"
+            cause, ev = pc.cause_for(s, None if ongoing else e, allbeats)
+            m = dict(r.get("metrics") or {})
+            if not cause or pc.rank(cause) >= pc.rank(m.get("cause")):
+                continue
+            m["cause"], m["cause_evidence"] = cause, ev
+            if r["type"] == "connection_lost":
+                en, ar = _conn_messages({"metrics": m}, start=s, end=e, ongoing=ongoing, now=now,
+                                        not_restored=bool(m.get("not_restored")))
+            else:
+                en, ar = tx.gps_lost(s, e, ((now if ongoing else e) - s).total_seconds(), ongoing, cause=cause)
+            _update(r["id"], {"metrics": m, "message_en": en, "message_ar": ar})
+            n += 1
+        return n
+    except Exception as exc:
+        log.warning("phone cause %s failed: %s", trip.get("id"), str(exc)[:160])
+        return 0
+
+
 def gps_off_on_connection_lost(trip: dict, since: datetime) -> bool:
     """anomalies.gps_lost merged into a connection_lost at the same moment: mark it."""
     for r in _select(trip_id=trip["id"], type="connection_lost"):
@@ -958,7 +1020,7 @@ def gps_off_on_connection_lost(trip: dict, since: datetime) -> bool:
 
 def gps_lost_opened(trip: dict, since: datetime, *, alert_id: Optional[str] = None, metrics: Optional[dict] = None) -> Optional[dict]:
     now = _now()
-    en, ar = tx.gps_lost(since, None, (now - since).total_seconds(), True)
+    en, ar = tx.gps_lost(since, None, (now - since).total_seconds(), True, cause=(metrics or {}).get("cause"))
     return record(trip, "gps_lost", start=since, ongoing=True, key=f"gps_lost:{trip['id']}:{_iso(since)}", match="key",
                   metrics=metrics or {}, messages=(en, ar), last_seen=now, alert_id=alert_id, now=now)
 
@@ -968,7 +1030,7 @@ def on_fixes_resumed(trip: dict, first_fix_at: datetime) -> None:
     for r in ongoing_of(trip["id"], "gps_lost"):
         s = _dt(r["started_at"])
         end = max(s, first_fix_at)
-        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False)
+        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=(r.get("metrics") or {}).get("cause"))
         record(trip, "gps_lost", start=s, end=end, key=r["event_key"], match="key", metrics=r.get("metrics") or {},
                messages=(en, ar))
 
@@ -993,7 +1055,7 @@ def _close(trip: dict, r: dict, at: datetime, *, reason: str) -> None:
         en, ar = _conn_messages({"metrics": m}, start=s, end=end, ongoing=False, now=end, not_restored=True)
     elif t == "gps_lost":
         end = max(s, at)
-        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False)
+        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=m.get("cause"))
     else:  # ping-driven episodes end at their last evidence; their text has no "so far" any more
         end = _dt(r.get("ended_at")) or _dt(r.get("last_seen_at")) or s
         en = (r.get("message_en") or "").replace(" so far", "")
@@ -1101,7 +1163,7 @@ def sweep(now: Optional[datetime] = None, only_trip_ids: Optional[set] = None) -
                 res = record(trip, t, start=s, ongoing=True, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
                              metrics=m, messages=(en, ar), last_seen=_dt(r.get("last_seen_at")), now=now)
             elif t == "gps_lost":
-                en, ar = tx.gps_lost(s, None, (now - s).total_seconds(), True)
+                en, ar = tx.gps_lost(s, None, (now - s).total_seconds(), True, cause=m.get("cause"))
                 res = record(trip, t, start=s, ongoing=True, key=r["event_key"], match="key", metrics=m, messages=(en, ar),
                              last_seen=now, now=now)
             elif t == "trip_not_started":

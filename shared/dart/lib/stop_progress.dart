@@ -37,6 +37,13 @@ const Map<String, num> stopProgressDefaults = {
   'near_radius_m': 300.0,
   'near_dwell_s': 60.0,
   'near_moving_mps': 3.0,
+  // Flags (1 = on, 0 = off; org overrides may send true/false). Same as
+  // stop_progress.py DEFAULTS: came_along = a bus that drove the route forward
+  // into a stop's radius is at that stop whatever it does next (turnaround, a
+  // bay beside the line); last_stop_stand = a long stand inside the LAST stop's
+  // radius is an arrival even when the bus came in across the line.
+  'came_along': 1,
+  'last_stop_stand': 1,
 };
 
 /// Org-configurable thresholds and their safe ranges (same as stop_progress.py BOUNDS).
@@ -75,6 +82,10 @@ Map<String, double> stopProgressConfig([Map<String, dynamic>? overrides]) {
     cfg['pass_radius_m'] = math.max(cfg['pass_radius_m']!, 1.5 * cfg['arrive_radius_m']!);
   } else {
     cfg['pass_radius_m'] = autoPass;
+  }
+  for (final flag in const ['came_along', 'last_stop_stand']) {
+    final v = ov[flag];
+    if (v is bool) cfg[flag] = v ? 1.0 : 0.0;
   }
   return cfg;
 }
@@ -241,7 +252,10 @@ List<Map<String, dynamic>> _arrive(Map s, Map<String, dynamic> rec, DateTime at,
     'stood': 'stood still ${_fmt0(rec['stand_s'] as num?)} s',
     'long': 'did not move on for ${_fmt0(rec['still_s'] as num?)} s (phone speed unreliable)',
     'dwell': 'inside the radius ${_fmt0(_dwell(rec))} s (no device speed)',
-  }[how]! + (rec['turned_in'] == true ? ', turned onto the route there' : '');
+  }[how]! +
+      (rec['turned_in'] == true
+          ? ', turned onto the route there'
+          : (rec['terminus'] == true ? ' at the last stop (came in across the route line)' : ''));
   return [
     _decision('stop_arrived', s, at, 'arrived at ${_name(s)}: $why ($conf confidence)', {
       'arrival': rec['entered_at'], 'distance_m': _r1(d), 'dwell_s': _dwell(rec), 'stand_s': _r1(rec['stand_s'] as num?),
@@ -372,11 +386,15 @@ List<Map<String, dynamic>> _enter(Map<String, dynamic> st, List<Map> stops, int 
   return out;
 }
 
+/// The bus already drove the route forward into this stop's radius.
+bool _came(Map? rec, Map<String, double>? cfg) =>
+    rec != null && rec['came_along'] == true && ((cfg ?? const {})['came_along'] ?? 1) > 0;
+
 /// Why a FIRST arrival must not count (route mode; see stop_progress.py _blocked).
-String? _blocked(Map rm, Map pl) {
+String? _blocked(Map rm, Map pl, [Map? rec, Map<String, double>? cfg]) {
   final head = rm['head'];
   if (head == 'back' && ((rm['back_m'] as num?) ?? 0) >= 40.0) return 'wrong_way';
-  if (head == 'cross' && (pl['offset'] as num) <= 25.0 && (rm['off'] as num) <= 30.0) return 'crossing';
+  if (head == 'cross' && (pl['offset'] as num) <= 25.0 && (rm['off'] as num) <= 30.0 && !_came(rec, cfg)) return 'crossing';
   return null;
 }
 
@@ -581,7 +599,8 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
   double nearDist(int i, double dEnd) {
     final pl = place(i);
     if (pl == null) return dEnd;
-    if ((rm!['off'] as num).toDouble() > r / 2 || _blocked(rm, pl) != null || _rec(st, stops[i])['blocked'] != null) {
+    final recI = _rec(st, stops[i]);
+    if ((rm!['off'] as num).toDouble() > r / 2 || _blocked(rm, pl, recI, cfg) != null || (recI['blocked'] != null && !_came(recI, cfg))) {
       return double.infinity;
     }
     final g = (rm['a'] as double) - (pl['along'] as num).toDouble();
@@ -604,18 +623,31 @@ List<Map<String, dynamic>> stepProgress(Map<String, dynamic> st, List<Map> stops
     }
     final pl = place(i);
     if (pl != null && pl['far'] == true) rec['pin_far'] = true;
+    if (pl != null && rm!['head'] == 'fwd' && endD[i]! <= r && rec['came_along'] != true) {
+      rec['came_along'] = true; // drove the route forward into this stop's radius
+    }
     _trackNear(rec, nearDist(i, endD[i]!), t, speed, cfg);
   }
 
   String? blocked(int i) {
     final pl = place(i);
-    return pl != null ? _blocked(rm!, pl) : null;
+    return pl != null ? _blocked(rm!, pl, _rec(st, stops[i]), cfg) : null;
   }
 
   String? gate(int i, Map<String, dynamic> rec) {
     if (rm == null) return null;
     final pl = place(i);
-    final why = (rec['blocked'] as String?) ?? (pl != null ? _blocked(rm, pl) : null);
+    final why = (rec['blocked'] as String?) ?? (pl != null ? _blocked(rm, pl, rec, cfg) : null);
+    if (why == 'crossing' && _came(rec, cfg)) {
+      rec['blocked'] = null;
+      return null;
+    }
+    if (why == 'crossing' && i == n - 1 && (cfg['last_stop_stand'] ?? 1) > 0 && (endD[i] ?? double.infinity) <= r &&
+        math.max(((rec['stand_s'] as num?) ?? 0).toDouble(), ((rec['still_s'] as num?) ?? 0).toDouble()) >= cfg['long_inside_s']!) {
+      rec['blocked'] = null;
+      rec['terminus'] = true;
+      return null;
+    }
     if (why == 'crossing' && rec['blocked'] != null && pl != null && rm['moved'] == true &&
         (rm['hlast'] == 'fwd' || rm['hlast'] == 'back')) {
       rec['blocked'] = null;
@@ -780,6 +812,15 @@ List<Map<String, dynamic>> finalizeProgress(Map<String, dynamic> st, List<Map> s
   while ((st['k'] as int) < stops.length) {
     final i = st['k'] as int;
     final atStop = st['inside'] == stops[i]['id'];
+    final rec = _rec(st, stops[i]);
+    // The trip ENDED where the bus was standing: a stand held back as "crossing
+    // the route" is a real arrival (same rule as stop_progress.py finalize).
+    final how = atStop && rec['arrived'] != true && rec['blocked'] == 'crossing' ? _stopped(rec, cfg) : null;
+    if (how != null) {
+      rec['blocked'] = null;
+      rec['turned_in'] = true;
+      out.addAll(_arrive(stops[i], rec, t, ((rec['closest_m'] as num?) ?? 0).toDouble(), how, cfg));
+    }
     out.addAll(_closeStop(st, stops, i, t, cfg, atStop ? 'trip ended at this stop' : 'trip ended before reaching it'));
   }
   st['inside'] = null;

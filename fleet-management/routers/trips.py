@@ -11,6 +11,7 @@ Gating split:
   * list (GET)   -> manager view, require_permission("manage_trips"), org-scoped.
 """
 
+import json
 import logging
 import math
 from datetime import date, datetime, time, timedelta, timezone
@@ -194,6 +195,20 @@ class HeartbeatIn(BaseModel):
     sent_at: datetime
     battery: Optional[int] = Field(None, ge=0, le=100)
     net_state: Optional[str] = Field(None, max_length=16)
+    # The phone's own state (driver app, 061): problems it sees (location off,
+    # permission removed, battery saver, airplane mode), GPS state, and after a
+    # restart Android's record of why the app had stopped. See phone_cause.py.
+    phone: Optional[dict] = None
+
+
+def _phone_state(v) -> Optional[dict]:
+    """A heartbeat's phone state, kept only when it is a small JSON object."""
+    if not isinstance(v, dict):
+        return None
+    try:
+        return v if len(json.dumps(v, default=str)) <= 4000 else None
+    except Exception:
+        return None
 
 
 class AppStateIn(BaseModel):
@@ -1019,7 +1034,9 @@ def trip_status(trip_id: str, current_user: dict = Depends(require_role("driver"
         except Exception:
             pass
     end_reason = None
-    if row["status"] == "completed":
+    # completed: normal / auto_completed; cancelled: cancelled / driver_deactivated
+    # (the driver app shows a card that says which).
+    if row["status"] in ("completed", "cancelled"):
         try:
             end_reason = lifecycle.load_signals(trip_id).get("end_reason")
         except Exception:
@@ -1364,6 +1381,7 @@ def post_pings(
         # when it was ended automatically just now.
         "trip_status": "completed" if auto_end else trip["status"],
         "end_reason": "auto_completed" if auto_end else None,
+        "ended_at": auto_end.get("ended_at") if auto_end else None,
         # The speed limit in force at the newest fix (Task 4) — the driver app
         # shows it when it has no route profile of its own (off the route line).
         "speed_limit": detection.get("speed_limit") if isinstance(detection, dict) else None,
@@ -1465,21 +1483,35 @@ def post_heartbeat(
         dt = b.sent_at if b.sent_at.tzinfo else b.sent_at.replace(tzinfo=timezone.utc)
         if dt > now + FUTURE_SKEW_TOLERANCE:
             dt = now
-        norm.append({"sent_at": dt, "battery": b.battery, "net_state": b.net_state})
+        norm.append({"sent_at": dt, "battery": b.battery, "net_state": b.net_state, "phone": _phone_state(b.phone)})
     norm.sort(key=lambda n: n["sent_at"])
     stored = 0
     prev_sig = lifecycle.load_signals(trip_id) if trip["status"] == "active" else {}
+    told = [n for n in norm if n.get("phone")]
     if trip["status"] == "active":
         stored = lifecycle.store_heartbeats(trip, norm)
         last = norm[-1] if norm else {}
-        lifecycle.record_signal(trip_id, at=now, battery=last.get("battery"), net_state=last.get("net_state"), heartbeat=True)
+        lifecycle.record_signal(trip_id, at=now, battery=last.get("battery"), net_state=last.get("net_state"), heartbeat=True,
+                                phone=told[-1]["phone"] if told else None, phone_at=told[-1]["sent_at"] if told else None)
         _log_heartbeats(trip, norm, prev_sig, now, stored)
+        # The phone said something is wrong, reported an earlier stop, or sent
+        # a backlog: give the trip's silence events the cause it proves.
+        if told and (len(norm) > 1 or prev_sig.get("conn_lost_at") or any(
+                (n["phone"].get("issues") or n["phone"].get("exit") or n["phone"].get("restart")
+                 or n["phone"].get("gps") not in (None, "ok")) for n in told)):
+            event_engine.apply_phone_cause(trip, told, now=now)
     else:
         lifecycle.on_signal_after_close(trip, kind="heartbeat", at=now)
+        if told:
+            lifecycle.store_heartbeats(trip, told)
+            lifecycle.note_end_cause(trip, told)
+            event_engine.apply_phone_cause(trip, told, now=now)
         trip_events.emit(trip, "heartbeat_after_end", f"heartbeat received for a {trip['status']} trip — the app is told to reset",
                          {"beats": len(norm), "status": trip["status"]}, occurred_at=now)
     return {"trip_id": trip_id, "status": trip["status"], "stored": stored,
-            "end_reason": (prev_sig or lifecycle.load_signals(trip_id)).get("end_reason") if trip["status"] != "active" else None}
+            "end_reason": (prev_sig or lifecycle.load_signals(trip_id)).get("end_reason") if trip["status"] != "active" else None,
+            # When it ended, so a phone that learns it late can say "ended at 10:42".
+            "ended_at": trip.get("ended_at") if trip["status"] != "active" else None}
 
 
 def _log_heartbeats(trip: dict, beats: list, prev_sig: dict, now: datetime, stored: int) -> None:

@@ -360,7 +360,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                             anomalies.wrong_way_detected(trip, d, state.get("last_fix"))
                         except Exception as exc:
                             log.warning("wrong-way alert %s failed: %s", trip.get("id"), str(exc)[:160])
-                summ = {**sp.summary(state, stops, cfg, route), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+                summ = {**sp.summary(state, stops, cfg, route), "stop_config": sp.app_config(cfg)}
                 eta = None
                 try:
                     import eta_runtime
@@ -427,7 +427,7 @@ def view(trip: dict, with_line: bool = False) -> dict:
         except Exception:
             pass
     route, coords = route_runtime.load(trip.get("route_id"), stops, cfg["arrive_radius_m"])
-    out = {**sp.summary(state, stops, cfg, route), "stop_config": {k: cfg[k] for k in sp.BOUNDS}}
+    out = {**sp.summary(state, stops, cfg, route), "stop_config": sp.app_config(cfg)}
     if route is not None and not route.get("ok"):
         out["route"] = {"quality": route.get("quality"), "length_m": round(route.get("length_m") or 0.0, 1),
                         "along_m": None, "on_route": False, "offset_m": None, "wrong_way": False}

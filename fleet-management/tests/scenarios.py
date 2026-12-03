@@ -237,6 +237,23 @@ SCENARIOS = [
               ("drive", o(0, 2500), 40), ("drive", o(30, 2500), 15), ("drive", o(30, 1460), 40), ("dwell", 40),
               ("drive", o(30, 0), 40), ("dwell", 40)],
          expect=[V, V, V, V], arrivals=[0, 1, 2, 3], forbid=["stop_upgraded"], route_only=True, seed=46, sigma=8),
+    # 1 Dec 2026 (test55): the route line ends at the last stop; the bus went
+    # round the block, came back across the line, parked beside the stop for
+    # minutes, then drove off sideways. Was held back as "crossing" for good.
+    dict(id="G7", group="Route-aware", title="Last stop: loops round, parks beside the stop across the line 3 min, leaves sideways",
+         road=LINE3, stops=[LINE3[0], LINE3[1], o(15, 3000)],
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[1], 40), ("dwell", 45),
+              ("drive", o(0, 2880), 40), ("drive", o(180, 2880), 25), ("drive", o(180, 3010), 20),
+              ("drive", o(25, 3010), 20), ("dwell", 180), ("drive", o(220, 3010), 25)],
+         expect=[V, V, V], route_only=True, seed=47, sigma=5),
+    # A bay beside a mid-route stop: the bus drives the route into the stop,
+    # swings out and back into the bay across the line, waits, leaves sideways.
+    dict(id="G8", group="Route-aware", title="Bay beside stop 2: comes along the route, pulls in across the line, leaves sideways",
+         road=LINE3, stops=LINE3,
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", o(0, 1490), 40), ("drive", o(0, 1540), 20),
+              ("drive", o(90, 1540), 20), ("drive", o(22, 1500), 15), ("dwell", 60), ("drive", o(200, 1500), 25),
+              ("drive", o(200, 2100), 40), ("drive", o(0, 2200), 30), ("drive", LINE3[2], 40), ("dwell", 45)],
+         expect=[V, V, V], route_only=True, seed=48, sigma=5),
 ]
 
 

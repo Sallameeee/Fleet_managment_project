@@ -83,6 +83,20 @@ DEFAULTS = {
     "near_radius_m": 300.0,
     "near_dwell_s": 60.0,
     "near_moving_mps": 3.0,
+    # CAME ALONG (flag, on by default): a bus that already drove the route
+    # forward into a stop's radius is AT that stop, whatever it does next - a
+    # turnaround at the last stop, pulling into a bay or a terminal beside the
+    # line. Its later sideways movement no longer blocks the arrival as
+    # "crossing" (meant for a bus that never drove the route there: a flyover, a
+    # crossing road). Org-switchable: log_settings.stop_progress.came_along = false.
+    "came_along": True,
+    # LAST STOP (flag, on by default): the end of the line is where buses turn
+    # around and pull into terminals from side roads. A long stand (>=
+    # long_inside_s) inside the LAST stop's radius is an arrival even when the
+    # bus came in across the line. 1 Dec 2026 (test55): the bus looped round,
+    # parked beside the final stop for 7 minutes and was never credited, so the
+    # trip did not end by itself. Org-switchable: last_stop_stand = false.
+    "last_stop_stand": True,
 }
 
 
@@ -109,6 +123,10 @@ BOUNDS = {
 }
 
 
+# On/off rule switches (bool, default on; org override in the same jsonb).
+FLAGS = ("came_along", "last_stop_stand")
+
+
 def config(overrides: Optional[dict] = None) -> dict:
     """Effective config. Every key in BOUNDS is org-configurable (clamped to its
     range). The pass radius follows the arrive radius (>= 2.5 x radius, never
@@ -125,7 +143,16 @@ def config(overrides: Optional[dict] = None) -> dict:
         cfg["pass_radius_m"] = max(cfg["pass_radius_m"], 1.5 * cfg["arrive_radius_m"])
     else:
         cfg["pass_radius_m"] = auto_pass
+    for flag in FLAGS:
+        if isinstance(ov.get(flag), bool):
+            cfg[flag] = ov[flag]
     return cfg
+
+
+def app_config(cfg: dict) -> dict:
+    """The effective config as sent to the driver app (progress.stop_config):
+    every org-configurable number plus the on/off rule flags."""
+    return {**{k: cfg[k] for k in BOUNDS}, **{k: bool(cfg.get(k, True)) for k in FLAGS}}
 
 
 # ── geometry ─────────────────────────────────────────────────────────────────
@@ -479,7 +506,8 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route:
         pl = place(i)
         if pl is None:
             return d_end
-        if rm["off"] > R / 2 or _blocked(rm, pl) or _rec(state, stops[i]).get("blocked"):
+        rec_i = _rec(state, stops[i])
+        if rm["off"] > R / 2 or _blocked(rm, pl, rec_i, cfg) or (rec_i.get("blocked") and not _came(rec_i, cfg)):
             return INF
         g = rm["a"] - pl["along"]
         return -g if g < 0 else g
@@ -496,11 +524,13 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route:
         pl = place(i)
         if pl is not None and pl["far"]:
             rec["pin_far"] = True
+        if pl is not None and rm.get("head") == "fwd" and end_d[i] <= R and not rec.get("came_along"):
+            rec["came_along"] = True  # drove the route forward into this stop's radius
         _track_near(rec, near_dist(i, end_d[i]), t, speed, cfg)
 
     def blocked(i):
         pl = place(i)
-        return _blocked(rm, pl) if pl is not None else None
+        return _blocked(rm, pl, _rec(state, stops[i]), cfg) if pl is not None else None
 
     def gate(i, rec):
         """Why a FIRST arrival at stop i must not count now (route mode), or None.
@@ -510,7 +540,14 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route:
         if rm is None:
             return None
         pl = place(i)
-        why = rec.get("blocked") or (_blocked(rm, pl) if pl is not None else None)
+        why = rec.get("blocked") or (_blocked(rm, pl, rec, cfg) if pl is not None else None)
+        if why == "crossing" and _came(rec, cfg):
+            rec["blocked"] = None
+            return None
+        if why == "crossing" and i == n - 1 and cfg.get("last_stop_stand", True) and end_d.get(i, INF) <= R                 and max(rec.get("stand_s") or 0.0, rec.get("still_s") or 0.0) >= cfg["long_inside_s"]:
+            rec["blocked"] = None
+            rec["terminus"] = True
+            return None
         if why == "crossing" and rec.get("blocked") and pl is not None and rm.get("moved")                 and rm.get("hlast") in ("fwd", "back"):
             rec["blocked"] = None
             rec["turned_in"] = True
@@ -675,15 +712,22 @@ def _track_near(rec: dict, d: float, t: datetime, speed, cfg: dict) -> None:
         rec["near_stand_since"] = None
 
 
-def _blocked(rm: dict, pl: dict) -> Optional[str]:
+def _came(rec: Optional[dict], cfg: Optional[dict]) -> bool:
+    """The bus already drove the route forward into this stop's radius."""
+    return bool(rec and rec.get("came_along") and (cfg or DEFAULTS).get("came_along", True))
+
+
+def _blocked(rm: dict, pl: dict, rec: Optional[dict] = None, cfg: Optional[dict] = None) -> Optional[str]:
     """Why a FIRST arrival at a stop's place must not count (route mode): the bus
     is driving the wrong way along the line (>= 40 m backwards), or it crossed
     the line (a flyover or a crossing road) right at a stop that sits ON the line.
-    A side-street stop (pin off the line) may be reached across the line."""
+    A side-street stop (pin off the line) may be reached across the line, and so
+    may a stop the bus already reached driving the route forward (a turnaround
+    or a bay beside the line - see DEFAULTS["came_along"])."""
     head = rm.get("head")
     if head == "back" and (rm.get("back_m") or 0.0) >= 40.0:
         return "wrong_way"
-    if head == "cross" and pl["offset"] <= 25.0 and rm["off"] <= 30.0:
+    if head == "cross" and pl["offset"] <= 25.0 and rm["off"] <= 30.0 and not _came(rec, cfg):
         return "crossing"
     return None
 
@@ -732,6 +776,8 @@ def _arrive(s: dict, rec: dict, at: datetime, d: float, how: str, cfg: dict) -> 
            "dwell": f"inside the radius {round(_dwell(rec) or 0)} s (no device speed)"}[how]
     if rec.get("turned_in"):
         why += ", turned onto the route there"
+    elif rec.get("terminus"):
+        why += " at the last stop (came in across the route line)"
     return [_decision("stop_arrived", s, at, f"arrived at {_name(s)}: {why} ({conf} confidence)",
                       arrival=rec["entered_at"], distance_m=_r1(d), dwell_s=_dwell(rec),
                       stand_s=_r1(rec.get("stand_s")), min_speed_mps=_r1(rec.get("min_speed")),
