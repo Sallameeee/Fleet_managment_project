@@ -245,15 +245,16 @@ SCENARIOS = [
          ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", LINE3[1], 40), ("dwell", 45),
               ("drive", o(0, 2880), 40), ("drive", o(180, 2880), 25), ("drive", o(180, 3010), 20),
               ("drive", o(25, 3010), 20), ("dwell", 180), ("drive", o(220, 3010), 25)],
-         expect=[V, V, V], route_only=True, seed=47, sigma=5),
+         expect=[V, V, V], route_only=True, guard=True, seed=47, sigma=5),
     # A bay beside a mid-route stop: the bus drives the route into the stop,
-    # swings out and back into the bay across the line, waits, leaves sideways.
-    dict(id="G8", group="Route-aware", title="Bay beside stop 2: comes along the route, pulls in across the line, leaves sideways",
+    # overshoots it a little, pulls back across the line into the bay, waits,
+    # leaves sideways. A guard: the route rule must not refuse it.
+    dict(id="G8", group="Route-aware", title="Bay beside stop 2: overshoots along the route, pulls back across into the bay, leaves sideways",
          road=LINE3, stops=LINE3,
-         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", o(0, 1490), 40), ("drive", o(0, 1540), 20),
-              ("drive", o(90, 1540), 20), ("drive", o(22, 1500), 15), ("dwell", 60), ("drive", o(200, 1500), 25),
+         ops=[APPROACH, ("drive", LINE3[0], 35), ("dwell", 45), ("drive", o(0, 1490), 40), ("drive", o(0, 1525), 15),
+              ("drive", o(25, 1515), 8), ("drive", o(22, 1500), 6), ("dwell", 60), ("drive", o(200, 1500), 25),
               ("drive", o(200, 2100), 40), ("drive", o(0, 2200), 30), ("drive", LINE3[2], 40), ("dwell", 45)],
-         expect=[V, V, V], route_only=True, seed=48, sigma=5),
+         expect=[V, V, V], route_only=True, guard=True, seed=48, sigma=5),
 ]
 
 

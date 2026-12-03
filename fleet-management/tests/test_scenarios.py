@@ -43,9 +43,10 @@ class RouteModeCatalog(unittest.TestCase):
 
     def test_route_scenarios_need_the_route(self):
         # Without the route line the same traces are decided wrongly — this is
-        # what the route awareness adds.
+        # what the route awareness adds. Guards (G7, G8) are the opposite: the
+        # plain rule already gets them right, and the route rule must too.
         for sc in S.SCENARIOS:
-            if not sc.get("route_only"):
+            if not sc.get("route_only") or sc.get("guard"):
                 continue
             with self.subTest(sc["id"]):
                 self.assertNotEqual(S.check(dict(sc, require=None), S.run(sc)), [])

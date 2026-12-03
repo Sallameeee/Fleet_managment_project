@@ -544,11 +544,13 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route:
         if why == "crossing" and _came(rec, cfg):
             rec["blocked"] = None
             return None
-        if why == "crossing" and i == n - 1 and cfg.get("last_stop_stand", True) and end_d.get(i, INF) <= R                 and max(rec.get("stand_s") or 0.0, rec.get("still_s") or 0.0) >= cfg["long_inside_s"]:
+        if why == "crossing" and i == n - 1 and cfg.get("last_stop_stand", True) and end_d.get(i, INF) <= R \
+                and max(rec.get("stand_s") or 0.0, rec.get("still_s") or 0.0) >= cfg["long_inside_s"]:
             rec["blocked"] = None
             rec["terminus"] = True
             return None
-        if why == "crossing" and rec.get("blocked") and pl is not None and rm.get("moved")                 and rm.get("hlast") in ("fwd", "back"):
+        if why == "crossing" and rec.get("blocked") and pl is not None and rm.get("moved") \
+                and rm.get("hlast") in ("fwd", "back"):
             rec["blocked"] = None
             rec["turned_in"] = True
             return None
@@ -574,7 +576,8 @@ def step(state: dict, stops: list, fix: dict, cfg: Optional[dict] = None, route:
         # Stops close together: already inside the NEXT stop's radius and nearer
         # to it — and MOVING (a standing bus whose GPS noise leans toward the next
         # pin is still at this stop).
-        if k + 1 < n and end_d.get(k + 1, 1e18) <= R and end_d[k + 1] < end_d[k]                 and (speed is None or speed > cfg["stand_mps"]):
+        if k + 1 < n and end_d.get(k + 1, 1e18) <= R and end_d[k + 1] < end_d[k] \
+                and (speed is None or speed > cfg["stand_mps"]):
             out += _close_stop(state, stops, k, t, cfg, f"reached the next stop {_name(stops[k + 1])} right after it")
             out.append(_next_changed(stops, state, t, "stops close together"))
             out += _enter(state, stops, k + 1, t, end_d[k + 1], speed, cfg, stand, blocked(k + 1), rm)
