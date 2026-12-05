@@ -1,5 +1,7 @@
 "use client";
 
+import { TRIPS_ON } from "@/lib/managerNav";
+import { tripHref } from "@/lib/trips";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -244,7 +246,7 @@ function Title({ r }: { r: TodayRow }) {
 
 function Actions({ r, t, canDebug, primary }: { r: TodayRow; t: (k: string) => string; canDebug: boolean; primary?: "call" | "view" }) {
   const tel = telHref(r.driver_phone);
-  const view = r.trip_id ? (r.group === "running" || r.problem === "no_location" || r.problem === "off_route" ? "/manager/full-view" : "/manager/history") : null;
+  const view = r.trip_id ? (r.group === "running" || r.problem === "no_location" || r.problem === "off_route" ? "/manager/full-view" : TRIPS_ON ? tripHref(r.trip_id) : "/manager/history") : null;
   const strong =
     "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-brand";
   return (

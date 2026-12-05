@@ -157,6 +157,22 @@ from routers import speed_limits as _speed_limits  # noqa: E402
 app.include_router(_speed_limits.router)
 
 
+# Trips section (list, trip page, replay, logs, notes; both modules).
+from routers import trip_records as _trip_records  # noqa: E402
+
+app.include_router(_trip_records.router)
+
+
+@app.on_event("startup")
+def _start_trip_summaries() -> None:
+    """Background measuring of finished trips (trip_summary.py): distance, top
+    speed, moving time, gaps — so the Trips list never reads GPS points. Off with
+    TRIP_SUMMARY=0 or LIFECYCLE_SWEEP=0."""
+    import trip_summary
+
+    trip_summary.start_maintenance()
+
+
 @app.on_event("startup")
 def _start_speed_profiles() -> None:
     """Background upkeep of the road speed-limit profiles (missing / edited /

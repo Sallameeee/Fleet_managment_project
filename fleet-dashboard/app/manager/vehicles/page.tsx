@@ -18,6 +18,8 @@ import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
+import { TripsOfLink } from "@/components/trips/ui";
+import { TRIPS_ON } from "@/lib/managerNav";
 
 const VEHICLE_COLUMNS = [
   { key: "bus_number", header: "bus_number", aliases: ["bus number", "bus"] },
@@ -202,6 +204,7 @@ export default function ManagerVehiclesPage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1.5">
+                      {TRIPS_ON && <TripsOfLink by="vehicle" id={v.id} label={t("nav.trips")} />}
                       <button onClick={() => openEdit(v)} title={t("vehicles.editVehicle")} aria-label={t("vehicles.editVehicle")} className="rounded-md border border-ink-700 p-1.5 text-slate-300 hover:border-brand hover:text-white"><EditIcon /></button>
                       <button onClick={() => handleDelete(v)} title={t("common.delete")} aria-label={t("common.delete")} className="rounded-md border border-red-500/40 p-1.5 text-red-300 hover:bg-red-500/10"><TrashIcon /></button>
                     </div>

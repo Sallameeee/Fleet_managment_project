@@ -780,6 +780,8 @@ export interface AlertEvent {
   notified_at: string | null;
   escalation_count?: number;
   trip_id: string | null;
+  trip_no?: number | null;
+  trip_code?: string | null;
   driver_name: string | null;
   route_name: string | null;
   vehicle_bus_number: string | null;
@@ -821,6 +823,8 @@ export interface PulseItem {
   message_ar: string | null;
   notified_at: string;
   sound: boolean;
+  trip_id?: string | null;
+  trip_code?: string | null;
 }
 
 export interface EventPulse {

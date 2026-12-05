@@ -9,14 +9,11 @@ from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
 
-import trip_lifecycle as lifecycle
 from alert_text import alert_message_ar
 from auth import get_current_user
-import gps_filter
 from database import supabase
 import live_status
 from routers.reports import LOCAL_TZ  # Egypt UTC+2, for month boundaries
-from routers.trips import _haversine_m  # reuse the geofence haversine
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -74,39 +71,28 @@ def dashboard_summary(
 
     mtrips = (
         supabase.table("trips")
-        .select("id, driver_id")
+        .select("id, org_id, driver_id, status, started_at, ended_at, summary, summary_at")
         .eq("org_id", org_id)
         .gte("started_at", start_utc.isoformat())
         .lt("started_at", end_utc.isoformat())
         .execute()
     ).data
-    trip_driver = {t["id"]: t["driver_id"] for t in mtrips}
     trips_by_driver: dict = defaultdict(int)
     for t in mtrips:
         trips_by_driver[t["driver_id"]] += 1
 
+    # Distance from each trip's measured summary (trip_summary.py) — the same km
+    # the Trips list, the trip page and Reports show; no GPS point is read here.
+    import trip_summary
     km_by_driver: dict = defaultdict(float)
-    trip_ids = list(trip_driver.keys())
-    if trip_ids:
-        # Bounded to this month's trips (filtered by trip_id), single pass.
-        pings = (
-            supabase.table("location_pings")
-            .select("trip_id, lat, lng, recorded_at")
-            .in_("trip_id", trip_ids)
-            .order("trip_id", desc=False)
-            .order("recorded_at", desc=False)
-            .execute()
-        ).data
-        pings = gps_filter.clean_grouped(pings)  # shared plausibility rule (no spikes/duplicates in km & speed stats)
-        prev_tid = None
-        plat = plng = None
-        for p in pings:
-            tid = p["trip_id"]
-            if tid != prev_tid:
-                prev_tid, plat, plng = tid, None, None
-            if plat is not None:
-                km_by_driver[trip_driver[tid]] += _haversine_m(plat, plng, p["lat"], p["lng"])
-            plat, plng = p["lat"], p["lng"]
+    refreshed = 0
+    for t in mtrips:
+        s = t.get("summary") if isinstance(t.get("summary"), dict) else None
+        if trip_summary.stale(t) and refreshed < 6:
+            s = trip_summary.ensure(t) or s
+            refreshed += 1
+        if s and s.get("distance_km") is not None:
+            km_by_driver[t["driver_id"]] += float(s["distance_km"]) * 1000.0
 
     top_driver = None
     if km_by_driver:
@@ -130,29 +116,36 @@ def dashboard_summary(
             pass
 
     # --- Live alerts feed ----------------------------------------------------
-    # `meta` (046) carries the Arabic message of trip-lifecycle log points; older
-    # detection alerts are translated from their English detail (alert_text).
-    _cols = "id, type, detail, occurred_at, is_read, driver_id" + (", meta" if lifecycle.has_col("alerts", "meta") else "")
-    alert_rows = (
-        supabase.table("alerts")
-        .select(_cols)
+    # The same events as the Alerts page and the trip page (alert_events, the
+    # Task 2 engine), so every screen counts the same things.
+    import event_engine
+    ev_rows = (
+        supabase.table(event_engine.TABLE)
+        .select("id, type, severity, message_en, message_ar, started_at, is_read, driver_id, trip_id")
         .eq("org_id", org_id)
-        .order("occurred_at", desc=True)
+        .order("started_at", desc=True)
         .limit(alerts_limit)
         .execute()
-    ).data
+    ).data or []
+    trip_nos = {}
+    tids = list({a["trip_id"] for a in ev_rows if a.get("trip_id")})
+    if tids:
+        trip_nos = {t["id"]: t.get("trip_no") for t in
+                    (supabase.table("trips").select("id, trip_no").in_("id", tids).execute().data or [])}
     alerts = [
         {
             "id": a["id"],
             "type": a["type"],
-            "detail": a.get("detail"),
-            "detail_ar": ((a.get("meta") or {}).get("message_ar") if isinstance(a.get("meta"), dict) else None)
-            or alert_message_ar(a.get("type"), a.get("detail")),
-            "occurred_at": a.get("occurred_at"),
+            "severity": a.get("severity"),
+            "detail": a.get("message_en"),
+            "detail_ar": a.get("message_ar") or alert_message_ar(a.get("type"), a.get("message_en")),
+            "occurred_at": a.get("started_at"),
             "is_read": a.get("is_read"),
             "driver_name": driver_name.get(a.get("driver_id")),
+            "trip_id": a.get("trip_id"),
+            "trip_code": f"TR-{trip_nos[a['trip_id']]}" if trip_nos.get(a.get("trip_id")) else None,
         }
-        for a in alert_rows
+        for a in ev_rows
     ]
 
     return {"drivers": driver_counts, "top_driver": top_driver, "alerts": alerts}

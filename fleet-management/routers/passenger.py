@@ -285,15 +285,37 @@ def _trip_events_today(org_id: str, route_id, driver_id) -> Optional[dict]:
         if not rows:
             return None
         t = rows[0]
-        evs = (
-            supabase.table("alerts").select("type, lat, lng, detail, occurred_at" + (", meta" if lifecycle.has_col("alerts", "meta") else ""))
-            .eq("trip_id", t["id"]).in_("type", list(lifecycle.EVENT_TYPES)).order("occurred_at", desc=False).execute().data
-        )
+        # The same events as the Alerts page and the trip page (alert_events),
+        # in the shape the parent / student app has always read. A connection
+        # episode becomes "lost" + "restored"; parents get plain words, not the
+        # technical cause the admin sees.
+        import event_engine
+        import event_text as etx
+        from gps_filter import parse_dt
+        evs = (supabase.table(event_engine.TABLE)
+               .select("type, lat, lng, end_lat, end_lng, started_at, ended_at, duration_s, status, message_en, message_ar")
+               .eq("trip_id", t["id"]).in_("type", ["trip_started", "trip_ended", "connection_lost"])
+               .order("started_at", desc=False).execute().data) or []
         events = []
         for e in evs:
-            meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
-            events.append({"type": e["type"], "lat": e.get("lat"), "lng": e.get("lng"), "occurred_at": e.get("occurred_at"),
-                           "detail": e.get("detail"), "detail_ar": meta.get("message_ar"), "reason": meta.get("reason"), "gap_min": meta.get("gap_min")})
+            if e["type"] != "connection_lost":
+                events.append({"type": e["type"], "lat": e.get("lat"), "lng": e.get("lng"), "occurred_at": e.get("started_at"),
+                               "detail": e.get("message_en"), "detail_ar": e.get("message_ar"),
+                               "reason": t.get("end_reason") if e["type"] == "trip_ended" else None, "gap_min": None})
+                continue
+            a = parse_dt(e["started_at"])
+            events.append({"type": "connection_lost", "lat": e.get("lat"), "lng": e.get("lng"), "occurred_at": e.get("started_at"),
+                           "detail": f"Connection lost {etx.t_en(a)}", "detail_ar": f"انقطع الاتصال {etx.t_ar(a)}",
+                           "reason": None, "gap_min": None})
+            if e.get("status") == "ended" and e.get("ended_at"):
+                b = parse_dt(e["ended_at"])
+                secs = float(e.get("duration_s") or (b - a).total_seconds())
+                events.append({"type": "connection_restored", "lat": e.get("end_lat"), "lng": e.get("end_lng"),
+                               "occurred_at": e["ended_at"],
+                               "detail": f"Connection restored {etx.t_en(b)} after {etx.span_en(secs)}",
+                               "detail_ar": f"عاد الاتصال {etx.t_ar(b)} بعد انقطاع {etx.span_ar(secs)}",
+                               "reason": None, "gap_min": max(1, round(secs / 60.0))})
+        events.sort(key=lambda x: x.get("occurred_at") or "")
         return {"id": t["id"], "status": t.get("status"), "started_at": t.get("started_at"), "ended_at": t.get("ended_at"),
                 "end_reason": t.get("end_reason"), "events": events}
     except Exception:

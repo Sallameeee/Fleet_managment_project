@@ -497,7 +497,15 @@ def _notify(ev: dict, now: datetime) -> dict:
         try:
             from alert_text import type_label
             from notifications_logic import create_notification
-            create_notification(ev["org_id"], "manager", None, "safety_event", f"Urgent: {type_label(ev['type'])}",
+            title = f"Urgent: {type_label(ev['type'])}"
+            if ev.get("trip_id"):  # the trip's human number (migration 062), e.g. "— TR-1042"
+                try:
+                    no = (supabase.table("trips").select("trip_no").eq("id", ev["trip_id"]).limit(1).execute().data or [{}])[0].get("trip_no")
+                    if no:
+                        title += f" — TR-{no}"
+                except Exception:
+                    pass
+            create_notification(ev["org_id"], "manager", None, "safety_event", title,
                                 ev.get("message_en"), related_id=ev.get("id"), dedup_key=f"event:{ev.get('id')}:red")
         except Exception as exc:
             log.info("bell notification skipped: %s", str(exc)[:120])

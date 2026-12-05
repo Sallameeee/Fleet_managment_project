@@ -33,7 +33,7 @@ from typing import Iterable, Optional
 import eta_learn as el
 import stop_progress as sp
 
-RULES_VERSION = 1
+RULES_VERSION = 2  # 2: off route, wrong way and speeding read from alert_events (the Alerts page's events)
 LOCAL_TZ = el.LOCAL_TZ
 
 CRITERIA = ("start", "running", "early_departure", "stops", "speeding", "route", "discipline", "tracking", "consistency")
@@ -437,9 +437,15 @@ def _stop_rows(stops: list, state: dict, times: list, accepted: list, started, e
 
 def extract_measures(trip: dict, *, module: str, fixes: list, stops: list, route: Optional[dict], stop_cfg: dict,
                      assignment: Optional[dict] = None, route_start_time=None, alerts: Optional[list] = None,
-                     events: Optional[list] = None, org_slug: str = "", names: tuple = ()) -> dict:
+                     events: Optional[list] = None, org_slug: str = "", names: tuple = (),
+                     speed_events: Optional[list] = None) -> dict:
     """What happened on one finished trip, ready to be judged. Pure; the inputs
-    are the stored rows (fixes = location_pings incl. rejected ones)."""
+    are the stored rows (fixes = location_pings incl. rejected ones).
+
+    alerts        the trip's off_route / wrong_way events (alert_events, one per episode)
+    speed_events  the trip's speeding events (alert_events): the SAME episodes the
+                  Alerts page and the trip page show, so the evaluation never
+                  counts a different number of speeding episodes than they do."""
     alerts = alerts or []
     events = events or []
     started, ended = _p(trip.get("started_at")), _p(trip.get("ended_at"))
@@ -502,7 +508,14 @@ def extract_measures(trip: dict, *, module: str, fixes: list, stops: list, route
     if gps_ok:
         m["speed"] = _speed_profile(accepted)
         m["speed_t0"] = accepted[0]["recorded_at"] if accepted else None
-    # route adherence (the existing detectors' episodes)
+    if speed_events is not None:
+        m["speed_events"] = [
+            {"at": _iso(_p(e.get("started_at"))), "peak": round(float(e["peak_value"]), 1),
+             "limit": round(float(e["limit_value"]), 1), "s": round(float(e.get("duration_s") or 0))}
+            for e in speed_events
+            if e.get("peak_value") is not None and e.get("limit_value") is not None
+            and float(e.get("duration_s") or 0) >= SPEED_EVENT_MIN_S]
+    # route adherence (the alert engine's episodes)
     for a in alerts:
         ty = a.get("type")
         if ty in ("off_route", "wrong_way"):
@@ -532,6 +545,27 @@ def _fact(code: str, crit: str, impact: float, **params) -> dict:
 
 def _decision(code: str, **params) -> dict:
     return {"code": code, **params}
+
+
+SPEED_EVENT_MIN_S = 10.0  # a speeding event shorter than this is a brief reading, not an episode
+
+
+def _sev_points(over: float, dur: float) -> tuple:
+    sev = "minor" if over <= 10 else ("serious" if over <= 25 else "severe")
+    return sev, {"minor": 1, "serious": 3, "severe": 6}[sev] + int(max(0.0, dur - 60) // 60)
+
+
+def event_episodes(speed_events: list) -> list:
+    """Scored episodes from the alert engine's speeding events (measures v2)."""
+    out = []
+    for e in speed_events or []:
+        over = float(e["peak"]) - float(e["limit"])
+        if over <= 0:
+            continue
+        sev, pts = _sev_points(over, float(e.get("s") or 0))
+        out.append({"max_kmh": round(e["peak"]), "s": round(e.get("s") or 0), "severity": sev, "points": pts,
+                    "at": e.get("at"), "limit": round(e["limit"])})
+    return out
 
 
 def speeding_episodes(profile: list, limit: float, t0: Optional[str] = None) -> list:
@@ -810,13 +844,16 @@ def score_trip(m: dict, org: "_Org", excluded: Optional[dict] = None) -> dict:
 
     # speeding (absolute)
     if m.get("gps_ok") and m.get("accepted", 0) >= 20:
-        eps = speeding_episodes(m.get("speed") or [], cfg["speed_limit_kmh"], m.get("speed_t0"))
+        if isinstance(m.get("speed_events"), list):
+            eps = event_episodes(m["speed_events"])
+        else:  # measured before v2: the trip's own speed profile against the evaluation's limit
+            eps = speeding_episodes(m.get("speed") or [], cfg["speed_limit_kmh"], m.get("speed_t0"))
         pts = sum(e["points"] for e in eps)
         sc = max(0.0, 100.0 - 12.0 * pts)
         crit["speeding"] = {"score": sc, "conf": 1.0}
         for e in eps:
             facts.append(_fact("speeding", "speeding", -12.0 * e["points"], max_kmh=e["max_kmh"], s=e["s"],
-                               severity=e["severity"], limit=round(cfg["speed_limit_kmh"]), at=e["at"]))
+                               severity=e["severity"], limit=e.get("limit") or round(cfg["speed_limit_kmh"]), at=e["at"]))
         if not eps:
             facts.append(_fact("no_speeding", "speeding", 0, limit=round(cfg["speed_limit_kmh"])))
 

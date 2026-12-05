@@ -9,6 +9,9 @@ import { parseHM, fmtDur } from "@/lib/routeTime";
 import { useT } from "@/lib/i18n";
 import MapView, { type MapboxMap } from "@/components/MapView";
 import RouteSpeedPanel from "@/components/RouteSpeedPanel";
+import Link from "next/link";
+import { TripsOfLink } from "@/components/trips/ui";
+import { TRIPS_ON } from "@/lib/managerNav";
 
 export default function RouteDetail({
   route,
@@ -169,6 +172,14 @@ export default function RouteDetail({
       <header className="flex items-center justify-between gap-2 border-b border-ink-800 px-4 py-3 sm:px-5">
         <h2 className="min-w-0 truncate text-lg font-semibold text-white">{route.name}</h2>
         <div className="flex shrink-0 items-center gap-2">
+          {TRIPS_ON && (
+            <>
+              <TripsOfLink by="route" id={route.id} label={t("nav.trips")} className="rounded-lg border border-ink-700 px-3 py-2 text-sm text-slate-200 hover:border-brand hover:text-white" />
+              <Link href={`/manager/trips/compare?route=${route.id}`} className="hidden rounded-lg border border-ink-700 px-3 py-2 text-sm text-slate-200 hover:border-brand hover:text-white sm:inline-block">
+                {t("tr.compareRoute")}
+              </Link>
+            </>
+          )}
           <button
             onClick={onEdit}
             className="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white hover:bg-brand-sage sm:px-4"

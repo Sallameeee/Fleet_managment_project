@@ -23,39 +23,8 @@ import LanguageSwitcher from "@/components/LanguageSwitcher";
 import NotificationBell from "@/components/NotificationBell";
 import UrgentPulse from "@/components/UrgentPulse";
 import ReauthModal, { SessionStrip } from "@/components/ReauthModal";
-
-// Each nav item: href, translation key, required permission, and — for TOGGLEABLE
-// features — a `feature` key. Items with no `feature` are CORE (always shown when
-// the permission passes). `schoolOnly` is kept as belt-and-suspenders alongside the
-// feature gate (a school feature can never surface for a university org either way).
-const MANAGER_NAV: { href: string; key: string; perm?: string; group: string; schoolOnly?: boolean; feature?: string }[] = [
-  // Today = the managers' landing page (org-login and impersonation open it).
-  { href: "/manager/today", key: "nav.today", perm: "view_tracking", group: "nav.grpMonitoring" },
-  { href: "/manager", key: "nav.dashboard", group: "nav.grpMonitoring" },
-  { href: "/manager/full-view", key: "nav.fullView", perm: "view_tracking", group: "nav.grpMonitoring" },
-  { href: "/manager/history", key: "nav.history", perm: "view_tracking", group: "nav.grpMonitoring" },
-  { href: "/manager/evaluation", key: "nav.evaluation", perm: "view_reports", group: "nav.grpMonitoring" },
-  { href: "/manager/logs", key: "nav.logs", perm: "view_tracking", group: "nav.grpMonitoring", schoolOnly: true, feature: "logs" },
-  { href: "/manager/buses-today", key: "nav.busesToday", perm: "view_tracking", group: "nav.grpMonitoring", schoolOnly: true, feature: "buses_today" },
-  { href: "/manager/drivers", key: "nav.drivers", perm: "manage_drivers", group: "nav.grpManagement" },
-  { href: "/manager/bus-drivers", key: "nav.busDrivers", perm: "manage_drivers", group: "nav.grpManagement", schoolOnly: true, feature: "bus_drivers" },
-  { href: "/manager/directory", key: "nav.directory", perm: "manage_drivers", group: "nav.grpManagement", schoolOnly: true, feature: "directory" },
-  { href: "/manager/vehicles", key: "nav.vehicles", perm: "manage_vehicles", group: "nav.grpManagement" },
-  { href: "/manager/routes", key: "nav.routes", perm: "manage_routes", group: "nav.grpManagement" },
-  { href: "/manager/assignments", key: "nav.assignments", perm: "manage_trips", group: "nav.grpManagement" },
-  { href: "/manager/passengers", key: "nav.passengers", perm: "manage_passengers", group: "nav.grpManagement", feature: "passengers" },
-  { href: "/manager/parents", key: "nav.parents", perm: "manage_passengers", group: "nav.grpManagement", schoolOnly: true, feature: "parents_page" },
-  { href: "/manager/alerts", key: "nav.alerts", perm: "manage_trips", group: "nav.grpOperations", feature: "alerts" },
-  { href: "/manager/logs/settings", key: "nav.editLogs", perm: "manage_settings", group: "nav.grpOperations", feature: "alerts" },
-  // Admin-only trip decision log (both modules; the backend scopes it to the org).
-  { href: "/manager/trip-debug", key: "nav.tripDebug", perm: "manage_settings", group: "nav.grpOperations" },
-  { href: "/manager/change-requests", key: "nav.changeRequests", perm: "manage_passengers", group: "nav.grpOperations", schoolOnly: true, feature: "change_requests" },
-  { href: "/manager/profile-requests", key: "nav.profileRequests", perm: "manage_passengers", group: "nav.grpOperations", schoolOnly: true, feature: "profile_requests" },
-  { href: "/manager/parent-reports", key: "nav.parentReports", perm: "manage_passengers", group: "nav.grpOperations", feature: "reports" },
-  { href: "/manager/attendance", key: "nav.attendance", perm: "manage_passengers", group: "nav.grpOperations", schoolOnly: true, feature: "attendance" },
-  { href: "/manager/reports", key: "nav.reports", perm: "view_reports", group: "nav.grpOperations" },
-  { href: "/manager/settings", key: "nav.settings", perm: "manage_settings", group: "nav.grpOperations" },
-];
+import TripSearch from "@/components/trips/TripSearch";
+import { MANAGER_NAV, TRIPS_ON } from "@/lib/managerNav";
 
 export default function ManagerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -211,7 +180,12 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
   const featureOn = (f?: string) => !f || !enabled || enabled.includes(f);
 
   const items: NavItem[] = MANAGER_NAV.filter(
-    (n) => (!n.perm || canAccess(profile, n.perm)) && (!n.schoolOnly || isSchool) && featureOn(n.feature),
+    (n) =>
+      (!n.perm || canAccess(profile, n.perm)) &&
+      (!n.anyPerm || n.anyPerm.some((x) => canAccess(profile, x))) &&
+      (!n.schoolOnly || isSchool) &&
+      featureOn(n.feature) &&
+      (!n.features || n.features.some((f) => featureOn(f))),
   ).map((n) => ({
     href: n.href,
     // School orgs reuse the SAME systems, just relabelled.
@@ -220,7 +194,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
       : !isSchool && n.key === "nav.parentReports" ? t("nav.studentReports")
       : t(n.key),
     badge: n.href === "/manager/alerts" ? unread : undefined,
-    group: t(n.group),
+    group: isSchool && n.group === "nav.grpRiders" ? t("nav.grpStudents") : t(n.group),
   }));
 
   const slug = getManagerSlug();
@@ -286,7 +260,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
             </button>
           </div>
         )}
-        <header className="flex items-center gap-3 border-b border-ink-800 px-4 py-3 text-sm md:px-6">
+        <header className="flex items-center gap-3 border-b border-ink-800 px-4 py-3 text-sm md:px-6 print:hidden">
           {/* Mobile: hamburger to open the off-canvas nav. Hidden at md+. */}
           <button
             onClick={() => setNavOpen(true)}
@@ -299,6 +273,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
             {/* School-only: manager notification bell, next to the language toggle. */}
             {isSchool && <NotificationBell />}
             {/* Both modules: urgent (red) events + the Alerts badge count. */}
+            {TRIPS_ON && canAccess(profile, "view_tracking") && <TripSearch />}
             <UrgentPulse onUnread={onUnread} />
             <LanguageSwitcher />
             <ThemeToggle />
@@ -319,7 +294,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
             </button>
           </div>
         </header>
-        <main className="flex-1 p-4 md:p-6">
+        <main className="flex-1 p-4 md:p-6 print:p-0">
           <ModuleProvider module={module}>{children}</ModuleProvider>
         </main>
       </div>

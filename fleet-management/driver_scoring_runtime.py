@@ -156,13 +156,27 @@ def collect(trip_id: str) -> Optional[dict]:
         a = _rows(supabase.table("assignments").select("id, start_time, end_time, trip_date, bus_driver_id")
                   .eq("id", trip["assignment_id"]).limit(1))
         asg = a[0] if a else None
-    alerts = _rows(supabase.table("alerts").select("type, lat, lng, occurred_at").eq("trip_id", trip_id)
-                   .in_("type", ["off_route", "wrong_way"]))
+    # The alert engine's events (alert_events): the same episodes the Alerts page
+    # and the trip page show — one per off-route / wrong-way / speeding episode.
+    # Every trip the engine watched has at least its trip_started event; a trip
+    # with none (before the engine, or with it off) keeps the earlier measure:
+    # speeding from the GPS fixes and off-route / wrong-way from the old alerts.
+    import event_engine
+    evs = _rows(supabase.table(event_engine.TABLE).select("type, lat, lng, started_at, duration_s, peak_value, limit_value")
+                .eq("trip_id", trip_id).in_("type", ["off_route", "wrong_way", "speeding", "trip_started"]))
+    if evs:
+        alerts = [{"type": e["type"], "lat": e.get("lat"), "lng": e.get("lng"), "occurred_at": e.get("started_at")}
+                  for e in evs if e["type"] in ("off_route", "wrong_way")]
+        speed_events: Optional[list] = [e for e in evs if e["type"] == "speeding"]
+    else:
+        alerts = _rows(supabase.table("alerts").select("type, lat, lng, occurred_at").eq("trip_id", trip_id)
+                       .in_("type", ["off_route", "wrong_way"]))
+        speed_events = None
     events = _rows(supabase.table("trip_events").select("type, occurred_at, payload").eq("trip_id", trip_id)
                    .in_("type", list(EVENT_TYPES)))
     m = ds.extract_measures(trip, module=module, fixes=_pings(trip_id), stops=stops, route=route, stop_cfg=stop_cfg,
                             assignment=asg, route_start_time=route_start, alerts=alerts, events=events,
-                            org_slug=row.get("slug") or "", names=eta_learning._names(trip))
+                            org_slug=row.get("slug") or "", names=eta_learning._names(trip), speed_events=speed_events)
     return {"trip": trip, "assignment": asg, "measures": m}
 
 
@@ -210,12 +224,15 @@ def exclusions(org_id: str) -> dict:
 
 
 def _moved(org_id: str, since: datetime) -> set:
+    """Assignments whose bus moved without a trip in the app (the alert engine's
+    trip_not_started events that carry moved_at — the same ones Alerts shows)."""
+    import event_engine
     out = set()
-    for a in _rows(supabase.table("alerts").select("meta").eq("org_id", org_id).eq("type", "trip_not_started")
-                   .gte("occurred_at", since.isoformat())):
-        m = a.get("meta") if isinstance(a.get("meta"), dict) else {}
-        if m.get("event") == "moved_without_start" and m.get("assignment_id"):
-            out.add(m["assignment_id"])
+    for e in _rows(supabase.table(event_engine.TABLE).select("assignment_id, metrics").eq("org_id", org_id)
+                   .eq("type", "trip_not_started").gte("started_at", since.isoformat())):
+        m = e.get("metrics") if isinstance(e.get("metrics"), dict) else {}
+        if m.get("moved_at") and e.get("assignment_id"):
+            out.add(e["assignment_id"])
     return out
 
 

@@ -16,9 +16,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from auth import require_permission
-import gps_filter
 from database import supabase
-from routers.trips import _haversine_m  # reuse the geofence haversine
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -105,7 +103,7 @@ def _build_report(
     # optional subject filter narrows to one vehicle or one driver. ---
     trips_q = (
         supabase.table("trips")
-        .select("id, driver_id, route_id, vehicle_id, status, started_at, ended_at")
+        .select("id, org_id, trip_no, driver_id, route_id, vehicle_id, status, started_at, ended_at, summary, summary_at")
         .eq("org_id", org_id)
         .gte("started_at", start_utc.isoformat())
         .lt("started_at", end_utc.isoformat())
@@ -144,56 +142,28 @@ def _build_report(
     trip_driver = {t["id"]: t.get("driver_id") for t in trips}
     trip_route = {t["id"]: t.get("route_id") for t in trips}
 
-    # --- ONE pings query for the period's trips (filtered by trip_id, NOT a full
-    # table scan), ordered by trip then time. Single pass computes both per-trip
-    # actual km and per-driver speed stats. ---
+    # --- Distance and speed from each trip's measured summary (trip_summary.py):
+    # the SAME numbers the Trips list and the trip page show, computed once per
+    # trip from its clean GPS fixes — no GPS point is read here. Speeds are km/h.
+    import trip_summary
     actual_m_by_trip = defaultdict(float)
-    speed_by_driver = defaultdict(lambda: {"max": None, "sum": 0.0, "cnt": 0})
-    if trip_ids:
-        # PostgREST caps ONE response at 1000 rows. A single real bus day is
-        # ~5000+ fixes, so an unpaged query silently truncated the period's
-        # pings and most trips reported 0 km / no speed. Page with .range()
-        # until a short page, exactly like routers/history.py.
-        pings = []
-        PAGE = 1000
-        offset = 0
-        cols = "trip_id, lat, lng, speed, recorded_at, is_outlier"  # tag honoured (041); falls back below
-        while True:
-            try:
-                chunk = (
-                    supabase.table("location_pings").select(cols)
-                    .in_("trip_id", trip_ids)
-                    .order("trip_id", desc=False)
-                    .order("recorded_at", desc=False)
-                    .range(offset, offset + PAGE - 1)
-                    .execute()
-                ).data
-            except Exception as exc:
-                if "is_outlier" in str(exc) and "is_outlier" in cols:
-                    cols = "trip_id, lat, lng, speed, recorded_at"  # migration 041 not applied
-                    continue
-                raise
-            pings.extend(chunk)
-            if len(chunk) < PAGE:
-                break
-            offset += PAGE
-        pings = gps_filter.clean_grouped(pings)  # shared plausibility rule (no spikes/duplicates in km & speed stats)
-        prev_tid = None
-        prev_lat = prev_lng = None
-        for p in pings:
-            tid = p["trip_id"]
-            if tid != prev_tid:  # trip boundary: don't bridge distance across trips
-                prev_tid, prev_lat, prev_lng = tid, None, None
-            if prev_lat is not None:
-                actual_m_by_trip[tid] += _haversine_m(prev_lat, prev_lng, p["lat"], p["lng"])
-            prev_lat, prev_lng = p["lat"], p["lng"]
-            spd = p["speed"]
-            if spd is not None:
-                d = trip_driver.get(tid)
-                st = speed_by_driver[d]
-                st["max"] = spd if st["max"] is None else max(st["max"], spd)
-                st["sum"] += spd
-                st["cnt"] += 1
+    speed_by_driver = defaultdict(lambda: {"max": None, "km": 0.0, "moving_s": 0.0})
+    refreshed = 0
+    for t in trips:
+        s = t.get("summary") if isinstance(t.get("summary"), dict) else None
+        if trip_summary.stale(t) and refreshed < 10:
+            s = trip_summary.ensure(t) or s
+            refreshed += 1
+        if not s:
+            continue
+        actual_m_by_trip[t["id"]] = float(s.get("distance_km") or 0.0) * 1000.0
+        st = speed_by_driver[t.get("driver_id")]
+        top = s.get("top_speed_kmh")
+        if top is not None:
+            st["max"] = top if st["max"] is None else max(st["max"], top)
+        if s.get("avg_moving_kmh") is not None and s.get("moving_s"):
+            st["km"] += float(s["avg_moving_kmh"]) * float(s["moving_s"]) / 3600.0
+            st["moving_s"] += float(s["moving_s"])
 
     def actual_km(tid):
         return _km(actual_m_by_trip.get(tid, 0.0))
@@ -202,17 +172,36 @@ def _build_report(
         r = routes.get(trip_route.get(tid))
         return float(r["total_km"]) if r and r.get("total_km") is not None else 0.0
 
-    # --- Alerts in the period, grouped by driver and type. ---
+    # --- Events in the period, grouped by driver and type — alert_events, the
+    # same events as the Alerts page, the trip page and the driver evaluation.
+    # A speeding event counts when it lasted SPEED_EVENT_MIN_S or more (shorter
+    # ones are brief readings, as on the trip page and in the evaluation);
+    # "offline" covers both lost-connection kinds.
+    import driver_scoring as ds
+    import event_engine
     alert_counts = defaultdict(lambda: defaultdict(int))
-    for a in (
-        supabase.table("alerts")
-        .select("driver_id, type, occurred_at")
-        .eq("org_id", org_id)
-        .gte("occurred_at", start_utc.isoformat())
-        .lt("occurred_at", end_utc.isoformat())
-        .execute()
-    ).data:
-        alert_counts[a["driver_id"]][a["type"]] += 1
+    off, size = 0, 1000
+    while True:
+        chunk = (
+            supabase.table(event_engine.TABLE)
+            .select("driver_id, type, duration_s")
+            .eq("org_id", org_id)
+            .gte("started_at", start_utc.isoformat())
+            .lt("started_at", end_utc.isoformat())
+            .order("started_at", desc=False)
+            .range(off, off + size - 1)
+            .execute()
+        ).data or []
+        for a in chunk:
+            ty = a["type"]
+            if ty == "speeding" and float(a.get("duration_s") or 0) < ds.SPEED_EVENT_MIN_S:
+                continue
+            if ty == "connection_lost":
+                ty = "offline"
+            alert_counts[a["driver_id"]][ty] += 1
+        if len(chunk) < size:
+            break
+        off += size
 
     report = {
         "org": {"id": org_id, "name": org_name},
@@ -254,6 +243,8 @@ def _build_report(
             rows.append(
                 {
                     "trip_id": t["id"],
+                    "trip_no": t.get("trip_no"),
+                    "trip_code": f"TR-{t['trip_no']}" if t.get("trip_no") else None,
                     "driver_name": drivers.get(t.get("driver_id")),
                     "route_name": r.get("name"),
                     "vehicle_bus_number": vehicles.get(t.get("vehicle_id")),
@@ -307,8 +298,8 @@ def _build_report(
         rows = []
         for did, dname in sorted(drivers.items(), key=lambda kv: (kv[1] or "")):
             st = speed_by_driver.get(did)
-            max_speed = st["max"] if st and st["cnt"] else None
-            avg_speed = round(st["sum"] / st["cnt"], 1) if st and st["cnt"] else None
+            max_speed = round(st["max"], 1) if st and st["max"] is not None else None
+            avg_speed = round(st["km"] / (st["moving_s"] / 3600.0), 1) if st and st["moving_s"] >= 60 else None
             rows.append(
                 {
                     "driver_id": did,
@@ -439,7 +430,7 @@ def _render_pdf(report: dict) -> bytes:
     if "trips" in s:
         rows = [
             [
-                r["driver_name"], r["route_name"], r["vehicle_bus_number"],
+                r.get("trip_code") or "", r["driver_name"], r["route_name"], r["vehicle_bus_number"],
                 (r["started_at"] or "")[:16], (r["ended_at"] or "")[:16],
                 r["status"], r["planned_km"], r["actual_km"], r["difference_km"],
             ]
@@ -447,7 +438,7 @@ def _render_pdf(report: dict) -> bytes:
         ]
         add_table(
             "Trips",
-            ["Driver", "Route", "Bus", "Started", "Ended", "Status", "Plan km", "Act km", "Diff"],
+            ["Trip", "Driver", "Route", "Bus", "Started", "Ended", "Status", "Plan km", "Act km", "Diff"],
             rows,
         )
 

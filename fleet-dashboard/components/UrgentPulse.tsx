@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getEventPulse, type PulseItem } from "@/lib/manager";
+import { TRIPS_ON } from "@/lib/managerNav";
+import { tripHref } from "@/lib/trips";
 import { useT } from "@/lib/i18n";
 import { localizeDigits } from "@/lib/time";
 import { playNotificationSound } from "@/lib/notificationSound";
@@ -67,6 +69,7 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
             <div className="flex items-center gap-2 text-sm font-semibold text-red-300">
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" />
               {t("pulse.urgent")} · {lang === "ar" ? c.type_label_ar : c.type_label}
+              {TRIPS_ON && c.trip_code && <span dir="ltr" className="font-mono text-[11px] font-semibold text-red-200/80">{c.trip_code}</span>}
               {c.status === "ongoing" && <span className="ms-auto rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-200">{t("ev.ongoing")}</span>}
             </div>
             <p className="mt-1 text-sm text-slate-200">{localizeDigits(text, lang)}</p>
@@ -78,7 +81,7 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
               <button
                 onClick={() => {
                   setCards((cs) => cs.filter((x) => x.id !== c.id));
-                  router.push("/manager/alerts");
+                  router.push(TRIPS_ON && c.trip_id ? tripHref(c.trip_id, c.id) : "/manager/alerts");
                 }}
                 className="rounded-md border border-red-500/50 px-2.5 py-1 text-xs text-red-200 hover:bg-red-500/10"
               >

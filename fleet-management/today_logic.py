@@ -73,7 +73,7 @@ def _phone_problem(readiness: Optional[dict]) -> Optional[tuple[str, str]]:
 def classify(*, now: datetime, start: Optional[datetime], end: Optional[datetime], trip: Optional[dict],
              live: Optional[dict] = None, progress: Optional[dict] = None, readiness: Optional[dict] = None,
              off_route_at: Optional[datetime] = None, moved_at: Optional[datetime] = None,
-             late_min: float = DEFAULT_LATE_MIN) -> dict:
+             late_min: float = DEFAULT_LATE_MIN, off_route_now: bool = False) -> dict:
     """One assignment of today → its group, tone and sentence.
 
     start/end  scheduled local start / end (tz-aware), None when not set
@@ -81,7 +81,8 @@ def classify(*, now: datetime, start: Optional[datetime], end: Optional[datetime
     live       {"state": online|online_no_gps|offline, "last_fix_at"} for a running trip
     progress   stop progression summary: total, done, skipped, next_stop {name, eta_s}, stops[{status}]
     readiness  {"state": ready|warnings|not_ready|stale|never, "blocking_keys": [...]}
-    off_route_at  newest off_route alert of the trip; moved_at  "moved without starting" report
+    off_route_at  start of the trip's newest off_route event; off_route_now  that event is
+                  still going on (or ended moments ago); moved_at  "moved without starting" report
     """
     status = (trip or {}).get("status")
 
@@ -102,7 +103,7 @@ def classify(*, now: datetime, start: Optional[datetime], end: Optional[datetime
                 return _row("attention", "no_location", "red",
                             f"No bus location received for {en_minutes(m)}.",
                             f"لم يتم استلام موقع الحافلة منذ {ar_minutes(m)}.", minutes=m)
-        if off_route_at is not None and now - off_route_at <= timedelta(minutes=OFF_ROUTE_RECENT_MIN):
+        if off_route_at is not None and (off_route_now or now - off_route_at <= timedelta(minutes=OFF_ROUTE_RECENT_MIN)):
             return _row("attention", "off_route", "amber",
                         f"The bus left the planned route at {fmt_time_en(off_route_at)}.",
                         f"خرجت الحافلة عن المسار المحدد الساعة {fmt_time_ar(off_route_at)}.")

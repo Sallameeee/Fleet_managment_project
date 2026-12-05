@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { TRIPS_ON } from "@/lib/managerNav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getTodayLogs, getAllLogs, type LogEvent } from "@/lib/manager";
@@ -11,7 +13,7 @@ const POLL_MS = 15000; // live feed refresh cadence
 
 type Mode = "today" | "all";
 
-export default function ManagerLogsPage() {
+function ManagerLogsPage() {
   const { t } = useT();
   const isSchool = useIsSchool();
   const [mode, setMode] = useState<Mode>("today");
@@ -103,4 +105,14 @@ export default function ManagerLogsPage() {
       )}
     </div>
   );
+}
+
+// Logs and Alerts showed the same events; they are one page now (Alerts). The
+// alert settings stay at /manager/logs/settings (flag off: the old page).
+export default function LogsRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    if (TRIPS_ON) router.replace("/manager/alerts");
+  }, [router]);
+  return TRIPS_ON ? null : <ManagerLogsPage />;
 }

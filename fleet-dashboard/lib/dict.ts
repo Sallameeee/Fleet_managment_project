@@ -8,6 +8,8 @@
 // To add/edit wording: change the en/ar text below. To add a new string: add a
 // new key and reference it with t("...").
 
+import { tripsDict } from "./tripsDict";
+
 export type Lang = "en" | "ar";
 
 export const dict: Record<string, { en: string; ar: string }> = {
@@ -1423,4 +1425,7 @@ export const dict: Record<string, { en: string; ar: string }> = {
   "ev.role.driver": { en: "Driver", ar: "سائق" },
   "ev.role.bus_driver": { en: "Bus driver", ar: "سائق حافلة" },
   "ev.role.supervisor": { en: "Supervisor", ar: "مشرف" },
+
+  // Trips feature + reorganised menu (lib/tripsDict.ts)
+  ...tripsDict,
 };

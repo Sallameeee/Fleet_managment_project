@@ -27,6 +27,8 @@ import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
 import Modal from "@/components/Modal";
+import { TripLink } from "@/components/trips/ui";
+import { TRIPS_ON } from "@/lib/managerNav";
 
 // Types an alert RULE can be created for (limits per bus / driver).
 const ALERT_TYPES = ["speeding", "off_route", "short_stop", "offline"];
@@ -199,13 +201,14 @@ function Feed() {
               <th className="px-4 py-3">{t("common.detail")}</th>
               <th className="px-4 py-3">{t("common.driver")}</th>
               <th className="px-4 py-3">{t("common.vehicle")}</th>
+              {TRIPS_ON && <th className="px-4 py-3">{t("tr.code")}</th>}
               <th className="px-4 py-3" title={t("alerts.timeNote")}>{t("alerts.when")}</th>
               <th className="px-4 py-3 text-right">{t("alerts.read")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-800">
-            {loading && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("common.loading")}</td></tr>}
-            {!loading && alerts.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noAlerts")}</td></tr>}
+            {loading && <tr><td colSpan={TRIPS_ON ? 7 : 6} className="px-4 py-6 text-center text-slate-500">{t("common.loading")}</td></tr>}
+            {!loading && alerts.length === 0 && <tr><td colSpan={TRIPS_ON ? 7 : 6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noAlerts")}</td></tr>}
             {alerts.map((a) => {
               const st = TYPE_STYLE[a.type] ?? DEFAULT_STYLE;
               const sev = SEV_STYLE[a.severity] ?? SEV_STYLE.green;
@@ -245,6 +248,11 @@ function Feed() {
                 </td>
                 <td className="px-4 py-3 text-slate-400">{a.driver_name ?? "—"}</td>
                 <td className="px-4 py-3 text-slate-400">{a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : "—"}</td>
+                {TRIPS_ON && (
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {a.trip_id && a.trip_code ? <TripLink id={a.trip_id} code={a.trip_code} event={a.id} /> : <span className="text-slate-600">—</span>}
+                  </td>
+                )}
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{a.started_at ? fmtDateTime(a.started_at, lang, { alwaysDate: true }) : "—"}</td>
                 <td className="px-4 py-3 text-right">
                   {a.is_read ? (
@@ -381,7 +389,7 @@ function RulesManager() {
             </tr>
           </thead>
           <tbody className="divide-y divide-ink-800">
-            {rules.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noRules")}</td></tr>}
+            {rules.length === 0 && <tr><td colSpan={TRIPS_ON ? 7 : 6} className="px-4 py-6 text-center text-slate-500">{t("alerts.noRules")}</td></tr>}
             {rules.map((r) => (
               <tr key={r.id} className="hover:bg-ink-900/40">
                 <td className="px-4 py-3 text-white">{r.name}</td>

@@ -258,3 +258,20 @@ def require_permission(permission: str):
         )
 
     return dependency
+
+
+def require_any_permission(*perms: str):
+    """Like require_permission, but any ONE of `perms` is enough (owners always pass).
+    Used where one screen serves two kinds of staff — e.g. reading the events:
+    trip managers and the tracking staff who used to read them on Logs."""
+
+    def dependency(current_user: dict = Depends(get_current_user)) -> dict:
+        permissions = current_user.get("permissions") or {}
+        if current_user.get("role") == "owner" or any(permissions.get(p) is True for p in perms):
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"You do not have permission to perform this action ({' or '.join(perms)}).",
+        )
+
+    return dependency

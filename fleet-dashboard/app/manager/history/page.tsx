@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { TRIPS_ON } from "@/lib/managerNav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
 import {
@@ -82,7 +84,7 @@ function fmtDwell(sec: number | null): string {
   return m === 0 ? `${s}s` : `${m}m ${s}s`;
 }
 
-export default function ManagerHistoryPage() {
+function ManagerHistoryPage() {
   const { t, lang } = useT();
   const langRef = useRef(lang);
   langRef.current = lang;
@@ -562,4 +564,15 @@ function TestTripSwitch({ tripId, initial }: { tripId: string; initial: boolean 
       {err && <p role="alert" className="mt-1 text-xs text-red-300">{err}</p>}
     </div>
   );
+}
+
+// History became the Trips page: every trip's replay, stops, speed, School trip
+// log and test-trip switch now live on its own trip page. Old links land on the
+// list (flag off: the old page).
+export default function HistoryRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    if (TRIPS_ON) router.replace("/manager/trips");
+  }, [router]);
+  return TRIPS_ON ? null : <ManagerHistoryPage />;
 }

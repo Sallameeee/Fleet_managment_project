@@ -15,7 +15,7 @@ later relative driver evaluation.
   POST  /events/mark-all-read
 
 Org-scoped and shared by both modules (the same code for School and
-University). Read access needs manage_trips, like /alerts.
+University). Reading needs manage_trips or view_tracking; marking read needs manage_trips.
 """
 
 from __future__ import annotations
@@ -28,11 +28,16 @@ from pydantic import BaseModel
 
 import event_engine
 from alert_text import type_label
-from auth import require_permission
+from auth import require_any_permission, require_permission
 from capacity_logic import LOCAL_TZ
 from database import supabase
 
 router = APIRouter(prefix="/events", tags=["events"])
+
+# Reading the events: trip managers, and the tracking staff who read the same
+# events on the School "Logs" page (now part of Alerts). Changing them
+# (read marks) stays with manage_trips.
+READ = require_any_permission("manage_trips", "view_tracking")
 
 LIST_COLS = ("id, org_id, trip_id, driver_id, vehicle_id, route_id, assignment_id, type, kind, status, severity, "
              "started_at, ended_at, duration_s, last_seen_at, lat, lng, end_lat, end_lng, peak_value, peak_at, peak_lat, "
@@ -85,7 +90,7 @@ def _base_query(org_id: str, *, severity=None, type_=None, status_=None, driver_
 
 @router.get("")
 def list_events(
-    current_user: dict = Depends(require_permission("manage_trips")),
+    current_user: dict = Depends(READ),
     severity: Optional[str] = Query(None, description="green,yellow,red (comma-separated)"),
     type_: Optional[str] = Query(None, alias="type", description="event types (comma-separated)"),
     status_: Optional[str] = Query(None, alias="status", description="ongoing | ended"),
@@ -132,7 +137,7 @@ def list_events(
 
 @router.get("/pulse")
 def pulse(
-    current_user: dict = Depends(require_permission("manage_trips")),
+    current_user: dict = Depends(READ),
     since: Optional[datetime] = Query(None, description="red events notified after this moment (ISO)"),
 ):
     """What the dashboard header needs every few seconds: unread counts per
@@ -149,15 +154,21 @@ def pulse(
                .limit(1000).execute().data or [])
     latest: list = []
     if policy:
-        q = (supabase.table(event_engine.TABLE).select("id, type, severity, status, message_en, message_ar, notified_at, notify_sound, started_at")
+        q = (supabase.table(event_engine.TABLE).select("id, type, severity, status, message_en, message_ar, notified_at, notify_sound, started_at, trip_id")
              .eq("org_id", org_id).eq("severity", "red"))
         if since is not None:
             q = q.gt("notified_at", (since if since.tzinfo else since.replace(tzinfo=timezone.utc)).isoformat())
         else:
             q = q.gte("notified_at", (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat())
+        got = q.order("notified_at", desc=True).limit(10).execute().data or []
+        nos = {}
+        tids = list({r["trip_id"] for r in got if r.get("trip_id")})
+        if tids:
+            nos = {t["id"]: t.get("trip_no") for t in supabase.table("trips").select("id, trip_no").in_("id", tids).execute().data or []}
         latest = [{**r, "type_label": type_label(r["type"]), "type_label_ar": type_label(r["type"], "ar"),
-                   "sound": bool(r.get("notify_sound"))}
-                  for r in (q.order("notified_at", desc=True).limit(10).execute().data or [])]
+                   "sound": bool(r.get("notify_sound")),
+                   "trip_code": f"TR-{nos[r['trip_id']]}" if nos.get(r.get("trip_id")) else None}
+                  for r in got]
     return {
         "policy": policy,
         "chime": policy and not event_engine._has_bell(org_id),
@@ -187,7 +198,7 @@ def update_event(event_id: str, body: EventUpdate, current_user: dict = Depends(
 
 
 @router.get("/{event_id}")
-def event_detail(event_id: str, current_user: dict = Depends(require_permission("manage_trips")),
+def event_detail(event_id: str, current_user: dict = Depends(READ),
                  with_track: bool = Query(True, description="include the driven track")):
     rows = (supabase.table(event_engine.TABLE).select("*").eq("id", event_id).eq("org_id", current_user["org_id"])
             .limit(1).execute().data)
@@ -279,6 +290,7 @@ def _enrich(rows: list) -> list:
     drivers = names("profiles", "id", list({r.get("driver_id") for r in rows}), "name")
     vehicles = names("vehicles", "id", list({r.get("vehicle_id") for r in rows}), "bus_number")
     routes = names("routes", "id", list({r.get("route_id") for r in rows}), "name")
+    trip_nos = names("trips", "id", list({r.get("trip_id") for r in rows}), "trip_no")
     out = []
     for r in rows:
         e = {k: v for k, v in r.items() if k != "track"}
@@ -286,6 +298,8 @@ def _enrich(rows: list) -> list:
             "type_label": type_label(r.get("type"), "en"), "type_label_ar": type_label(r.get("type"), "ar"),
             "driver_name": drivers.get(r.get("driver_id")), "vehicle_bus_number": vehicles.get(r.get("vehicle_id")),
             "route_name": routes.get(r.get("route_id")),
+            "trip_no": trip_nos.get(r.get("trip_id")),
+            "trip_code": f"TR-{trip_nos[r['trip_id']]}" if trip_nos.get(r.get("trip_id")) else None,
             "escalation_count": len(r.get("escalations") or []),
         })
         out.append(e)

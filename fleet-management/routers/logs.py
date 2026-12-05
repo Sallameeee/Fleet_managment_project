@@ -1,9 +1,8 @@
 """Logs / events feed (School module).
 
-A human-readable view of the driver events the detection engine ALREADY records
-into the `alerts` table (speeding, off_route, short_stop, offline) — produced by
-routers/trips.py `_process_pings`/`_detect_incidents`. This router is READ-ONLY and
-reuses routers/alerts._enrich_alerts (driver name + route + bus). No new detection.
+A human-readable view of the org's events — read from alert_events, the one
+event table every screen uses (Alerts page, trip page, driver evaluation, parent
+feed), so a count here always matches a count there. READ-ONLY; no detection.
 
   * GET /logs/today            — today's events across all drivers (live feed)
   * GET /logs/all              — all events (full logs), newest first
@@ -22,39 +21,64 @@ from auth import require_permission
 from capacity_logic import LOCAL_TZ, require_school_org
 from database import supabase
 
-from .alerts import _enrich_alerts  # reuse existing enrichment (driver/route/bus)
 
 router = APIRouter(prefix="/logs", tags=["logs"])
 
 # Human labels: ONE catalog for every alert type (alert_text.TYPE_LABELS).
 
 
-def _labelled(events: list) -> list:
-    for e in events:
-        # Pre-migration-039 long stops are stored as short_stop with a "Long stop:"
-        # detail prefix (see trips._insert_long_stop_alert) — label them right.
-        if e.get("type") == "short_stop" and str(e.get("detail") or "").startswith("Long stop:"):
-            e["type"] = "long_stop"
-        t = e.get("type")
-        e["label"] = type_label(t, "en")
-        e["label_ar"] = type_label(t, "ar")
-        # detail / detail_ar come from _enrich_alerts (meta messages, rule names stripped).
-        meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
-        e["detail_ar"] = e.get("detail_ar") or alert_message_ar(t, e.get("detail")) or e.get("detail")
-        e["end_reason"] = meta.get("reason") if t == "trip_ended" else None
-    return events
-
-
 def _fetch(org_id: str, *, driver_id: Optional[str] = None, day=None, limit: int = 200) -> list:
-    q = supabase.table("alerts").select("*").eq("org_id", org_id)
+    """The org's events from alert_events — the SAME rows the Alerts page, the
+    trip page and the driver evaluation read — in the LogEvent shape this feed
+    has always returned (plus severity, trip id and trip number)."""
+    import event_engine
+    q = (supabase.table(event_engine.TABLE)
+         .select("id, type, severity, message_en, message_ar, started_at, lat, lng, driver_id, vehicle_id, route_id, "
+                 "trip_id, metrics")
+         .eq("org_id", org_id))
     if driver_id:
         q = q.eq("driver_id", driver_id)
     if day is not None:
         start = datetime.combine(day, time.min, tzinfo=LOCAL_TZ)
         end = start + timedelta(days=1)
-        q = q.gte("occurred_at", start.isoformat()).lt("occurred_at", end.isoformat())
-    rows = q.order("occurred_at", desc=True).limit(limit).execute().data  # newest first
-    return _labelled(_enrich_alerts(rows))
+        q = q.gte("started_at", start.isoformat()).lt("started_at", end.isoformat())
+    rows = q.order("started_at", desc=True).limit(limit).execute().data or []
+
+    def names(table, ids, label):
+        ids = [i for i in ids if i]
+        if not ids:
+            return {}
+        try:
+            return {r["id"]: r.get(label) for r in supabase.table(table).select(f"id, {label}").in_("id", ids).execute().data or []}
+        except Exception:
+            return {}
+
+    drivers = names("profiles", list({r.get("driver_id") for r in rows}), "name")
+    vehicles = names("vehicles", list({r.get("vehicle_id") for r in rows}), "bus_number")
+    routes = names("routes", list({r.get("route_id") for r in rows}), "name")
+    trips = {}
+    tids = list({r.get("trip_id") for r in rows if r.get("trip_id")})
+    if tids:
+        trips = {t["id"]: t for t in (supabase.table("trips").select("id, trip_no, end_reason").in_("id", tids)
+                                      .execute().data or [])}
+    out = []
+    for r in rows:
+        t = r.get("type")
+        trip = trips.get(r.get("trip_id")) or {}
+        out.append({
+            "id": r["id"], "type": t, "severity": r.get("severity"),
+            "label": type_label(t, "en"), "label_ar": type_label(t, "ar"),
+            "detail": r.get("message_en"),
+            "detail_ar": r.get("message_ar") or alert_message_ar(t, r.get("message_en")) or r.get("message_en"),
+            "end_reason": trip.get("end_reason") if t == "trip_ended" else None,
+            "meta": r.get("metrics") if isinstance(r.get("metrics"), dict) else None,
+            "lat": r.get("lat"), "lng": r.get("lng"), "occurred_at": r.get("started_at"),
+            "driver_id": r.get("driver_id"), "driver_name": drivers.get(r.get("driver_id")),
+            "route_name": routes.get(r.get("route_id")), "vehicle_bus_number": vehicles.get(r.get("vehicle_id")),
+            "trip_id": r.get("trip_id"), "trip_no": trip.get("trip_no"),
+            "trip_code": f"TR-{trip['trip_no']}" if trip.get("trip_no") else None,
+        })
+    return out
 
 
 @router.get("/today")

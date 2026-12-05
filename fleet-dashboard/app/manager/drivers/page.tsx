@@ -21,6 +21,8 @@ import StatusBadge from "@/components/StatusBadge";
 import { EditIcon, TrashIcon } from "@/components/RowIcons";
 import { ReadinessCell, ReadinessModal, fmt } from "@/components/PhoneReadiness";
 import AccountAccess from "@/components/AccountAccess";
+import { TripsOfLink } from "@/components/trips/ui";
+import { TRIPS_ON } from "@/lib/managerNav";
 
 // Supervisors log into the app, so bulk rows include login credentials.
 const SUPERVISOR_COLUMNS = [
@@ -240,6 +242,7 @@ export default function ManagerDriversPage() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
+                    {TRIPS_ON && <TripsOfLink by="driver" id={d.id} label={t("nav.trips")} />}
                     <button onClick={() => openEdit(d)} title={dt("drivers.editDriver", "drivers.editSupervisor")} aria-label={dt("drivers.editDriver", "drivers.editSupervisor")} className="rounded-md border border-ink-700 p-1.5 text-slate-300 hover:border-brand hover:text-white"><EditIcon /></button>
                     <button onClick={() => handleDelete(d)} title={t("common.delete")} aria-label={t("common.delete")} className="rounded-md border border-red-500/40 p-1.5 text-red-300 hover:bg-red-500/10"><TrashIcon /></button>
                   </div>

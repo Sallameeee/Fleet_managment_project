@@ -54,7 +54,7 @@ export default function Sidebar({
       {/* Mobile backdrop (only for the controllable drawer) */}
       {controllable && open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onClose} aria-hidden />}
 
-      <aside className={asideClass}>
+      <aside className={asideClass + " print:hidden"}>
         {orgName || logoUrl ? (
           <div className="mb-6 flex items-center gap-2.5 px-2">
             <OrgLogoBadge url={logoUrl} name={orgName ?? title} size={36} />

@@ -858,9 +858,8 @@ def end_trip(
 def _compute_trip_performance(trip: dict) -> None:
     """Compute + persist per-trip performance when a trip ends (SCHOOL only,
     best-effort — never breaks trip-end). Reuses existing signals:
-      * speeding / off_route → counts of the `alerts` this trip already produced
-        (device speed vs the org's speeding rule; nearest-stop distance vs the
-        off_route rule — both configured in Alerts / alert_rules).
+      * speeding / off_route → counts of this trip's alert_events episodes
+        (the same events the Alerts page and the trip page show).
       * schedule adherence → stop_events.arrived_at vs route_stops.arrival_time,
         on-time within SCHEDULE_GRACE_MIN."""
     try:
@@ -871,9 +870,14 @@ def _compute_trip_performance(trip: dict) -> None:
         route_id = trip.get("route_id")
         trip_date = (trip.get("started_at") or "")[:10] or datetime.now(LOCAL_TZ).date().isoformat()
 
-        alerts = supabase.table("alerts").select("type").eq("trip_id", trip_id).execute().data
-        speeding = sum(1 for a in alerts if a.get("type") == "speeding")
-        off_route = sum(1 for a in alerts if a.get("type") == "off_route")
+        # The alert engine's episodes (alert_events) — the same counts the Alerts
+        # page, the trip page and the driver evaluation show.
+        import driver_scoring as _ds
+        import event_engine as _ee
+        evs = (supabase.table(_ee.TABLE).select("type, duration_s").eq("trip_id", trip_id)
+               .in_("type", ["speeding", "off_route"]).execute().data) or []
+        speeding = sum(1 for a in evs if a.get("type") == "speeding" and float(a.get("duration_s") or 0) >= _ds.SPEED_EVENT_MIN_S)
+        off_route = sum(1 for a in evs if a.get("type") == "off_route")
 
         # Scheduled clock time per stop (route_stops.arrival_time = "HH:MM:SS").
         sched = {}
@@ -1006,7 +1010,7 @@ def trip_status(trip_id: str, current_user: dict = Depends(require_role("driver"
     org_id = current_user["org_id"]
     rows = (
         supabase.table("trips")
-        .select("id, driver_id, status, ended_at")
+        .select("id, driver_id, status, ended_at, trip_no")
         .eq("id", trip_id)
         .eq("org_id", org_id)
         .limit(1)
@@ -1030,7 +1034,7 @@ def trip_status(trip_id: str, current_user: dict = Depends(require_role("driver"
             sig = lifecycle.load_signals(trip_id)
             if sig.get("end_reason") in lifecycle.INFERRED_REASONS:
                 return {"id": row["id"], "status": "active", "ended_at": None,
-                        "auto_closed_at": row.get("ended_at")}
+                        "auto_closed_at": row.get("ended_at"), "trip_no": row.get("trip_no")}
         except Exception:
             pass
     end_reason = None
@@ -1041,7 +1045,8 @@ def trip_status(trip_id: str, current_user: dict = Depends(require_role("driver"
             end_reason = lifecycle.load_signals(trip_id).get("end_reason")
         except Exception:
             end_reason = None
-    return {"id": row["id"], "status": row["status"], "ended_at": row.get("ended_at"), "end_reason": end_reason}
+    return {"id": row["id"], "status": row["status"], "ended_at": row.get("ended_at"), "end_reason": end_reason,
+            "trip_no": row.get("trip_no")}  # the trip's human number (TR-<n>) for the trip-ended card
 
 
 def _load_own_active_trip(trip_id: str, current_user: dict) -> dict:

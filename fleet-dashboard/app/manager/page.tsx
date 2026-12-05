@@ -1,5 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { cachedManagerProfile, managerMe } from "@/lib/manager";
+import { TRIPS_ON, firstManagerPage } from "@/lib/managerNav";
 import { useEffect, useState } from "react";
 import EvaluationHighlight from "@/components/EvaluationHighlight";
 import { getDashboardSummary, type DashboardSummary } from "@/lib/manager";
@@ -16,7 +19,7 @@ function Card({ label, value, accent }: { label: string; value: number; accent?:
   );
 }
 
-export default function ManagerDashboardPage() {
+function ManagerDashboardPage() {
   const { t, lang } = useT();
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -123,4 +126,18 @@ function Row({ k, v }: { k: string; v: string }) {
       <dd className="text-white">{v}</dd>
     </div>
   );
+}
+
+// The Overview page was folded into the new menu: its live figures are on Today,
+// the evaluation highlight on Driver evaluation and the live feed on Alerts.
+// /manager now opens the first page this person may use (flag off: the old page).
+export default function ManagerHome() {
+  const router = useRouter();
+  useEffect(() => {
+    if (!TRIPS_ON) return;
+    const c = cachedManagerProfile();
+    if (c) router.replace(firstManagerPage(c));
+    else managerMe().then((p) => router.replace(firstManagerPage(p))).catch(() => router.replace("/manager/today"));
+  }, [router]);
+  return TRIPS_ON ? null : <ManagerDashboardPage />;
 }

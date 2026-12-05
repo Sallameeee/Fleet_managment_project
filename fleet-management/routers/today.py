@@ -86,23 +86,30 @@ def today(current_user: dict = Depends(require_permission("view_tracking"))):
     active = [t for t in trips if t.get("status") == "active"]
     live = live_status.states_for_trips(supabase, active, now=now) if active else {}
 
-    # Newest off_route alert per running trip; "moved without starting" per assignment.
+    # Newest off_route event per running trip; "moved without starting" per
+    # assignment — read from alert_events, the same events the Alerts page and
+    # the trip page show.
+    import event_engine
     off_route: dict = {}
+    off_route_now: dict = {}
     if active:
-        for al in _rows(supabase.table("alerts").select("trip_id, occurred_at").eq("org_id", org_id)
-                        .eq("type", "off_route").in_("trip_id", [t["id"] for t in active])
-                        .gte("occurred_at", day_start.isoformat())):
-            dt = lc.parse_dt(al.get("occurred_at"))
-            if dt and (al["trip_id"] not in off_route or dt > off_route[al["trip_id"]]):
-                off_route[al["trip_id"]] = dt
+        for ev in _rows(supabase.table(event_engine.TABLE).select("trip_id, started_at, ended_at, status")
+                        .eq("org_id", org_id).eq("type", "off_route").in_("trip_id", [t["id"] for t in active])
+                        .gte("started_at", day_start.isoformat())):
+            dt = lc.parse_dt(ev.get("started_at"))
+            if dt and (ev["trip_id"] not in off_route or dt > off_route[ev["trip_id"]]):
+                off_route[ev["trip_id"]] = dt
+                end = lc.parse_dt(ev.get("ended_at"))
+                off_route_now[ev["trip_id"]] = ev.get("status") == "ongoing" or (
+                    end is not None and now - end <= timedelta(minutes=today_logic.OFF_ROUTE_RECENT_MIN))
     moved: dict = {}
-    if lc.has_col("alerts", "meta") and driver_ids:
-        for al in _rows(supabase.table("alerts").select("occurred_at, meta").eq("org_id", org_id)
-                        .eq("type", "trip_not_started").in_("driver_id", driver_ids)
-                        .gte("occurred_at", day_start.isoformat())):
-            m = al.get("meta") if isinstance(al.get("meta"), dict) else {}
-            if m.get("event") == "moved_without_start" and m.get("assignment_id"):
-                moved[m["assignment_id"]] = lc.parse_dt(al.get("occurred_at"))
+    if assignments:
+        for ev in _rows(supabase.table(event_engine.TABLE).select("assignment_id, metrics")
+                        .eq("org_id", org_id).eq("type", "trip_not_started")
+                        .in_("assignment_id", [a["id"] for a in assignments])):
+            m = ev.get("metrics") if isinstance(ev.get("metrics"), dict) else {}
+            if m.get("moved_at") and ev.get("assignment_id"):
+                moved[ev["assignment_id"]] = lc.parse_dt(m["moved_at"])
 
     # Phone readiness (latest check per driver).
     ready: dict = {}
@@ -166,7 +173,8 @@ def today(current_user: dict = Depends(require_permission("view_tracking"))):
         res = today_logic.classify(
             now=now, start=start, end=end, trip=trip, live=lv, progress=progress,
             readiness=ready.get(a.get("driver_id")), off_route_at=off_route.get(trip["id"]) if trip else None,
-            moved_at=moved.get(a["id"]), late_min=late_min)
+            moved_at=moved.get(a["id"]), late_min=late_min,
+            off_route_now=bool(off_route_now.get(trip["id"])) if trip else False)
         drv = drivers.get(a.get("driver_id")) or {}
         nxt = (progress or {}).get("next_stop") if trip and trip.get("status") == "active" else None
         out.append({
