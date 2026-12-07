@@ -1,15 +1,18 @@
 name               = "fleet-management"
-aws_region         = "eu-central-1"
+aws_region         = "eu-north-1"
 vpc_cidr           = "10.42.0.0/16"
 public_subnet_cidr = "10.42.1.0/24"
 instance_type      = "t3.small"
 backend_port       = 8080
 dashboard_port     = 3000
+key_name           = "test"
+ami_id             = "ami-05b026c6eac63e77b"
 
-# Set this to your organization's approved standard Amazon Linux 2023 x86_64 AMI
-# with SSM Agent installed in eu-central-1 before running terraform plan.
-# ami_id = "ami-..."
+# IPv4 sources allowed to connect over SSH.
+ssh_cidrs = ["197.45.244.16/32"]
 
-# Replace the example address with your public IPv4 address and set your existing EC2 key pair.
-ssh_cidrs = ["192.0.2.10/32"]
-key_name  = null
+# Set both IDs to use an existing approved network in the configured AWS region.
+# existing_network = {
+#   subnet_id         = "subnet-..."
+#   security_group_id = "sg-..."
+# }

@@ -11,11 +11,16 @@ output "public_ip" {
 }
 
 output "security_group_id" {
-  value = module.network.security_group_id
+  value = local.security_group_id
 }
 
-output "deployment_iam_user_name" {
-  value = module.iam.user_name
+output "github_actions_ssh" {
+  description = "Values for the GitHub Actions SSH connection secrets."
+  value = {
+    EC2_SSH_HOST = module.ec2.public_ip
+    EC2_SSH_USER = "ec2-user"
+    EC2_SSH_PORT = "22"
+  }
 }
 
 output "backend_url" {

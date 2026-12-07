@@ -15,7 +15,7 @@ variable "instance_type" {
 }
 
 variable "ami_id" {
-  description = "Amazon Linux 2023 x86_64 AMI ID with SSM Agent installed."
+  description = "Standard Amazon Linux 2023 x86_64 AMI ID."
   type        = string
   nullable    = false
 
@@ -26,6 +26,11 @@ variable "ami_id" {
 }
 
 variable "key_name" {
-  type    = string
-  default = null
+  type     = string
+  nullable = false
+
+  validation {
+    condition     = trimspace(var.key_name) != ""
+    error_message = "Supply the name of an existing EC2 key pair."
+  }
 }

@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Name prefix for infrastructure and IAM resources."
+  description = "Name prefix for infrastructure resources."
   type        = string
 }
 
@@ -13,20 +13,37 @@ variable "vpc_cidr" {
   type        = string
 }
 
+variable "existing_network" {
+  description = "Use an approved public subnet and security group in the same VPC instead of creating networking resources."
+  type = object({
+    subnet_id         = string
+    security_group_id = string
+  })
+  default = null
+
+  validation {
+    condition = var.existing_network == null ? true : (
+      can(regex("^subnet-([0-9a-f]{8}|[0-9a-f]{17})$", var.existing_network.subnet_id)) &&
+      can(regex("^sg-([0-9a-f]{8}|[0-9a-f]{17})$", var.existing_network.security_group_id))
+    )
+    error_message = "Supply valid subnet and security group IDs for the existing network."
+  }
+}
+
 variable "public_subnet_cidr" {
   description = "IPv4 CIDR for the public subnet within the VPC."
   type        = string
 }
 
 variable "ssh_cidrs" {
-  description = "IPv4 CIDRs allowed to connect over SSH. Use an empty set to disable SSH ingress."
+  description = "IPv4 CIDRs allowed to connect over SSH, including the deployment runner's egress CIDR."
   type        = set(string)
 }
 
 variable "key_name" {
   description = "Name of an existing EC2 key pair in this region for SSH access."
   type        = string
-  default     = null
+  nullable    = false
 }
 
 variable "instance_type" {
@@ -35,7 +52,7 @@ variable "instance_type" {
 }
 
 variable "ami_id" {
-  description = "Organization-approved standard Amazon Linux 2023 x86_64 AMI ID in aws_region, with SSM Agent installed."
+  description = "Organization-approved standard Amazon Linux 2023 x86_64 AMI ID in aws_region."
   type        = string
   nullable    = false
 }
