@@ -9,6 +9,7 @@
 // new key and reference it with t("...").
 
 import { tripsDict } from "./tripsDict";
+import { alertsDict } from "./alertsDict";
 
 export type Lang = "en" | "ar";
 
@@ -1428,4 +1429,6 @@ export const dict: Record<string, { en: string; ar: string }> = {
 
   // Trips feature + reorganised menu (lib/tripsDict.ts)
   ...tripsDict,
+  // Alerts page, Task 5 (lib/alertsDict.ts)
+  ...alertsDict,
 };

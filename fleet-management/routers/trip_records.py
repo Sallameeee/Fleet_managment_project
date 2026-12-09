@@ -796,21 +796,39 @@ def _timeline(trip: dict, events: list, stop_rows: list, notes: list, summary: d
     types = {e["type"] for e in events}
     if trip.get("started_at") and "trip_started" not in types:
         add(trip["started_at"], "trip", "green", "trip_started", ("Trip started", "بدء الرحلة"))
-    # tracking gaps not already explained by a connection event
+    # tracking gaps not already explained by a connection event — each with the
+    # ONE shared silence verdict (silence.py), the same the events carry
+    sil = None
+    if trip.get("id"):
+        try:
+            import silence
+            sil = silence.load(trip["id"], fixes=False) if silence.enabled() else None
+        except Exception:
+            sil = None
+
+    def why(a, b) -> tuple:
+        if sil is None:
+            return "", "", None
+        import silence
+        v = silence.for_window(sil, a, b)
+        return ((f" — {v['en']}", f" — {v['ar']}", v["code"]) if v.get("code") else ("", "", None))
     for g in (summary or {}).get("gaps") or []:
         a, b = _dt(g["from"]), _dt(g["to"])
         if a and b and not _overlaps(a, b, track_spans):
             m = _mins_txt(g["s"])
+            w_en, w_ar, code = why(a, b)
             add(a, "tracking", "yellow" if g["s"] >= 300 else "green", "gps_gap", ("No GPS points", "لا توجد نقاط موقع"),
-                (f"No location points for {m[0]}", f"لم تصل نقاط موقع لمدة {m[1]}"), end_at=g["to"],
-                lat=g.get("from_lat"), lng=g.get("from_lng"))
+                (f"No location points for {m[0]}{w_en}", f"لم تصل نقاط موقع لمدة {m[1]}{w_ar}"), end_at=g["to"],
+                lat=g.get("from_lat"), lng=g.get("from_lng"), cause=code)
             track_spans.append((a, b))
     if trip.get("id"):
         for g in _hb_gaps(trip["id"], 180):
             if not _overlaps(g["from"], g["to"], track_spans):
                 m = _mins_txt(g["s"])
+                w_en, w_ar, code = why(g["from"], g["to"])
                 add(g["from"], "tracking", "yellow" if g["s"] >= 300 else "green", "hb_gap", ("No contact from the phone", "لا تواصل من الهاتف"),
-                    (f"The phone sent nothing for {m[0]}", f"لم يرسل الهاتف شيئًا لمدة {m[1]}"), end_at=g["to"].isoformat())
+                    (f"The phone sent nothing for {m[0]}{w_en}", f"لم يرسل الهاتف شيئًا لمدة {m[1]}{w_ar}"), end_at=g["to"].isoformat(),
+                    cause=code)
     # system close / reopen (kept in end_detail by the lifecycle sweeper)
     det = trip.get("end_detail") if isinstance(trip.get("end_detail"), dict) else {}
     if det.get("auto_closed_at"):

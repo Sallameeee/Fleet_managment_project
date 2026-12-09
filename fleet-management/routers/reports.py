@@ -180,11 +180,12 @@ def _build_report(
     import driver_scoring as ds
     import event_engine
     alert_counts = defaultdict(lambda: defaultdict(int))
+    offline_causes = defaultdict(lambda: defaultdict(int))
     off, size = 0, 1000
     while True:
         chunk = (
             supabase.table(event_engine.TABLE)
-            .select("driver_id, type, duration_s")
+            .select("driver_id, type, duration_s, resolution, cause:metrics->>cause")
             .eq("org_id", org_id)
             .gte("started_at", start_utc.isoformat())
             .lt("started_at", end_utc.isoformat())
@@ -194,11 +195,15 @@ def _build_report(
         ).data or []
         for a in chunk:
             ty = a["type"]
+            if a.get("resolution") in ("false_alarm", "test"):
+                continue  # marked on the Alerts page: never counted against the driver
             if ty == "speeding" and float(a.get("duration_s") or 0) < ds.SPEED_EVENT_MIN_S:
                 continue
             if ty == "connection_lost":
                 ty = "offline"
             alert_counts[a["driver_id"]][ty] += 1
+            if ty == "offline" and a.get("cause"):  # the ONE shared silence verdict (silence.py)
+                offline_causes[a["driver_id"]][a["cause"]] += 1
         if len(chunk) < size:
             break
         off += size
@@ -229,6 +234,7 @@ def _build_report(
                     "planned_km": p_km,
                     "difference_km": round(a_km - p_km, 2),
                     "alerts": {t: ac.get(t, 0) for t in ["speeding", "off_route", "short_stop", "offline"]},
+                    "offline_causes": dict(offline_causes.get(did, {})),
                 }
             )
         report["sections"]["drivers"] = rows

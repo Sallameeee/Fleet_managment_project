@@ -887,7 +887,83 @@ def _conn_messages(r: dict, *, start, end, ongoing, now, not_restored=False) -> 
     return tx.connection_lost(start, end, dur, ongoing=ongoing, place=m.get("place"), buffered=int(m.get("buffered") or 0),
                               app_alive=bool(m.get("app_alive")), gps_off=bool(m.get("gps_off")),
                               no_fix_yet=bool(m.get("no_fix_yet")), not_restored=not_restored,
-                              data_gap_s=m.get("data_gap_s"), cause=m.get("cause"))
+                              data_gap_s=m.get("data_gap_s"), cause=m.get("cause"), cause_evidence=m.get("cause_evidence"))
+
+
+# ── silence causes: ONE verdict (silence.py) for every connection / location gap ──
+def _silence_verdict(trip_id: Optional[str], start: datetime, end: Optional[datetime], *, ongoing: bool,
+                     now: Optional[datetime] = None, data: Optional[dict] = None) -> tuple:
+    """(verdict, data) for the silence [start, end]; data is the trip's loaded
+    evidence (reused across the trip's events). Never raises."""
+    try:
+        import silence
+        if not trip_id or not (silence.enabled() and pc.enabled()):
+            return None, data
+        if data is None:
+            data = silence.load(trip_id, fixes=not ongoing)  # a live silence has no points to check
+        return silence.for_window(data, start, end, ongoing=ongoing, now=now or _now()), data
+    except Exception as exc:
+        log.warning("silence verdict %s failed: %s", trip_id, str(exc)[:160])
+        return None, data
+
+
+def _with_verdict(m: dict, v: Optional[dict]) -> dict:
+    """Store the shared verdict on an event's metrics. With no verdict, a cause
+    the data no longer supports (an earlier verdict from check-ins or points)
+    is dropped; a phone's own report stays."""
+    m = dict(m or {})
+    if not v:
+        return m
+    if v.get("code"):
+        m["cause"], m["cause_basis"], m["cause_evidence"] = v["code"], v.get("basis"), v.get("evidence") or {}
+    elif m.get("cause_basis") in ("heartbeats", "fixes"):
+        for k in ("cause", "cause_basis", "cause_evidence"):
+            m.pop(k, None)
+    return m
+
+
+def reclassify_silences(trip: dict, *, now: Optional[datetime] = None, data: Optional[dict] = None,
+                        only_ids: Optional[set] = None) -> int:
+    """Give every connection-loss / no-location event of the trip the shared
+    silence verdict from ALL its stored evidence (points, check-ins, the
+    phone's reports). Stronger evidence replaces weaker. Returns events changed."""
+    now = now or _now()
+    n = 0
+    rows = [r for t in ("connection_lost", "gps_lost", "offline") for r in _select(trip_id=trip["id"], type=t)]
+    if data is None and any(r.get("status") != "ongoing" for r in rows):
+        try:
+            import silence
+            data = silence.load(trip["id"])  # ended silences need the points too
+        except Exception:
+            data = None
+    for r in rows:
+        if only_ids and r["id"] not in only_ids:
+            continue
+        s, e = _span(r)
+        if s is None:
+            continue
+        ongoing = r.get("status") == "ongoing"
+        v, data = _silence_verdict(trip["id"], s, None if ongoing else e, ongoing=ongoing, now=now, data=data)
+        if v is None:
+            continue
+        m = _with_verdict(r.get("metrics") or {}, v)
+        if r["type"] == "connection_lost":
+            en, ar = _conn_messages({"metrics": m}, start=s, end=e, ongoing=ongoing, now=now,
+                                    not_restored=bool(m.get("not_restored")))
+        elif r["type"] == "gps_lost":
+            en, ar = tx.gps_lost(s, e, ((now if ongoing else e) - s).total_seconds(), ongoing,
+                                 cause=m.get("cause"), cause_evidence=m.get("cause_evidence"))
+        else:
+            en, ar = r.get("message_en"), r.get("message_ar")
+            said = tx._silence_words(m.get("cause"), m.get("cause_evidence"), ongoing)
+            if said and en and " — " not in en:
+                en, ar = f"{en} — {said[0]}", f"{ar} — {said[1]}"
+        if (m.get("cause") == (r.get("metrics") or {}).get("cause") and en == r.get("message_en")
+                and ar == r.get("message_ar") and m == (r.get("metrics") or {})):
+            continue
+        _update(r["id"], {"metrics": m, "message_en": en, "message_ar": ar})
+        n += 1
+    return n
 
 
 def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, params: Optional[dict] = None,
@@ -913,6 +989,8 @@ def connection_lost_opened(trip: dict, at: datetime, *, lat=None, lng=None, para
         metrics["buffered"] = pm.get("buffered")
         if pm.get("cause") and pc.rank(pm.get("cause")) <= pc.rank(metrics.get("cause")):
             metrics["cause"], metrics["cause_evidence"] = pm["cause"], pm.get("cause_evidence") or {}
+    v, _ = _silence_verdict(trip.get("id"), start, None, ongoing=True, now=now)
+    metrics = _with_verdict(metrics, v)
     en, ar = _conn_messages({"metrics": metrics}, start=start, end=None, ongoing=True, now=now)
     return record(trip, "connection_lost", start=start, ongoing=True, key=prev["event_key"] if prev else None,
                   match="key" if prev else "overlap", lat=lat if not prev else prev.get("lat"),
@@ -938,6 +1016,8 @@ def connection_restored(trip: dict, at: datetime, *, params: Optional[dict] = No
     if gap is not None:
         m["data_gap_s"] = gap
     m["buffered"] = max(int(m.get("buffered") or 0), recorded_points(trip["id"], start, at))
+    v, _ = _silence_verdict(trip["id"], start, at, ongoing=False, now=now)
+    m = _with_verdict(m, v)
     en, ar = _conn_messages({"metrics": m}, start=start, end=at, ongoing=False, now=now)
     return record(trip, "connection_lost", start=start, end=at, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
                   metrics=m, messages=(en, ar), alert_id=alert_id, now=now)
@@ -976,39 +1056,14 @@ def _phone_beats(trip_id: str, since: datetime) -> list:
 
 def apply_phone_cause(trip: dict, beats: Optional[list] = None, now: Optional[datetime] = None) -> int:
     """Heartbeats with the phone's own state arrived (live or as an offline
-    backlog): give every connection-loss / no-location event of the trip the
-    cause they prove — location switched off, permission removed, battery saver,
-    airplane mode, the app closed (and by whom), the phone restarted. Stronger
-    evidence replaces weaker; nothing is guessed. Returns events updated."""
+    backlog): re-judge every connection-loss / no-location event of the trip
+    with the shared silence verdict (silence.py) — the queued check-ins are
+    stored by now, so a silence they do not cover proves the app was closed.
+    Stronger evidence replaces weaker; nothing is guessed. Returns events updated."""
     if not pc.enabled():
         return 0
-    now = now or _now()
     try:
-        rows = [r for t in ("connection_lost", "gps_lost") for r in _select(trip_id=trip["id"], type=t)]
-        if not rows:
-            return 0
-        since = min(_span(r)[0] for r in rows if _span(r)[0]) if any(_span(r)[0] for r in rows) else now
-        stored = _phone_beats(trip["id"], since)
-        seen = {str(b.get("sent_at"))[:19] for b in stored}
-        extra = [b for b in (beats or []) if str(_iso(b["sent_at"]) if isinstance(b.get("sent_at"), datetime) else b.get("sent_at"))[:19] not in seen]
-        allbeats = stored + extra
-        n = 0
-        for r in rows:
-            s, e = _span(r)
-            ongoing = r.get("status") == "ongoing"
-            cause, ev = pc.cause_for(s, None if ongoing else e, allbeats)
-            m = dict(r.get("metrics") or {})
-            if not cause or pc.rank(cause) >= pc.rank(m.get("cause")):
-                continue
-            m["cause"], m["cause_evidence"] = cause, ev
-            if r["type"] == "connection_lost":
-                en, ar = _conn_messages({"metrics": m}, start=s, end=e, ongoing=ongoing, now=now,
-                                        not_restored=bool(m.get("not_restored")))
-            else:
-                en, ar = tx.gps_lost(s, e, ((now if ongoing else e) - s).total_seconds(), ongoing, cause=cause)
-            _update(r["id"], {"metrics": m, "message_en": en, "message_ar": ar})
-            n += 1
-        return n
+        return reclassify_silences(trip, now=now)
     except Exception as exc:
         log.warning("phone cause %s failed: %s", trip.get("id"), str(exc)[:160])
         return 0
@@ -1020,6 +1075,8 @@ def gps_off_on_connection_lost(trip: dict, since: datetime) -> bool:
         s = _dt(r.get("started_at"))
         if s and abs((s - since).total_seconds()) <= 120 and r.get("status") == "ongoing":
             m = {**(r.get("metrics") or {}), "gps_off": True, "app_alive": True}
+            v, _ = _silence_verdict(trip.get("id"), s, None, ongoing=True)
+            m = _with_verdict(m, v)
             en, ar = _conn_messages({"metrics": m}, start=s, end=None, ongoing=True, now=_now())
             _update(r["id"], {"metrics": m, "message_en": en, "message_ar": ar})
             return True
@@ -1028,7 +1085,10 @@ def gps_off_on_connection_lost(trip: dict, since: datetime) -> bool:
 
 def gps_lost_opened(trip: dict, since: datetime, *, alert_id: Optional[str] = None, metrics: Optional[dict] = None) -> Optional[dict]:
     now = _now()
-    en, ar = tx.gps_lost(since, None, (now - since).total_seconds(), True, cause=(metrics or {}).get("cause"))
+    v, _ = _silence_verdict(trip.get("id"), since, None, ongoing=True, now=now)
+    metrics = _with_verdict(metrics or {}, v)
+    en, ar = tx.gps_lost(since, None, (now - since).total_seconds(), True, cause=metrics.get("cause"),
+                         cause_evidence=metrics.get("cause_evidence"))
     return record(trip, "gps_lost", start=since, ongoing=True, key=f"gps_lost:{trip['id']}:{_iso(since)}", match="key",
                   metrics=metrics or {}, messages=(en, ar), last_seen=now, alert_id=alert_id, now=now)
 
@@ -1038,8 +1098,11 @@ def on_fixes_resumed(trip: dict, first_fix_at: datetime) -> None:
     for r in ongoing_of(trip["id"], "gps_lost"):
         s = _dt(r["started_at"])
         end = max(s, first_fix_at)
-        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=(r.get("metrics") or {}).get("cause"))
-        record(trip, "gps_lost", start=s, end=end, key=r["event_key"], match="key", metrics=r.get("metrics") or {},
+        m = r.get("metrics") or {}
+        v, _ = _silence_verdict(trip.get("id"), s, end, ongoing=False)
+        m = _with_verdict(m, v)
+        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=m.get("cause"), cause_evidence=m.get("cause_evidence"))
+        record(trip, "gps_lost", start=s, end=end, key=r["event_key"], match="key", metrics=m,
                messages=(en, ar))
 
 
@@ -1060,10 +1123,14 @@ def _close(trip: dict, r: dict, at: datetime, *, reason: str) -> None:
     if t == "connection_lost":
         end = max(s, at)
         m["not_restored"] = True
+        v, _ = _silence_verdict(trip.get("id"), s, end, ongoing=False)
+        m = _with_verdict(m, v)
         en, ar = _conn_messages({"metrics": m}, start=s, end=end, ongoing=False, now=end, not_restored=True)
     elif t == "gps_lost":
         end = max(s, at)
-        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=m.get("cause"))
+        v, _ = _silence_verdict(trip.get("id"), s, end, ongoing=False)
+        m = _with_verdict(m, v)
+        en, ar = tx.gps_lost(s, end, (end - s).total_seconds(), False, cause=m.get("cause"), cause_evidence=m.get("cause_evidence"))
     else:  # ping-driven episodes end at their last evidence; their text has no "so far" any more
         end = _dt(r.get("ended_at")) or _dt(r.get("last_seen_at")) or s
         en = (r.get("message_en") or "").replace(" so far", "")
@@ -1166,12 +1233,16 @@ def sweep(now: Optional[datetime] = None, only_trip_ids: Optional[set] = None) -
                 _close(trip, r, _dt(trip.get("ended_at")) or now, reason="trip_ended")
                 out["closed"] += 1
                 continue
+            if t in ("connection_lost", "gps_lost"):  # the live verdict follows the check-ins
+                v, _ = _silence_verdict(r.get("trip_id"), s, None, ongoing=True, now=now)
+                m = _with_verdict(m, v)
             if t == "connection_lost":
-                en, ar = _conn_messages(r, start=s, end=None, ongoing=True, now=now)
+                en, ar = _conn_messages({"metrics": m}, start=s, end=None, ongoing=True, now=now)
                 res = record(trip, t, start=s, ongoing=True, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
                              metrics=m, messages=(en, ar), last_seen=_dt(r.get("last_seen_at")), now=now)
             elif t == "gps_lost":
-                en, ar = tx.gps_lost(s, None, (now - s).total_seconds(), True, cause=m.get("cause"))
+                en, ar = tx.gps_lost(s, None, (now - s).total_seconds(), True, cause=m.get("cause"),
+                                     cause_evidence=m.get("cause_evidence"))
                 res = record(trip, t, start=s, ongoing=True, key=r["event_key"], match="key", metrics=m, messages=(en, ar),
                              last_seen=now, now=now)
             elif t == "trip_not_started":

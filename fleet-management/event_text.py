@@ -126,13 +126,15 @@ def long_stop(duration_s: float, near_m: Optional[float], ongoing: bool) -> tupl
 def connection_lost(start: datetime, end: Optional[datetime], duration_s: float, *, ongoing: bool,
                     place: Optional[str] = None, buffered: int = 0, app_alive: bool = False,
                     gps_off: bool = False, no_fix_yet: bool = False, not_restored: bool = False,
-                    data_gap_s: Optional[float] = None, cause: Optional[str] = None) -> tuple[str, str]:
-    """The cause is said only when the data proves it: points recorded all
-    through the silence (longest recorded gap <= 60 s) = only the network was
-    down; otherwise the cause the PHONE reported (phone_cause.py: location
-    switched off, permission removed, battery saver, airplane mode, app closed
-    from recent apps / by the battery manager, phone restarted); else, nothing
-    recorded while the app reported in = location was off."""
+                    data_gap_s: Optional[float] = None, cause: Optional[str] = None,
+                    cause_evidence: Optional[dict] = None) -> tuple[str, str]:
+    """The cause is the ONE shared verdict of silence.py (stored on the event
+    as metrics.cause + cause_evidence): points recorded all through = only the
+    network was down; Android's exit record; no check-in written = the app was
+    closed; what the phone reported (location off, permission, ...); check-ins
+    without location = the app was running but sent no location. Without a
+    verdict the text says no cause (legacy rows keep the proven "kept
+    recording" clause)."""
     near_en = f" near {place}" if place else ""
     near_ar = f" قرب {place}" if place else ""
     if no_fix_yet:
@@ -152,15 +154,13 @@ def connection_lost(start: datetime, end: Optional[datetime], duration_s: float,
         head_ar += f" ({span_ar(duration_s)} حتى الآن)"
     tail_en = tail_ar = ""
     kept_recording = bool(buffered) and data_gap_s is not None and data_gap_s <= 60 and not ongoing
-    said = _cause_words(cause)
-    if kept_recording:
+    said = _silence_words(cause, cause_evidence, ongoing)
+    if said:
+        tail_en, tail_ar = f" — {said[0]}", f" — {said[1]}"
+    elif kept_recording:
         tail_en, tail_ar = " — the phone kept recording; only the network was down", " — الهاتف ظل يسجّل الموقع، والشبكة فقط كانت منقطعة"
-    elif said:
-        tail_en, tail_ar = f" — cause: {said[0]}", f" — السبب: {said[1]}"
-    elif (gps_off or app_alive) and (not buffered or (data_gap_s is not None and data_gap_s > 300)):
-        tail_en, tail_ar = " — the app was running but location was off", " — التطبيق كان يعمل لكن الموقع كان متوقفًا"
-        if ongoing:
-            tail_en, tail_ar = " — the app is running but location is off", " — التطبيق يعمل لكن الموقع متوقف"
+    elif gps_off and ongoing:
+        tail_en, tail_ar = " — the app is running but sends no location", " — التطبيق يعمل لكنه لا يرسل الموقع"
     if buffered and not ongoing:
         if buffered == 1:
             pts_ar = "نقطة واحدة سُجّلت"
@@ -187,10 +187,22 @@ def _cause_words(cause: Optional[str]) -> Optional[tuple[str, str]]:
     return phone_cause.text(cause) if phone_cause.enabled() else None
 
 
+def _silence_words(cause: Optional[str], evidence: Optional[dict], ongoing: bool) -> Optional[tuple[str, str]]:
+    """The shared silence verdict's clause (silence.py), or None."""
+    if not cause:
+        return None
+    import phone_cause
+    import silence
+    if not (silence.enabled() and phone_cause.enabled()):
+        return None
+    return silence.words(cause, evidence, ongoing=ongoing)
+
+
 def gps_lost(start: datetime, end: Optional[datetime], duration_s: float, ongoing: bool,
-             cause: Optional[str] = None) -> tuple[str, str]:
-    said = _cause_words(cause)
-    tail_en, tail_ar = (f" — cause: {said[0]}", f" — السبب: {said[1]}") if said else ("", "")
+             cause: Optional[str] = None, cause_evidence: Optional[dict] = None) -> tuple[str, str]:
+    # the headline already says the app was running without location
+    said = _silence_words(cause, cause_evidence, ongoing) if cause != "app_running_no_location" else None
+    tail_en, tail_ar = (f" — {said[0]}", f" — {said[1]}") if said else ("", "")
     if ongoing:
         return (f"The driver app is running but sends no location since {t_en(start)} ({span_en(duration_s)} so far){tail_en}",
                 f"تطبيق السائق يعمل لكنه لا يرسل الموقع منذ {t_ar(start)} ({span_ar(duration_s)} حتى الآن){tail_ar}")

@@ -162,9 +162,11 @@ def collect(trip_id: str) -> Optional[dict]:
     # with none (before the engine, or with it off) keeps the earlier measure:
     # speeding from the GPS fixes and off-route / wrong-way from the old alerts.
     import event_engine
-    evs = _rows(supabase.table(event_engine.TABLE).select("type, lat, lng, started_at, duration_s, peak_value, limit_value")
+    evs = _rows(supabase.table(event_engine.TABLE).select("type, lat, lng, started_at, duration_s, peak_value, limit_value, resolution")
                 .eq("trip_id", trip_id).in_("type", ["off_route", "wrong_way", "speeding", "trip_started"]))
     if evs:
+        # An alert the admin marked as a false alarm or a test never counts against the driver.
+        evs = [e for e in evs if e.get("resolution") not in ("false_alarm", "test")]
         alerts = [{"type": e["type"], "lat": e.get("lat"), "lng": e.get("lng"), "occurred_at": e.get("started_at")}
                   for e in evs if e["type"] in ("off_route", "wrong_way")]
         speed_events: Optional[list] = [e for e in evs if e["type"] == "speeding"]

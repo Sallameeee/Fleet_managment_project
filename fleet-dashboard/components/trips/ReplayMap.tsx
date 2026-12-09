@@ -64,6 +64,7 @@ export default function ReplayMap({
   onPathClick,
   className = "h-[460px]",
   interactive = true,
+  fitTo,
 }: {
   track: TripTrack | null;
   geometry?: { coordinates: [number, number][] } | null;
@@ -76,19 +77,21 @@ export default function ReplayMap({
   onPathClick?: (ms: number) => void;
   className?: string;
   interactive?: boolean;
+  /** frame these points instead of the whole trip (the Alerts page frames one event) */
+  fitTo?: [number, number][] | null;
 }) {
   const mapRef = useRef<MapboxMap | null>(null);
   const [ready, setReady] = useState(false);
   const busRef = useRef<mapboxgl.Marker | null>(null);
   const markersRef = useRef<mapboxgl.Marker[]>([]);
   const fitted = useRef(false);
-  const data = useRef({ track, geometry, stops, pins });
-  data.current = { track, geometry, stops, pins };
+  const data = useRef({ track, geometry, stops, pins, fitTo, cursor });
+  data.current = { track, geometry, stops, pins, fitTo, cursor };
   const cb = useRef({ onPinClick, onPathClick });
   cb.current = { onPinClick, onPathClick };
 
   const draw = useCallback((map: MapboxMap) => {
-    const { track, geometry, stops, pins } = data.current;
+    const { track, geometry, stops, pins, fitTo } = data.current;
     for (const id of LAYERS) {
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
@@ -162,10 +165,15 @@ export default function ReplayMap({
       el.style.cssText = "width:18px;height:18px;border-radius:9999px;background:#0f172a;border:3px solid #62C492;box-shadow:0 0 0 4px rgba(98,196,146,.25),0 2px 6px rgba(0,0,0,.5)";
       busRef.current = new mapboxgl.Marker({ element: el });
     }
-    if (track && track.t.length) busRef.current.setLngLat([track.lng[0], track.lat[0]]).addTo(map);
+    if (track && track.t.length) {
+      // a redraw keeps the bus at the replay moment, not back at the start
+      const at = data.current.cursor != null ? positionAt(track, data.current.cursor) : null;
+      busRef.current.setLngLat(at ? [at.lng, at.lat] : [track.lng[0], track.lat[0]]).addTo(map);
+    }
 
-    if (!fitted.current && !bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: 48, maxZoom: 15, duration: 0 });
+    const frame = fitTo && fitTo.length ? fitTo.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds()) : bounds;
+    if (!fitted.current && !frame.isEmpty()) {
+      map.fitBounds(frame, { padding: 48, maxZoom: fitTo && fitTo.length ? 16 : 15, duration: 0 });
       fitted.current = true;
     }
   }, []);

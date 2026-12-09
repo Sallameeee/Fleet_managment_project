@@ -394,7 +394,26 @@ def track_me(current_user: dict = Depends(require_role("passenger"))):
     if not st:
         return _build_track(org_id, subject, None, None, False)  # no student record yet
     s = st[0]
-    return _build_track(org_id, subject, s.get("route_id"), s.get("drop_off_stop"), False)
+    out = _build_track(org_id, subject, s.get("route_id"), s.get("drop_off_stop"), False)
+    # the office's delay notice for this route (Alerts page → "Tell the riders"); University only
+    out["notice"] = _rider_notice(org_id, s.get("route_id"))
+    return out
+
+
+def _rider_notice(org_id: str, route_id) -> Optional[dict]:
+    """The newest unexpired delay notice the admin sent to riders of THIS route
+    from the Alerts page (University only: School parents get it as a regular
+    notification instead). Pinned to the passenger's own org + route."""
+    if not route_id:
+        return None
+    try:
+        rows = (supabase.table("rider_notices").select("id, message_en, message_ar, created_at, expires_at")
+                .eq("org_id", org_id).eq("route_id", route_id)
+                .gt("expires_at", datetime.now(timezone.utc).isoformat())
+                .order("created_at", desc=True).limit(1).execute().data)
+    except Exception:
+        return None  # table not there yet: no notice, never an error
+    return rows[0] if rows else None
 
 
 @router.get("/live")
@@ -408,7 +427,7 @@ def passenger_live(current_user: dict = Depends(require_role("passenger"))):
     )
     route_id = pax[0]["route_id"] if pax else None
     if not route_id:
-        return {"route_id": None, "count": 0, "drivers": []}
+        return {"route_id": None, "count": 0, "drivers": [], "notice": None}
 
     # Active trips on the passenger's route ONLY (org + route pinned).
     active = (
@@ -419,8 +438,9 @@ def passenger_live(current_user: dict = Depends(require_role("passenger"))):
         .eq("status", "active")
         .execute()
     ).data
+    notice = _rider_notice(org_id, route_id)
     if not active:
-        return {"route_id": route_id, "count": 0, "drivers": []}
+        return {"route_id": route_id, "count": 0, "drivers": [], "notice": notice}
 
     driver_ids = list({t["driver_id"] for t in active})
     vehicle_ids = list({t["vehicle_id"] for t in active if t.get("vehicle_id")})
@@ -464,4 +484,4 @@ def passenger_live(current_user: dict = Depends(require_role("passenger"))):
                 "gps_fresh": gps_fresh,
             }
         )
-    return {"route_id": route_id, "count": len(out), "drivers": out}
+    return {"route_id": route_id, "count": len(out), "drivers": out, "notice": notice}

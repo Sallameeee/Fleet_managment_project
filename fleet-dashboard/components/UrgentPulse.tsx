@@ -1,5 +1,6 @@
 "use client";
 
+import { ALERTS_V2 } from "@/lib/alerts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getEventPulse, type PulseItem } from "@/lib/manager";
@@ -81,7 +82,7 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
               <button
                 onClick={() => {
                   setCards((cs) => cs.filter((x) => x.id !== c.id));
-                  router.push(TRIPS_ON && c.trip_id ? tripHref(c.trip_id, c.id) : "/manager/alerts");
+                  router.push(ALERTS_V2 ? `/manager/alerts?alert=${encodeURIComponent(c.id)}` : TRIPS_ON && c.trip_id ? tripHref(c.trip_id, c.id) : "/manager/alerts");
                 }}
                 className="rounded-md border border-red-500/50 px-2.5 py-1 text-xs text-red-200 hover:bg-red-500/10"
               >

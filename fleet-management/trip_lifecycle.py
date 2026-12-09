@@ -210,9 +210,9 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
                     f"لم يصل أي موقع منذ بدء الرحلة {fmt_time_ar(t)}")
         tail_en = " — app still alive, GPS not reporting" if alive else ""
         tail_ar = " — التطبيق يعمل لكن الموقع لا يُرسَل" if alive else ""
-        said = _cause_words(p.get("cause"))
+        said = _cause_words(p.get("cause"), p.get("cause_evidence"))
         if said:
-            tail_en, tail_ar = f" — cause: {said[0]}", f" — السبب: {said[1]}"
+            tail_en, tail_ar = f" — {said[0]}", f" — {said[1]}"
         return (f"Connection lost {fmt_time_en(t)} (last known fix{near_en}){tail_en}",
                 f"انقطع الاتصال {fmt_time_ar(t)} (آخر موقع معروف{near_ar}){tail_ar}")
     if type_ == "connection_restored":
@@ -234,20 +234,23 @@ def build_messages(type_: str, p: dict) -> tuple[str, str]:
         return (en, ar)
     if type_ == "trip_ended":
         en, ar = _trip_ended_messages(p, t, at_en, at_ar)
-        said = _cause_words(p.get("cause")) if (p.get("reason") or "uncertain") in INFERRED_REASONS + ("network_lost_resumed",) else None
+        said = _cause_words(p.get("cause"), p.get("cause_evidence")) if (p.get("reason") or "uncertain") in INFERRED_REASONS + ("network_lost_resumed",) else None
         if said:
-            en = en.replace(" (cause unknown)", "") + f" — cause: {said[0]}"
-            ar = ar.replace(" (السبب غير معروف)", "") + f" — السبب: {said[1]}"
+            en = en.replace(" (cause unknown)", "") + f" — {said[0]}"
+            ar = ar.replace(" (السبب غير معروف)", "") + f" — {said[1]}"
         return (en, ar)
     return (type_, type_)
 
 
-def _cause_words(cause: Optional[str]) -> Optional[tuple[str, str]]:
-    """Admin words for the cause the PHONE reported (phone_cause.py), or None."""
+def _cause_words(cause: Optional[str], evidence: Optional[dict] = None) -> Optional[tuple[str, str]]:
+    """The clause for a silence cause — the ONE shared wording (silence.py), or None."""
     if not cause:
         return None
     import phone_cause
-    return phone_cause.text(cause) if phone_cause.enabled() else None
+    import silence
+    if not (phone_cause.enabled() and silence.enabled()):
+        return None
+    return silence.words(cause, evidence)
 
 
 def _trip_ended_messages(p: dict, t, at_en: str, at_ar: str) -> tuple[str, str]:
@@ -563,16 +566,27 @@ def note_end_cause(trip: dict, beats: list) -> bool:
         if not ended:
             return False
         detail = dict(sig.get("end_detail") or {})
-        cause, ev = pc.cause_for(ended, None, beats)
-        if not cause or pc.rank(cause) >= pc.rank(detail.get("cause")):
+        # The ONE shared verdict for the silence that ended the trip: from the
+        # last signal to the first check-in after it (silence.py ranks the
+        # evidence: Android's record > no check-in written > a phone report).
+        import silence
+        data = silence.load(trip["id"])
+        seen = {str(b.get("sent_at"))[:19] for b in data["beats"]}
+        data["beats"] += [b for b in (beats or []) if str(b.get("sent_at"))[:19] not in seen]
+        data["queues"] = silence.queues_offline(data["beats"])
+        after = sorted(t for t in (parse_dt(b.get("sent_at")) for b in data["beats"]) if t and t > ended)
+        back = after[0] if after else None
+        v = silence.for_window(data, ended, back) if back else silence.for_window(data, ended, None, ongoing=True)
+        cause, ev = v.get("code"), v.get("evidence") or {}
+        if not cause or silence.rank(cause) >= silence.rank(detail.get("cause")):
             return False
-        detail.update({"cause": cause, "cause_evidence": ev})
+        detail.update({"cause": cause, "cause_evidence": ev, "cause_basis": v.get("basis")})
         update_trip(trip["id"], {"end_detail": detail})
         e = _find_event(trip["id"], "trip_ended")
         if e:
             meta = e.get("meta") if isinstance(e.get("meta"), dict) else {}
             p = {**{k: v for k, v in meta.items() if k not in ("event", "message_en", "message_ar")},
-                 "time": e.get("occurred_at"), "reason": reason, "cause": cause}
+                 "time": e.get("occurred_at"), "reason": reason, "cause": cause, "cause_evidence": ev}
             en, ar = build_messages("trip_ended", p)
             _update_event(e["id"], {"detail": en, "meta": {**meta, "cause": cause, "message_en": en, "message_ar": ar}})
             import event_engine

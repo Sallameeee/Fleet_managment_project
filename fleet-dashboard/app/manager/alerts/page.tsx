@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   listEvents,
   markEventRead,
@@ -29,6 +30,9 @@ import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 import { TripLink } from "@/components/trips/ui";
 import { TRIPS_ON } from "@/lib/managerNav";
+import { ALERTS_V2, type AlertQuery } from "@/lib/alerts";
+import AlertsFeed from "@/components/alerts/AlertsFeed";
+import AlertsSummary from "@/components/alerts/AlertsSummary";
 
 // Types an alert RULE can be created for (limits per bus / driver).
 const ALERT_TYPES = ["speeding", "off_route", "short_stop", "offline"];
@@ -60,6 +64,62 @@ const THRESHOLD_LABEL: Record<string, string> = {
 };
 
 export default function ManagerAlertsPage() {
+  // useSearchParams needs a Suspense boundary for Next's static build.
+  return ALERTS_V2 ? (
+    <Suspense fallback={null}>
+      <AlertsV2 />
+    </Suspense>
+  ) : (
+    <AlertsV1 />
+  );
+}
+
+/** Task 5: the alerts list with everything around it, the summary, the rules. */
+function AlertsV2() {
+  const { t } = useT();
+  const router = useRouter();
+  const sp = useSearchParams();
+  const tab = (sp.get("tab") as "alerts" | "summary" | "rules" | null) ?? "alerts";
+  const [feedKey, setFeedKey] = useState(0);
+
+  function go(next: "alerts" | "summary" | "rules", params?: Record<string, string>) {
+    const p = new URLSearchParams(params ?? {});
+    if (next !== "alerts") p.set("tab", next);
+    const s = p.toString();
+    router.replace(`/manager/alerts${s ? `?${s}` : ""}`, { scroll: false });
+    if (next === "alerts") setFeedKey((k) => k + 1);
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-semibold text-white">{t("nav.alerts")}</h1>
+        <p className="text-sm text-slate-400">{t("al.subtitle")}</p>
+      </div>
+      <div className="flex gap-1 border-b border-ink-800">
+        {(["alerts", "summary", "rules"] as const).map((key) => (
+          <button
+            key={key}
+            onClick={() => go(key)}
+            className={"rounded-t-lg px-4 py-2 text-sm font-medium transition-colors " + (tab === key ? "border-b-2 border-brand text-white" : "text-slate-400 hover:text-white")}
+          >
+            {key === "alerts" ? t("al.tab.list") : key === "summary" ? t("al.tab.summary") : t("alerts.tabRules")}
+          </button>
+        ))}
+      </div>
+      {tab === "alerts" && <AlertsFeed key={feedKey} />}
+      {tab === "summary" && (
+        <AlertsSummary
+          onShow={(q: AlertQuery) => go("alerts", Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])))}
+          onOpen={(id) => go("alerts", { alert: id, severity: "red,yellow" })}
+        />
+      )}
+      {tab === "rules" && <RulesManager />}
+    </div>
+  );
+}
+
+function AlertsV1() {
   const { t, lang } = useT();
   const [tab, setTab] = useState<"alerts" | "rules">("alerts");
 
