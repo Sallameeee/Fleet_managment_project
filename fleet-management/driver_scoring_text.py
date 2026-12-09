@@ -486,8 +486,8 @@ def decision_text(d: dict) -> dict:
         return _both(f"{kind[0]} {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: لا يُحتسب ({w[0]})",
                      f"{kind[1]} for {d['minutes']} min at {_t(d.get('at'))}: not counted ({w[1]})")
     if c == "short_gap_not_counted":
-        return _both(f"انقطاع قصير للموقع {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: لا يُخصم (مرة واحدة وأقل من ٥ دقائق)",
-                     f"Short location gap of {d['minutes']} min at {_t(d.get('at'))}: not deducted (once, under 5 minutes)")
+        return _both(f"انقطاع قصير للموقع {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: لا يُخصم (مرة واحدة وأقل من دقيقتين)",
+                     f"Short location gap of {d['minutes']} min at {_t(d.get('at'))}: not deducted (once, under 2 minutes)")
     if c == "not_judged_low_coverage":
         crit = {"stops": ("المحطات", "stops"), "speeding": ("السرعة", "speed"), "route": ("المسار", "route"),
                 "running": ("زمن القيادة", "driving time"), "early_departure": ("المغادرة المبكرة", "early departure")}.get(d.get("crit"), ("", ""))

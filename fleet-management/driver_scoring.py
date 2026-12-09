@@ -40,7 +40,7 @@ RULES_VERSION = 3  # 2: off route, wrong way and speeding read from alert_events
 COVERAGE_FULL = 0.90      # at or above: GPS-based criteria count fully
 COVERAGE_MIN = 0.50       # below: GPS-based criteria are not judged at all (missing data)
 GPS_CRITERIA = ("stops", "speeding", "route", "running", "early_departure")
-LONG_SILENCE_S = 300.0    # a silence with evidence counts on its own from 5 minutes
+LONG_SILENCE_S = 120.0    # a silence with the phone's own evidence counts on its own from 2 minutes
 # silence.py cause -> evaluation attribution (the ONE classifier, the same words the trip page says)
 SILENCE_ATTRIBUTION = {
     "network_only": ("coverage", "network_only"),
