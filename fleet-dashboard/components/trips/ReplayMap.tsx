@@ -33,7 +33,7 @@ export interface MapStop {
 const PATH = "#3AA76D";
 const OVER = "#ef4444";
 const PLAN = "#60a5fa";
-const LAYERS = ["rp-plan", "rp-path", "rp-over", "rp-gap"];
+const LAYERS = ["rp-plan", "rp-path", "rp-over", "rp-gap", "rp-weak"];
 
 /** Position of the bus at `ms`: interpolated between fixes, held at the last fix inside a gap. */
 export function positionAt(track: TripTrack, ms: number): { lng: number; lat: number; i: number } | null {
@@ -110,6 +110,9 @@ export default function ReplayMap({
       const segs: [number, number][][] = [];
       const over: [number, number][][] = [];
       const gaps: [number, number][][] = [];
+      // Poor / stale fixes (low GPS accuracy) are drawn faintly: shown, never trusted.
+      const weak: [number, number][][] = [];
+      const tr = track.trust;
       let seg: [number, number][] = [[track.lng[0], track.lat[0]]];
       for (let i = 1; i < track.t.length; i++) {
         const a: [number, number] = [track.lng[i - 1], track.lat[i - 1]];
@@ -120,6 +123,12 @@ export default function ReplayMap({
           seg = [b];
           continue;
         }
+        if (tr && ((tr[i] ?? 0) >= 2 || (tr[i - 1] ?? 0) >= 2)) {
+          if (seg.length > 1) segs.push(seg);
+          weak.push([a, b]);
+          seg = [b];
+          continue;
+        }
         seg.push(b);
         const va = track.kmh[i - 1], vb = track.kmh[i], la = track.limit[i - 1], lb = track.limit[i];
         if ((va != null && la != null && va > la) || (vb != null && lb != null && vb > lb)) over.push([a, b]);
@@ -127,6 +136,8 @@ export default function ReplayMap({
       if (seg.length > 1) segs.push(seg);
       map.addSource("rp-gap", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: gaps } } });
       map.addLayer({ id: "rp-gap", type: "line", source: "rp-gap", layout: { "line-cap": "round" }, paint: { "line-color": "#94a3b8", "line-width": 2.5, "line-dasharray": [0.2, 2] } });
+      map.addSource("rp-weak", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: weak } } });
+      map.addLayer({ id: "rp-weak", type: "line", source: "rp-weak", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": PATH, "line-width": 3, "line-opacity": 0.3 } });
       map.addSource("rp-path", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: segs } } });
       map.addLayer({ id: "rp-path", type: "line", source: "rp-path", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": PATH, "line-width": 4.5, "line-opacity": 0.95 } });
       map.addSource("rp-over", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: over } } });

@@ -21,6 +21,14 @@ same fixes every map draws):
   gaps            every stretch without a fix longer than GAP_S (from, to,
                   seconds, the last and first known places).
   tracked_s       time covered by fixes; untracked_s = the gaps.
+  coverage        DATA COVERAGE (study item 2): the share of the trip's time
+                  [start, end] that has points (no stretch longer than
+                  COVER_GAP_S without a fix), the time and the distance
+                  without data (straight line across each such stretch), and
+                  how the points split by trust (gps_filter: good / medium /
+                  poor / stale, unknown speeds). Shown on the trip page, used
+                  by driver scoring (GPS criteria weighted by it, not judged
+                  below 50 %) and by the reports.
 
 Module-neutral (University and School trips are measured the same way).
 Feature flag: TRIP_SUMMARY (on unless "0") — off, nothing is stored and readers
@@ -41,7 +49,10 @@ from database import supabase
 
 log = logging.getLogger("trip_summary")
 
-VERSION = 1
+VERSION = 2              # 2: data coverage + trust counts
+COVER_GAP_S = 60.0       # no fix for this long = time without data (the app records every 5 s)
+COVER_FULL_PCT = 90.0
+COVER_LOW_PCT = 50.0
 GAP_S = 120.0            # no fix for this long = a tracking gap
 GAP_MAX_KMH = 130.0      # a gap's straight line counts only below this implied speed
 MOVING_KMH = 3.0         # slower than this between two fixes = standing
@@ -62,7 +73,7 @@ def _dt(v) -> Optional[datetime]:
         return None
 
 
-def load_fixes(trip_id: str, cols: str = "id, lat, lng, speed, heading, accuracy, recorded_at, is_outlier") -> list:
+def load_fixes(trip_id: str, cols: str = "id, lat, lng, speed, heading, accuracy, speed_accuracy, recorded_at, is_outlier") -> list:
     """Every clean fix of the trip in time order (paged past PostgREST's 1000-row cap)."""
     rows: list = []
     off, size = 0, 1000
@@ -72,6 +83,9 @@ def load_fixes(trip_id: str, cols: str = "id, lat, lng, speed, heading, accuracy
                      .order("recorded_at", desc=False).order("id", desc=False)
                      .range(off, off + size - 1).execute().data) or []
         except Exception as exc:
+            if "speed_accuracy" in str(exc) and "speed_accuracy" in cols:
+                cols = cols.replace(", speed_accuracy", "")  # before migration 064
+                continue
             if "is_outlier" in str(exc) or "accuracy" in str(exc):
                 cols = "id, lat, lng, speed, heading, recorded_at"
                 continue
@@ -146,6 +160,47 @@ def compute(trip: dict, fixes: Optional[list] = None, now: Optional[datetime] = 
     if top:
         out.update({"top_speed_kmh": round(top[0], 1), "top_speed_at": top[1]["recorded_dt"].isoformat(),
                     "top_speed_lat": top[1]["lat"], "top_speed_lng": top[1]["lng"]})
+    out["coverage"] = coverage(fixes, started, ended)
+    return out
+
+
+def coverage(fixes: list, started: Optional[datetime], ended: Optional[datetime]) -> dict:
+    """The trip's data coverage (see the module doc). Pure."""
+    trust = {"good": 0, "medium": 0, "poor": 0, "stale": 0}
+    unknown_speed = 0
+    for p in fixes:
+        t = gps_filter.trust_of(p)
+        trust[t] = trust.get(t, 0) + 1
+        if p.get("speed_src") in ("unknown", "derived"):
+            unknown_speed += 1
+    out = {"pct": None, "covered_s": 0, "missing_s": None, "no_data_km": 0.0, "level": None, "gaps": 0,
+           "points": len(fixes), "trust": trust, "unknown_speed": unknown_speed}
+    if not started or not ended or ended <= started:
+        return out
+    span = (ended - started).total_seconds()
+    ts = [p for p in fixes if started - timedelta(seconds=5) <= p["recorded_dt"] <= ended + timedelta(seconds=5)]
+    covered = no_data_m = 0.0
+    gaps = 0
+    edges = [(started, None)] + [(p["recorded_dt"], p) for p in ts] + [(ended, None)]
+    for (ta, pa), (tb, pb) in zip(edges, edges[1:]):
+        dt = (min(tb, ended) - max(ta, started)).total_seconds()
+        if dt <= 0:
+            continue
+        if dt <= COVER_GAP_S and pa is not None and pb is not None:
+            covered += dt
+            continue
+        if dt <= COVER_GAP_S and ts:  # the first / last few seconds of a trip that has points
+            covered += dt
+            continue
+        gaps += 1
+        if pa is not None and pb is not None:
+            d = gps_filter.haversine_m(pa["lat"], pa["lng"], pb["lat"], pb["lng"])
+            if d / dt * 3.6 <= GAP_MAX_KMH:
+                no_data_m += d
+    pct = max(0.0, min(100.0, covered / span * 100.0))
+    out.update({"pct": round(pct, 1), "covered_s": round(covered), "missing_s": round(max(0.0, span - covered)),
+                "no_data_km": round(no_data_m / 1000.0, 2), "gaps": gaps,
+                "level": "full" if pct >= COVER_FULL_PCT else ("partial" if pct >= COVER_LOW_PCT else "low")})
     return out
 
 
@@ -183,6 +238,12 @@ def ensure(trip: dict, fixes: Optional[list] = None, store: bool = True) -> Opti
         return trip.get("summary") if isinstance(trip.get("summary"), dict) else None
     if store:
         save(trip["id"], s)
+        if trip.get("status") and trip.get("status") != "active":
+            try:  # a finished trip measured for the first time (or again): is it a test trip?
+                import trip_quality
+                trip_quality.check_id(trip["id"])
+            except Exception:
+                pass
     trip["summary"] = s
     return s
 

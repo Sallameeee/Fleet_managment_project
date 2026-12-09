@@ -21,10 +21,13 @@ stronger one, and nothing is guessed: with no evidence the cause stays unknown.
                     this phone queues check-ins offline (a check-in on the trip
                     that arrived late or was marked offline) — otherwise the
                     weaker no_contact is said instead.
-  4. What the phone itself reported while the app was running: location
-     switched off, permission removed, airplane mode, battery saver, location
-     allowed only while open, no GPS signal (also from the app's own GPS error
-     log: "location service disabled").
+  4. What the phone itself reported while the app was running (its state in
+     the check-in): location switched off, permission removed, airplane mode,
+     battery saver, location allowed only while open, no GPS signal. ONLY this
+     report may say "location was switched off". The app's own GPS error log
+     ("location service disabled") without such a report is said neutrally:
+     location_stopped, "the phone stopped providing location for N minutes"
+     (study 3-d: a provider pause looks the same as a driver's action).
   5. app_running_no_location  check-ins kept coming but no location did.
   6. no_network     the phone reported no internet (and the points have gaps).
   7. no_contact     nothing at all came from the phone (no points, no
@@ -67,6 +70,11 @@ CODES: dict[str, tuple[int, str, str]] = {
     "battery_saver": (33, "Battery saver", "توفير الطاقة"),
     "background_denied": (34, "Location only while open", "الموقع أثناء الفتح فقط"),
     "gps_no_signal": (35, "No GPS signal", "لا إشارة GPS"),
+    # The app's own GPS error log said "location service disabled" but the phone
+    # never REPORTED its location switched off: a provider pause (MIUI and others
+    # do this while driving) cannot be told apart from a driver's action — so it
+    # is said neutrally and never blamed on anyone.
+    "location_stopped": (38, "Phone stopped giving location", "توقف الهاتف عن إعطاء الموقع"),
     "app_running_no_location": (40, "App running, no location", "التطبيق يعمل بلا موقع"),
     "no_network": (50, "No internet", "لا إنترنت"),
     "no_contact": (60, "No contact", "لا تواصل"),
@@ -112,6 +120,13 @@ def words(code: Optional[str], evidence: Optional[dict] = None, *, ongoing: bool
                     f"السبب: كان التطبيق مغلقًا — توقف عن تسجيل نبضته التي يكتبها كل دقيقة بعد {tx.t_ar(a)} وعاد {tx.t_ar(b)}")
         return ("cause: the app was closed (it stopped its once-a-minute check-in)",
                 "السبب: كان التطبيق مغلقًا (توقف عن تسجيل نبضته التي يكتبها كل دقيقة)")
+    if code == "location_stopped":
+        import event_text as tx
+        secs = float(ev.get("span_s") or 0)
+        if secs >= 60 and not ongoing:
+            return (f"the phone stopped providing location for {tx.span_en(secs)}",
+                    f"توقف الهاتف عن إعطاء الموقع لمدة {tx.span_ar(secs)}")
+        return ("the phone stopped providing location", "توقف الهاتف عن إعطاء الموقع")
     if code == "app_running_no_location":
         if ongoing:
             return ("the app is running but sends no location", "التطبيق يعمل لكنه لا يرسل الموقع")
@@ -229,7 +244,8 @@ def classify(start, end, *, fixes: Iterable = (), beats: Iterable[dict] = (), gp
             at = _dt(g.get("at"))
             m = str(g.get("message") or "").lower()
             if at and lo <= at <= hi and "location service" in m and ("disabled" in m or "off" in m):
-                out.update(code="location_off", basis="app_gps_log", evidence={"at": at.isoformat(), "message": g.get("message")})
+                out.update(code="location_stopped", basis="app_gps_log",
+                           evidence={"at": at.isoformat(), "message": g.get("message"), "span_s": round(span)})
                 return _finish(out, ongoing)
 
     # 5. check-ins kept coming, location did not

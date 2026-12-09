@@ -881,6 +881,20 @@ export interface SeverityType {
   default_yellow: SeverityLevel;
   default_red: SeverityLevel;
   explicit: boolean;
+  /** Speeding: the bus top speed and the stricter numbers on low-limit roads (newer backend). */
+  extra?: SeverityExtra[];
+  /** Recalibrated rules: duration lifts one level only (newer backend). */
+  graded?: boolean;
+}
+
+export interface SeverityExtra {
+  key: string;
+  label: string;
+  label_ar: string;
+  min: number;
+  max: number;
+  value: number | null;
+  default: number;
 }
 
 export interface ScheduleWindow {
@@ -1045,7 +1059,7 @@ export async function downloadReportPdf(params: ReportParams): Promise<void> {
   window.URL.revokeObjectURL(url);
 }
 
-// --- Report schedules (email delivery deferred to Firebase phase) ------------
+// --- Report schedules (sent by the backend's report_mailer) -----------------
 
 export interface ReportSchedule {
   id: string;
@@ -1058,6 +1072,16 @@ export interface ReportSchedule {
   email: string;
   is_active: boolean;
   created_at?: string;
+  last_sent_at?: string | null;
+  /** "sent" | "failed" | "pending" | "skipped" | "not_configured" … (report_deliveries) */
+  last_status?: string | null;
+}
+
+/** Can scheduled reports go out? (EMAIL_API_KEY + EMAIL_FROM on the backend) */
+export interface ReportEmailStatus {
+  enabled: boolean;
+  configured: boolean;
+  provider: string | null;
 }
 
 export interface CreateScheduleInput {
@@ -1074,6 +1098,19 @@ export async function listReportSchedules(): Promise<ReportSchedule[]> {
   const res = await managerFetch("/report-schedules");
   if (!res.ok) throw new Error(await extractError(res, "Failed to load schedules."));
   return (await res.json()).schedules as ReportSchedule[];
+}
+
+export async function getReportSchedules(): Promise<{ schedules: ReportSchedule[]; email: ReportEmailStatus | null }> {
+  const res = await managerFetch("/report-schedules");
+  if (!res.ok) throw new Error(await extractError(res, "Failed to load schedules."));
+  const j = await res.json();
+  return { schedules: j.schedules as ReportSchedule[], email: (j.email ?? null) as ReportEmailStatus | null };
+}
+
+export async function sendReportNow(id: string): Promise<{ status: string | null; error: string | null; sent_at: string | null }> {
+  const res = await managerFetch(`/report-schedules/${id}/send-now`, { method: "POST" });
+  if (!res.ok) throw new Error(await extractError(res, "Failed to send the report."));
+  return await res.json();
 }
 
 export async function createReportSchedule(input: CreateScheduleInput): Promise<ReportSchedule> {

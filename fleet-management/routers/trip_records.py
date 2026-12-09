@@ -586,19 +586,34 @@ TRIP_COLS = ("id, org_id, trip_no, assignment_id, driver_id, route_id, vehicle_i
              "end_reason, end_detail, last_signal_at, last_heartbeat_at, last_fix_at, last_battery, last_net_state, "
              "app_closed_at, conn_lost_at, live_state, live_state_at, start_mode, is_test, is_test_set_by, is_test_set_at, "
              "schedule, last_phone, last_phone_at, summary, summary_at, reviewed_at, reviewed_by, reviewed_by_name")
+TRIP_COLS_TEST = TRIP_COLS + ", is_test_source, is_test_reasons"  # migration 064
 
 
 def _load_trip(org_id: str, ref: str) -> dict:
     ref = (ref or "").strip()
-    q = supabase.table("trips").select(TRIP_COLS).eq("org_id", org_id)
-    if UUID_RE.match(ref):
-        rows = _rows(q.eq("id", ref).limit(1))
+    no = None if UUID_RE.match(ref) else parse_trip_no(ref)
+    if not UUID_RE.match(ref) and no is None:
+        rows = []
     else:
-        no = parse_trip_no(ref)
-        rows = _rows(q.eq("trip_no", no).limit(1)) if no is not None else []
+        rows = None
+        for cols in (TRIP_COLS_TEST, TRIP_COLS):  # tolerant until migration 064 is everywhere
+            q = supabase.table("trips").select(cols).eq("org_id", org_id)
+            try:
+                rows = _rows((q.eq("id", ref) if no is None else q.eq("trip_no", no)).limit(1))
+                break
+            except Exception:
+                if cols == TRIP_COLS:
+                    raise
     if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such trip in your organization.")
     return rows[0]
+
+
+def _test_reasons(trip: dict) -> list:
+    """Why the trip is a test trip: [{code, en, ar}] (automatic check) — empty when an admin marked it."""
+    import trip_quality
+    return [{"code": c, "en": trip_quality.REASONS.get(c, (c, c))[0], "ar": trip_quality.REASONS.get(c, (c, c))[1]}
+            for c in (trip.get("is_test_reasons") or []) if isinstance(c, str)]
 
 
 def _events_for(trip_id: Optional[str], *, assignment_id: Optional[str] = None, plan_date: Optional[str] = None) -> list:
@@ -611,6 +626,10 @@ def _events_for(trip_id: Optional[str], *, assignment_id: Optional[str] = None, 
                                      .date().isoformat() == plan_date)]
     else:
         rows = []
+    # A reading that does not count is not shown: a speeding "event" shorter than
+    # SPEED_EVENT_MIN_S is a brief reading, not an episode.
+    rows = [r for r in rows if not (r["type"] == "speeding" and r.get("status") != "ongoing"
+                                    and float(r.get("duration_s") or 0) < ds.SPEED_EVENT_MIN_S)]
     for r in rows:
         r["type_label"], r["type_label_ar"] = type_label(r["type"], "en"), type_label(r["type"], "ar")
     return rows
@@ -842,9 +861,13 @@ def _timeline(trip: dict, events: list, stop_rows: list, notes: list, summary: d
              "عاد الهاتف بمواقع جديدة فاستمرت الرحلة ولم يضِع شيء"))
     # admin actions
     if trip.get("is_test_set_at"):
-        add(trip["is_test_set_at"], "admin", "info", "test_flag",
-            ("Marked as a test trip" if trip.get("is_test") else "Test-trip mark removed",
-             "وُضعت علامة رحلة تجريبية" if trip.get("is_test") else "أُزيلت علامة الرحلة التجريبية"))
+        if trip.get("is_test_source") == "auto" and trip.get("is_test"):
+            add(trip["is_test_set_at"], "admin", "info", "test_flag",
+                ("Found to be a test trip by the automatic check", "اكتشف الفحص التلقائي أنها رحلة تجريبية"))
+        else:
+            add(trip["is_test_set_at"], "admin", "info", "test_flag",
+                ("Marked as a test trip" if trip.get("is_test") else "Test-trip mark removed",
+                 "وُضعت علامة رحلة تجريبية" if trip.get("is_test") else "أُزيلت علامة الرحلة التجريبية"))
     for n in notes:
         if n["kind"] == "note":
             add(n["created_at"], "admin", "info", "note", (f"Note by {n.get('author_name') or 'admin'}", f"ملاحظة من {n.get('author_name') or 'الإدارة'}"),
@@ -1004,6 +1027,8 @@ def trip_detail(ref: str, current_user: dict = Depends(VIEW)):
         "end_reason": trip.get("end_reason"), "ended_by": _ended_by(trip),
         "end_text": list(END_TEXT.get(trip.get("end_reason") or "", ("", ""))) if trip.get("status") != "active" else None,
         "is_test": bool(trip.get("is_test")), "reviewed_at": trip.get("reviewed_at"), "reviewed_by_name": trip.get("reviewed_by_name"),
+        "test_source": trip.get("is_test_source") if trip.get("is_test") else None,
+        "test_reasons": _test_reasons(trip) if trip.get("is_test") else [],
         "assignment": a, "sched_start": _iso(due), "sched_end": _iso(due_end),
         "start_delay_s": round((started - due).total_seconds()) if started and due else None,
         "driver": {"id": trip.get("driver_id"), **(drivers.get(trip.get("driver_id")) or {})} if trip.get("driver_id") else None,
@@ -1021,6 +1046,7 @@ def trip_detail(ref: str, current_user: dict = Depends(VIEW)):
             "worst_speeding": ({"id": worst["id"], "peak": worst.get("peak_value"), "limit": worst.get("limit_value"),
                                 "at": worst.get("peak_at"), "duration_s": worst.get("duration_s")} if worst else None),
             "gaps": summary.get("gaps") or [],
+            "coverage": summary.get("coverage"),
         },
         "stops": stops_out,
         "events": events, "events_enabled": show_events,
@@ -1076,7 +1102,7 @@ def trip_track(trip_id: str, current_user: dict = Depends(VIEW), max_points: int
         lim, basis, cap = _limiter(trip)
     except Exception:
         lim = None
-    t, la, ln, v, li, hd = [], [], [], [], [], []
+    t, la, ln, v, li, hd, tr = [], [], [], [], [], [], []
     prev = None
     for p in fixes:
         if lim is not None and prev is not None and (p["recorded_dt"] - prev).total_seconds() > 180:
@@ -1093,6 +1119,7 @@ def trip_track(trip_id: str, current_user: dict = Depends(VIEW), max_points: int
         v.append(round(k, 1) if k is not None else None)
         li.append(round(float(limit)) if limit is not None else None)
         hd.append(round(p["heading"]) if p.get("heading") is not None else None)
+        tr.append({"good": 0, "medium": 1, "poor": 2, "stale": 3}.get(gps_filter.trust_of(p), 0))
     n = len(t)
     if n > max_points:
         # keep every k-th fix, plus the fastest fix of each skipped run and both
@@ -1106,9 +1133,10 @@ def trip_track(trip_id: str, current_user: dict = Depends(VIEW), max_points: int
             if t[i] - t[i - 1] > trip_summary.GAP_S * 1000:
                 keep |= {i - 1, i}
         idx = sorted(keep)
-        t, la, ln, v, li, hd = ([arr[i] for i in idx] for arr in (t, la, ln, v, li, hd))
+        t, la, ln, v, li, hd, tr = ([arr[i] for i in idx] for arr in (t, la, ln, v, li, hd, tr))
+    # trust per fix (0 good, 1 medium, 2 poor, 3 stale): the map draws 2/3 faintly; they never drive a decision
     return {"trip_id": trip["id"], "count": len(t), "total_fixes": n, "t": t, "lat": la, "lng": ln, "kmh": v, "limit": li,
-            "heading": hd, "gap_ms": int(trip_summary.GAP_S * 1000), "limit_basis": basis,
+            "heading": hd, "trust": tr if any(tr) else None, "gap_ms": int(trip_summary.GAP_S * 1000), "limit_basis": basis,
             "cap_kmh": (cap or {}).get("kmh") if isinstance(cap, dict) else None,
             "cap_source": (cap or {}).get("src") if isinstance(cap, dict) else None}
 

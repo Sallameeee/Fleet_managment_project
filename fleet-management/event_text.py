@@ -336,9 +336,14 @@ def escalation_line(type_: str, level: str, by: str, value, unit: str, minutes) 
         return (f"{lead_en}: lasted {span_en(float(minutes) * 60)}", f"{lead_ar}: استمر {span_ar(float(minutes) * 60)}")
     if by == "moved":
         return (f"{lead_en}: the bus moved without a trip", f"{lead_ar}: تحركت الحافلة دون رحلة")
+    if by == "cap" and value is not None:
+        return (f"{lead_en}: above the top speed allowed for a bus on any road",
+                f"{lead_ar}: تجاوزت أقصى سرعة مسموحة للحافلة على أي طريق")
     if value is None:
         return (lead_en, lead_ar)
     v = int(round(float(value)))
+    if type_ == "speeding" and unit == "km/h":
+        return (f"{lead_en}: {v} km/h over the limit", f"{lead_ar}: {ar_num(v)} كم/س فوق الحد")
     if unit == "%":
         what_en = f"{v}% over the limit" if type_ == "speeding" else f"{v}% of the wait skipped"
         what_ar = f"{ar_num(v)}٪ فوق الحد" if type_ == "speeding" else f"تخطّى {ar_num(v)}٪ من مدة الانتظار"

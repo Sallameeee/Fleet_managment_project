@@ -206,14 +206,137 @@ def filter_fixes(points: Iterable[dict], *, anchor: Optional[dict] = None,
     return accepted, rejected
 
 
+# ── TRUST BY ACCURACY (data cleaning, study item 2) ─────────────────────────
+# Every ACCEPTED fix also gets a trust level. Nothing is deleted: the map still
+# draws every accepted fix (poor ones faintly); only DECISIONS are restricted.
+#   good    accuracy <= GOOD_ACCURACY_M (or not reported: old app builds) —
+#           used for everything (stop arrival, speeding, off-route, path)
+#   medium  <= MEDIUM_ACCURACY_M — position and path only (off-route, distance)
+#   poor    worse — drawn faintly, never drives a decision
+#   stale   the same coordinates as the previous fix, standing, with a poor
+#           accuracy: a cached network position re-sent, not a new fix
+# SPEED: "no speed" is unknown, never 0. Old builds sent Geolocator's 0.0 with
+# heading 0 when the phone had no speed; such a reading with an accuracy worse
+# than UNKNOWN_SPEED_ACCURACY_M (or a reported speed accuracy worse than
+# SPEED_ACCURACY_MAX_MPS) is unknown. An unknown speed is derived from the
+# positions around it (speed_src "derived"); speeding is only ever judged on
+# the phone's own speed of a good fix.
+GOOD_ACCURACY_M = 25.0
+MEDIUM_ACCURACY_M = 50.0
+UNKNOWN_SPEED_ACCURACY_M = 20.0
+SPEED_ACCURACY_MAX_MPS = 4.0
+DERIVE_MAX_DT_S = 30.0
+# A phone speed no bus can reach (396 km/h on Acme's June trips) is a corrupt
+# reading: unknown, worked out from the positions like a missing speed.
+SPEED_PLAUSIBLE_KMH = 200.0
+TRUST_LEVELS = ("good", "medium", "poor", "stale")
+
+
+def trust_enabled() -> bool:
+    import os
+    return os.getenv("GPS_TRUST", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _num(v) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def speed_unknown(p: dict) -> bool:
+    """True when the fix carries no real speed (null, a legacy 0 / heading 0 /
+    poor accuracy reading, or a speed the phone itself rates as unreliable)."""
+    sp = _num(p.get("speed_raw", p.get("speed")))
+    if sp is None or sp < 0 or sp * 3.6 > SPEED_PLAUSIBLE_KMH:
+        return True
+    sa = _num(p.get("speed_accuracy"))
+    if sa is not None and sa > SPEED_ACCURACY_MAX_MPS:
+        return True
+    acc = _num(p.get("accuracy"))
+    hd = _num(p.get("heading"))
+    return sp == 0.0 and (hd is None or hd == 0.0) and acc is not None and acc > UNKNOWN_SPEED_ACCURACY_M
+
+
+def trust_of(p: dict) -> str:
+    if p.get("trust") in TRUST_LEVELS:
+        return p["trust"]
+    if not trust_enabled():
+        return "good"
+    acc = _num(p.get("accuracy"))
+    if acc is None:
+        return "good"   # old builds did not report accuracy: judged as before
+    if p.get("stale_repeat") and acc > UNKNOWN_SPEED_ACCURACY_M and (_num(p.get("speed")) or 0.0) == 0.0:
+        return "stale"
+    if acc <= GOOD_ACCURACY_M:
+        return "good"
+    if acc <= MEDIUM_ACCURACY_M:
+        return "medium"
+    return "poor"
+
+
+def usable(p: dict, need: str) -> bool:
+    """May this fix drive a decision of kind `need`?
+    speed    speeding / top speed: a good fix with the phone's own speed
+    arrival  stop arrival / visit: good fixes only
+    path     off-route, distance, the driven line: good or medium
+    display  anything accepted"""
+    t = trust_of(p)
+    if need == "display":
+        return True
+    if need == "path":
+        return t in ("good", "medium")
+    if need == "arrival":
+        return t == "good"
+    if need == "speed":
+        if "speed_src" not in p:  # not annotated (live ingest batch): judge the raw reading
+            return t == "good" and not (trust_enabled() and speed_unknown(p))
+        return t == "good" and p["speed_src"] == "phone" and _num(p.get("speed")) is not None
+    return t == "good"
+
+
+def annotate(accepted: list) -> list:
+    """Trust + speed cleanup over ACCEPTED fixes of one trip (in place, chronological)."""
+    if not trust_enabled():
+        return accepted
+    for p in accepted:
+        p["trust"] = trust_of(p)
+    for i, p in enumerate(accepted):
+        if not speed_unknown(p):
+            p.setdefault("speed_src", "phone")
+            continue
+        p.setdefault("speed_raw", p.get("speed"))
+        p["speed"], p["speed_src"] = None, "unknown"
+        # derived from the nearest path-quality fixes on both sides
+        a = next((accepted[j] for j in range(i - 1, -1, -1) if accepted[j]["trust"] in ("good", "medium")), None)
+        b = next((accepted[j] for j in range(i + 1, len(accepted)) if accepted[j]["trust"] in ("good", "medium")), None)
+        if p["trust"] in ("good", "medium"):
+            a = a if a is not None else p
+            b = b if b is not None else p
+        if a is None or b is None or a is b:
+            continue
+        dt = (b["recorded_dt"] - a["recorded_dt"]).total_seconds()
+        if 0 < dt <= DERIVE_MAX_DT_S:
+            v = haversine_m(a["lat"], a["lng"], b["lat"], b["lng"]) / dt
+            if v * 3.6 <= SPEED_PLAUSIBLE_KMH:
+                p["speed"], p["speed_src"] = round(v, 2), "derived"
+    return accepted
+
+
+def for_decision(fixes: list, need: str) -> list:
+    return [p for p in fixes if usable(p, need)]
+
+
 def clean_pings(rows: list) -> list:
-    """Reader-side cleanup for one trip: chronological order + THE RULE.
-    Rows already tagged `is_outlier` (post-migration 041) are dropped up front;
-    everything is re-checked anyway so old rows come out clean too."""
+    """Reader-side cleanup for one trip: chronological order + THE RULE, then
+    the trust levels (annotate). Rows already tagged `is_outlier` (post-migration
+    041) are dropped up front; everything is re-checked anyway so old rows come
+    out clean too."""
     live = [r for r in rows if not r.get("is_outlier")]
     live.sort(key=lambda r: (parse_dt(r["recorded_at"]), str(r.get("id", ""))))
     accepted, _ = filter_fixes(live)
-    return accepted
+    return annotate(accepted)
 
 
 def latest_position(supabase, trip_id: str, *, window: int = 40) -> Optional[dict]:
@@ -259,19 +382,27 @@ def select_ping_columns(with_outlier: bool = True) -> str:
     """Column list for readers. `is_outlier` is included so tagged rows are
     skipped cheaply; callers that hit a pre-041 database fall back to the
     plain list (see `select_pings_tolerant`)."""
-    base = "id, trip_id, lat, lng, speed, heading, recorded_at, created_at"
-    return base + (", is_outlier" if with_outlier else "")
+    base = "id, trip_id, lat, lng, speed, heading, accuracy, recorded_at, created_at"
+    return base + (", is_outlier, speed_accuracy" if with_outlier else "")
 
 
 def select_pings_tolerant(query_builder):
     """Execute a location_pings query built by `query_builder(select_cols)`,
-    retrying without the outlier column when migration 041 is not applied."""
+    retrying with fewer columns when a migration is not applied yet
+    (041 is_outlier, 064 speed_accuracy)."""
     try:
         return query_builder(select_ping_columns(True)).execute().data
     except Exception as exc:
-        if "is_outlier" not in str(exc):
+        msg = str(exc)
+        if "speed_accuracy" in msg:
+            try:
+                return query_builder(select_ping_columns(False) + ", is_outlier").execute().data
+            except Exception as exc2:
+                if "is_outlier" not in str(exc2):
+                    raise
+        elif "is_outlier" not in msg and "accuracy" not in msg:
             raise
-        return query_builder(select_ping_columns(False)).execute().data
+        return query_builder("id, trip_id, lat, lng, speed, heading, recorded_at, created_at").execute().data
 
 
 # ── route geometry helpers (shared by off-route detection) ──────────────────

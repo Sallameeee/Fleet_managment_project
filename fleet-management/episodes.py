@@ -130,7 +130,11 @@ def find_episodes(points: Iterable[dict], value: Callable[[dict], Optional[float
 
 def speeding_episodes(points: Iterable[dict], limit_kmh: Callable[[dict], Optional[float]]) -> list:
     """Speeding episodes; fix speed is in METRES/SECOND (Geolocator), limits in km/h."""
+    import gps_filter
+
     def kmh(p):
+        if not gps_filter.usable(p, "speed"):
+            return None  # unknown speed, or a fix not good enough to judge speed on
         s = p.get("speed")
         try:
             return None if s is None else float(s) * MPS_TO_KMH
@@ -141,9 +145,23 @@ def speeding_episodes(points: Iterable[dict], limit_kmh: Callable[[dict], Option
                          max_gap_s=SPEED_MAX_GAP_S, rank=lambda v, lim: (v - lim) / lim if lim else v)
 
 
+# Plausibility guard: a fix tens of km from the planned line is corrupt data (an
+# emulator teleport, a cached fix from another city), never a detour.
+OFF_ROUTE_PLAUSIBLE_M = 50_000.0
+
+
 def off_route_episodes(points: Iterable[dict], distance_m: Callable[[dict], Optional[float]],
                        limit_m: float, min_duration_s: float) -> list:
-    return find_episodes(points, distance_m, lambda _p: limit_m, margin=0.0, min_points=2,
+    """Off-route episodes over fixes usable for the PATH (good / medium accuracy,
+    gps_filter.usable); impossible distances are left out (corrupt data)."""
+    import gps_filter
+
+    def dist(p):
+        if not gps_filter.usable(p, "path"):
+            return None
+        d = distance_m(p)
+        return None if d is None or d > OFF_ROUTE_PLAUSIBLE_M else d
+    return find_episodes(points, dist, lambda _p: limit_m, margin=0.0, min_points=2,
                          min_duration_s=min_duration_s, merge_gap_s=OFF_ROUTE_MERGE_GAP_S,
                          max_gap_s=OFF_ROUTE_MAX_GAP_S)
 

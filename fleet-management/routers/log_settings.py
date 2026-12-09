@@ -187,6 +187,12 @@ def _severity_view(org_id: str, module: str) -> dict:
             "yellow": eff[t]["yellow"], "red": eff[t]["red"],
             "default_yellow": event_engine.DEFAULT_RULES[t]["yellow"], "default_red": event_engine.DEFAULT_RULES[t]["red"],
             "explicit": t in saved,
+            # Speeding (study item 1): the bus top speed and the stricter numbers on low-limit roads.
+            "extra": [{"key": k, "label": w[0], "label_ar": w[1], "min": event_engine.EXTRA_BOUNDS[t][k][0],
+                       "max": event_engine.EXTRA_BOUNDS[t][k][1], "value": (eff[t].get("extra") or {}).get(k),
+                       "default": event_engine.DEFAULT_EXTRA[t][k]}
+                      for k, w in event_engine.EXTRA_WORDS.get(t, {}).items()],
+            "graded": t in event_engine.GRADED and event_engine.graded_enabled(),
         })
     import schedule as sched
     win = sched.window(org_id)

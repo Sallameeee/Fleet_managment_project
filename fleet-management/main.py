@@ -174,6 +174,17 @@ def _start_trip_summaries() -> None:
 
 
 @app.on_event("startup")
+def _start_report_mailer() -> None:
+    """Scheduled reports are SENT (report_mailer.py): due schedules every 5
+    minutes, PDF + summary by email, retries, a record of every delivery. Off
+    with REPORT_EMAILS=0 or LIFECYCLE_SWEEP=0; nothing is sent until
+    EMAIL_API_KEY and EMAIL_FROM are set."""
+    import report_mailer
+
+    report_mailer.start_maintenance()
+
+
+@app.on_event("startup")
 def _start_speed_profiles() -> None:
     """Background upkeep of the road speed-limit profiles (missing / edited /
     due routes, 2 per 10 minutes; first pass 3 minutes after start). Never on

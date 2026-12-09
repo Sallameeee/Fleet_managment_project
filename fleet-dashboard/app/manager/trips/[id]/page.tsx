@@ -228,7 +228,14 @@ function TripView({ trip, reload }: { trip: TripDetail; reload: () => void }) {
             <div className="flex flex-wrap items-center gap-3">
               <TripCode code={trip.code} copy size="lg" />
               <StatusPill status={trip.status} />
-              {trip.is_test && <span className="rounded-full border border-slate-500/40 px-2 py-0.5 text-[11px] text-slate-400">{t("tr.test")}</span>}
+              {trip.is_test && (
+                <span
+                  className="rounded-full border border-slate-500/40 px-2 py-0.5 text-[11px] text-slate-400"
+                  title={(trip.test_reasons ?? []).map((r) => (lang === "ar" ? r.ar : r.en)).join(" · ") || undefined}
+                >
+                  {t("tr.test")}{trip.test_source === "auto" ? `${dot(lang)}${t("tr.testAuto")}` : ""}
+                </span>
+              )}
               {trip.reviewed_at && (
                 <span className="rounded-full border border-brand/40 bg-brand/10 px-2 py-0.5 text-[11px] text-brand-sage">
                   ✓ {t("tr.reviewed")}{trip.reviewed_by_name ? `${dot(lang)}${trip.reviewed_by_name}` : ""}
@@ -299,6 +306,20 @@ function TripView({ trip, reload }: { trip: TripDetail; reload: () => void }) {
           />
           <Figure label={t("tr.events")} value={<SeverityCounts c={s.events} />} />
         </div>
+        {s.coverage && s.coverage.pct != null && (
+          <p className={"mt-4 text-xs " + (s.coverage.level === "low" ? "text-amber-300" : "text-slate-400")}>
+            <span className="text-slate-500">{t("tr.coverage")}: </span>
+            {localizeDigits(String(Math.round(s.coverage.pct)), lang)}% {t("tr.coverageOfTime")}
+            {s.coverage.no_data_km >= 0.1 ? `${dot(lang)}${fmtNum(s.coverage.no_data_km, lang)} ${t("tr.km")} ${t("tr.coverageNoData")}` : ""}
+            {s.coverage.level === "low" ? `${dot(lang)}${t("tr.coverageLow")}` : s.coverage.level === "partial" ? `${dot(lang)}${t("tr.coveragePartial")}` : ""}
+          </p>
+        )}
+        {trip.is_test && trip.test_source === "auto" && (trip.test_reasons ?? []).length > 0 && (
+          <p className="mt-2 text-xs text-slate-400">
+            <span className="text-slate-500">{t("tr.testWhy")}: </span>
+            {(trip.test_reasons ?? []).map((r) => (lang === "ar" ? r.ar : r.en)).join(lang === "ar" ? "، " : ", ")}
+          </p>
+        )}
         {endText && <p className="mt-4 text-xs text-slate-400">{endText}</p>}
       </header>
 

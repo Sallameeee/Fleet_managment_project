@@ -392,14 +392,23 @@ def _quieter(type_: str, level: str, rules: dict) -> Optional[dict]:
     return patch
 
 
-def _would_reach(e: dict, rule: dict) -> bool:
-    v = (e.get("metrics") or {}).get("peak_sustained")
+def _would_reach(e: dict, rule: dict, type_: Optional[str] = None, level: str = "red", extra: Optional[dict] = None) -> bool:
+    m = e.get("metrics") or {}
+    v = m.get("peak_sustained")
     if v is None:
         v = e.get("peak_value")
     mins = float(e.get("duration_s") or 0) / 60.0
+    graded = type_ in event_engine.GRADED and event_engine.graded_enabled()
+    if graded and level == "red" and m.get("at_yellow_s") is not None:
+        mins = float(m["at_yellow_s"]) / 60.0  # red by time counts only the time at the yellow magnitude
     hit_v = rule.get("value") is not None and v is not None and float(v) >= float(rule["value"])
     hit_m = rule.get("minutes") is not None and mins >= float(rule["minutes"])
-    return hit_v or hit_m
+    hit_cap = False
+    if graded and type_ == "speeding" and level == "red":
+        cap = (extra or {}).get("cap_kmh")
+        top = m.get("top_speed") if m.get("top_speed") is not None else e.get("peak_value")
+        hit_cap = cap is not None and top is not None and float(top) >= float(cap)  # the bus cap stays red
+    return hit_v or hit_m or hit_cap
 
 
 def tuning(org_id: str, days: int = 30) -> list:
@@ -429,7 +438,7 @@ def tuning(org_id: str, days: int = 30) -> list:
         evs = _rows(supabase.table(event_engine.TABLE).select("id, severity, peak_value, duration_s, metrics")
                     .eq("org_id", org_id).eq("type", t).eq("severity", lv).gte("started_at", since.isoformat()).limit(2000))
         new_rule = {**(rules.get(t, {}).get(lv) or {}), **patch[lv]}
-        quiet = sum(1 for e in evs if not _would_reach(e, new_rule))
+        quiet = sum(1 for e in evs if not _would_reach(e, new_rule, t, lv, (rules.get(t) or {}).get("extra")))
         out.append({"type": t, "label": type_label(t), "label_ar": type_label(t, "ar"), "severity": lv,
                     "marked": n, "not_useful": c["not_useful"], "false_alarm": c["false_alarm"],
                     "current": rules.get(t, {}).get(lv), "suggested": new_rule, "patch": {t: patch},

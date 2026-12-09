@@ -4,6 +4,8 @@ python-dotenv
 supabase
 httpx
 reportlab
+arabic-reshaper  # Arabic letters joined in PDF reports (pdf_text.py)
+python-bidi      # right-to-left order in PDF reports
 openpyxl
 PyJWT
 tzdata          # IANA zone db so Africa/Cairo (DST) resolves on every host

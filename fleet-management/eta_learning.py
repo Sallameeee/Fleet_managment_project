@@ -244,6 +244,12 @@ def set_test_flag(trip_id: str, org_id: str, is_test: bool, admin_id: Optional[s
     """The admin switch "رحلة تجريبية". Only for a finished or running trip of the
     admin's own org. Re-learns the trip at once (its samples leave the model)."""
     upd = {"is_test": bool(is_test), "is_test_set_by": admin_id, "is_test_set_at": datetime.now(timezone.utc).isoformat()}
+    try:  # migration 064: an admin's decision is final (the automatic test-trip check never changes it)
+        import trip_lifecycle
+        if trip_lifecycle.has_col("trips", "is_test_source"):
+            upd.update(is_test_source="admin", is_test_reasons=None)
+    except Exception:
+        pass
     res = supabase.table("trips").update(upd).eq("id", trip_id).eq("org_id", org_id).execute()
     if not res.data:
         return {"ok": False}

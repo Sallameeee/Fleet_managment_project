@@ -24,10 +24,21 @@ The model (per type: TYPES below; the report documents the choice)
 Severity: green / yellow / red, from MAGNITUDE and DURATION
   Every level is "value >= V (held for SUSTAIN_S) OR lasted >= M minutes" with
   per-type defaults (DEFAULT_RULES) that admins can change in Edit Logs
-  (organizations.log_settings.severity). Speeding is judged in PERCENT over the
-  limit in force, so the same rule works with any limit source (default, org,
-  bus, driver now; road limits later). An event keeps the worst level it
+  (organizations.log_settings.severity). An event keeps the worst level it
   reached; every upgrade is recorded with when and where it happened.
+
+  Graded types (speeding, off_route — SEVERITY_V2, on by default) follow the
+  "red means act now" rules (study item 1):
+    * the MAGNITUDE decides the level: speeding in km/h over the limit in force
+      (not percent: +12 on a 100 road is not like +12 on a 40 school zone, so
+      roads at or below LOW_LIMIT use tighter thresholds), off-route in metres;
+    * speeding at or above the bus CAP (absolute km/h) is red on any road;
+    * DURATION lifts an event by at most ONE level: yellow.minutes lifts green
+      to yellow (speeding: only while at least the meaningful excess), and
+      red.minutes counts only the time spent at the YELLOW magnitude — so a
+      small excess or a small detour can never turn red by lasting long.
+  The rules a stored event was judged by are kept in metrics.rules_v; the
+  level it had before a recompute stays in metrics.severity_original.
 
 Notification policy (EVENT_POLICY_ENABLED, ON unless set to 0)
   red     notify now (sound): the admin's dashboard pulse (both modules) and,
@@ -70,7 +81,7 @@ TRACK_MAX = 5000
 
 # kind: episode | instant. value: what the magnitude rule measures (None = duration only).
 TYPES: dict = {
-    "speeding": {"kind": "episode", "value": "pct", "unit": "%"},
+    "speeding": {"kind": "episode", "value": "excess", "unit": "km/h"},
     "off_route": {"kind": "episode", "value": "distance", "unit": "m"},
     "long_stop": {"kind": "episode", "value": None, "unit": None},
     "connection_lost": {"kind": "episode", "value": None, "unit": None},
@@ -91,7 +102,11 @@ TYPES: dict = {
 
 # value: magnitude threshold (unit above); minutes: duration threshold. None = not used.
 DEFAULT_RULES: dict = {
-    "speeding": {"yellow": {"value": 15, "minutes": 3}, "red": {"value": 35, "minutes": 10}},
+    # Speeding: km/h OVER the limit in force. Duration lifts one level only:
+    # red.minutes = minutes spent at the yellow excess or more (not just "over").
+    "speeding": {"yellow": {"value": 10, "minutes": None}, "red": {"value": 20, "minutes": 10}},
+    # Off route: metres from the planned line. yellow.minutes = how long the
+    # detour lasted (any distance); red.minutes = minutes at the yellow distance or more.
     "off_route": {"yellow": {"value": 1000, "minutes": 5}, "red": {"value": 3000, "minutes": 15}},
     "long_stop": {"yellow": {"value": None, "minutes": 10}, "red": {"value": None, "minutes": 25}},
     "connection_lost": {"yellow": {"value": None, "minutes": 5}, "red": {"value": None, "minutes": 20}},
@@ -108,7 +123,7 @@ DEFAULT_RULES: dict = {
     "running_late": {"yellow": {"value": 10, "minutes": None}, "red": {"value": 20, "minutes": None}},
 }
 RULE_BOUNDS: dict = {  # (min, max) for value / minutes, per type
-    "speeding": {"value": (1, 200), "minutes": (1, 120)},
+    "speeding": {"value": (1, 100), "minutes": (1, 120)},
     "off_route": {"value": (100, 50000), "minutes": (1, 240)},
     "long_stop": {"minutes": (1, 240)},
     "connection_lost": {"minutes": (1, 240)},
@@ -123,8 +138,11 @@ RULE_BOUNDS: dict = {  # (min, max) for value / minutes, per type
 }
 # Settings page: plain words, Arabic first (what the two numbers of a level mean).
 RULE_WORDS: dict = {
-    "speeding": {"value": ("% above the limit in force", "٪ فوق الحد المسموح"), "minutes": ("minutes above the limit", "دقائق فوق الحد")},
-    "off_route": {"value": ("metres away from the route", "مترًا بعيدًا عن المسار"), "minutes": ("minutes off the route", "دقائق خارج المسار")},
+    "speeding": {"value": ("km/h above the limit in force", "كم/س فوق الحد المسموح"),
+                 "minutes": ("minutes at the yellow excess or more (yellow) / at the yellow excess (red)",
+                             "دقائق بزيادة «انتباه» أو أكثر")},
+    "off_route": {"value": ("metres away from the route", "مترًا بعيدًا عن المسار"),
+                  "minutes": ("minutes off the route (for red: at the yellow distance)", "دقائق خارج المسار (للأحمر: على مسافة «انتباه»)")},
     "long_stop": {"minutes": ("minutes standing still", "دقائق من التوقف")},
     "connection_lost": {"minutes": ("minutes without connection", "دقائق دون اتصال")},
     "gps_lost": {"minutes": ("minutes without location", "دقائق دون موقع")},
@@ -136,6 +154,32 @@ RULE_WORDS: dict = {
     "stop_arrival": {"value": ("minutes late at the stop", "دقائق تأخير عند الوصول إلى المحطة")},
     "stop_departure": {"value": ("minutes before the scheduled time", "دقائق قبل الموعد")},
 }
+# Extra settings of the graded types (study item 1): the absolute bus cap and
+# the tighter thresholds on low-limit roads (school zones, residential streets).
+DEFAULT_EXTRA: dict = {
+    "speeding": {"cap_kmh": 110.0, "low_limit_kmh": 40.0, "low_yellow": 5.0, "low_red": 10.0},
+}
+EXTRA_BOUNDS: dict = {
+    "speeding": {"cap_kmh": (60, 160), "low_limit_kmh": (20, 70), "low_yellow": (1, 50), "low_red": (2, 80)},
+}
+EXTRA_WORDS: dict = {
+    "speeding": {
+        "cap_kmh": ("Top speed for a bus: red at this speed on any road (km/h)", "أقصى سرعة للحافلة: أحمر عند هذه السرعة على أي طريق (كم/س)"),
+        "low_limit_kmh": ("Roads with a limit of this or less use the stricter numbers (km/h)", "الطرق التي حدّها هذا الرقم أو أقل تُستخدم لها الأرقام الأشد (كم/س)"),
+        "low_yellow": ("On those roads: yellow at this many km/h over", "على هذه الطرق: «انتباه» عند هذه الزيادة (كم/س)"),
+        "low_red": ("On those roads: red at this many km/h over", "على هذه الطرق: «عاجل» عند هذه الزيادة (كم/س)"),
+    },
+}
+GRADED = {"speeding", "off_route"}
+RULES_VERSION = 2
+OFF_ROUTE_PLAUSIBLE_M = 50_000.0   # farther than this from the route = corrupt data, never an event
+
+
+def graded_enabled() -> bool:
+    """The recalibrated severity of speeding / off-route (SEVERITY_V2, ON by default)."""
+    return os.getenv("SEVERITY_V2", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 TIME_DRIVEN = {"connection_lost", "gps_lost", "trip_not_started"}  # grow with the clock while ongoing
 END_REASON_LEVEL = {"app_closed": "yellow", "device_power": "yellow", "uncertain": "yellow"}  # others green
 
@@ -177,7 +221,16 @@ def merge_rules(saved: Optional[dict]) -> dict:
     saved = saved if isinstance(saved, dict) else {}
     for t, levels in DEFAULT_RULES.items():
         cur = saved.get(t) if isinstance(saved.get(t), dict) else {}
+        if t == "speeding" and cur and int(cur.get("v") or 1) < RULES_VERSION:
+            cur = {}  # saved in the old unit (% over the limit): the new defaults apply
         out[t] = {}
+        if t in DEFAULT_EXTRA:
+            ex = dict(DEFAULT_EXTRA[t])
+            mine = cur.get("extra") if isinstance(cur.get("extra"), dict) else {}
+            for k in ex:
+                if mine.get(k) is not None:
+                    ex[k] = float(mine[k])
+            out[t]["extra"] = ex
         for lv in ("yellow", "red"):
             base = dict(levels[lv])
             mine = cur.get(lv) if isinstance(cur.get(lv), dict) else {}
@@ -197,7 +250,25 @@ def validate_rules(patch: dict, current: Optional[dict] = None) -> dict:
             raise ValueError(f"'{t}' has no adjustable importance levels.")
         if not isinstance(levels, dict):
             raise ValueError(f"'{t}' must be an object.")
+        if t == "speeding":
+            merged.setdefault(t, {})["v"] = RULES_VERSION
         for lv, vals in levels.items():
+            if lv == "v":
+                continue
+            if lv == "extra" and t in DEFAULT_EXTRA and isinstance(vals, dict):
+                for k, v in vals.items():
+                    if k not in DEFAULT_EXTRA[t]:
+                        raise ValueError(f"'{t}.extra.{k}' is not a setting.")
+                    if v is not None:
+                        try:
+                            v = float(v)
+                        except (TypeError, ValueError):
+                            raise ValueError(f"'{t}.extra.{k}' must be a number.")
+                        lo, hi = EXTRA_BOUNDS[t][k]
+                        if not (lo <= v <= hi):
+                            raise ValueError(f"'{t}.extra.{k}' must be between {lo:g} and {hi:g}.")
+                    merged.setdefault(t, {}).setdefault("extra", {})[k] = v
+                continue
             if lv not in ("yellow", "red") or not isinstance(vals, dict):
                 raise ValueError(f"'{t}.{lv}' is not a level (yellow or red).")
             for k, v in vals.items():
@@ -217,6 +288,9 @@ def validate_rules(patch: dict, current: Optional[dict] = None) -> dict:
     # Red must not be easier to reach than yellow (it would skip "needs attention").
     eff = merge_rules(merged)
     for t, lv in eff.items():
+        ex = lv.get("extra") or {}
+        if ex.get("low_yellow") is not None and ex.get("low_red") is not None and ex["low_red"] < ex["low_yellow"]:
+            raise ValueError(f"'{t}': the red number on low-limit roads must not be lower than the yellow one.")
         for k in ("value", "minutes"):
             y, r = lv["yellow"].get(k), lv["red"].get(k)
             if y is not None and r is not None and r < y:
@@ -264,7 +338,9 @@ def sample_value(type_: str, s: tuple) -> Optional[float]:
     if type_ == "speeding":
         if not lim:
             return None
-        return (float(v) - float(lim)) / float(lim) * 100.0
+        return float(v) - float(lim)
+    if type_ == "off_route" and float(v) > OFF_ROUTE_PLAUSIBLE_M:
+        return None  # corrupt data (an emulator jump), never a magnitude
     return float(v)
 
 
@@ -319,6 +395,157 @@ def _crossing(rule: dict, start: datetime, end: datetime, sus: list, value: Opti
     return min(cands, key=lambda c: c["at"])
 
 
+def _grade(type_: str, r: dict, v, lim) -> tuple:
+    """(grade, basis) of ONE reading for a graded type: 0 green, 1 yellow, 2 red;
+    (None, None) when it cannot be judged."""
+    if v is None:
+        return None, None
+    v = float(v)
+    if type_ == "speeding":
+        if not lim:
+            return None, None
+        ex = {**DEFAULT_EXTRA["speeding"], **{k: x for k, x in (r.get("extra") or {}).items() if x is not None}}
+        excess = v - float(lim)
+        low = ex.get("low_limit_kmh") is not None and float(lim) <= float(ex["low_limit_kmh"])
+        y = ex.get("low_yellow") if low else (r.get("yellow") or {}).get("value")
+        rd = ex.get("low_red") if low else (r.get("red") or {}).get("value")
+        if rd is not None and excess >= float(rd):
+            return 2, "value"
+        if ex.get("cap_kmh") is not None and v >= float(ex["cap_kmh"]):
+            return 2, "cap"
+        if y is not None and excess >= float(y):
+            return 1, "value"
+        return 0, None
+    if v > OFF_ROUTE_PLAUSIBLE_M:
+        return None, None
+    y, rd = (r.get("yellow") or {}).get("value"), (r.get("red") or {}).get("value")
+    if rd is not None and v >= float(rd):
+        return 2, "value"
+    if y is not None and v >= float(y):
+        return 1, "value"
+    return 0, None
+
+
+def _meaningful(type_: str, r: dict, v, lim) -> bool:
+    """Is this reading enough for DURATION to count towards yellow? Speeding:
+    at least the low-road yellow excess (5 km/h by default); off route: any
+    reading inside the episode (the episode already needs > the off-route limit)."""
+    if v is None:
+        return False
+    if type_ == "speeding":
+        if not lim:
+            return False
+        ex = {**DEFAULT_EXTRA["speeding"], **{k: x for k, x in (r.get("extra") or {}).items() if x is not None}}
+        return float(v) - float(lim) >= float(ex.get("low_yellow") or 5.0)
+    return float(v) <= OFF_ROUTE_PLAUSIBLE_M
+
+
+def _graded(type_: str, r: dict, *, start: datetime, end: datetime, samples: Optional[list], value, value_at,
+            where: tuple) -> dict:
+    """Crossings {level: {...}} under the graded rules (see the module doc)."""
+    levels: dict = {}
+    pts = [(s[0], s[1], s[2], s[3], s[4]) for s in (samples or [])]
+    if not pts:
+        # One reading only (an instant or an old row): its magnitude, no cap (no speed known).
+        g = None
+        if value is not None:
+            if type_ == "speeding":
+                y, rd = (r.get("yellow") or {}).get("value"), (r.get("red") or {}).get("value")
+                g = 2 if rd is not None and value >= rd else (1 if y is not None and value >= y else 0)
+            else:
+                g, _ = _grade(type_, r, value, None)
+        at = value_at or start
+        c = {"at": at, "by": "value", "value": None if value is None else round(float(value), 1), "lat": where[0], "lng": where[1]}
+        if g and g >= 1:
+            levels["yellow"] = dict(c)
+        if g == 2:
+            levels["red"] = dict(c)
+        ym, rm = (r.get("yellow") or {}).get("minutes"), (r.get("red") or {}).get("minutes")
+        dur = (end - start).total_seconds() if end else 0.0
+        if type_ == "off_route" and ym is not None and "yellow" not in levels and value is not None and dur >= ym * 60:
+            levels["yellow"] = {"at": start + timedelta(minutes=ym), "by": "minutes", "minutes": ym, "lat": where[0], "lng": where[1]}
+        if rm is not None and g == 1 and dur >= rm * 60:
+            levels["red"] = {"at": start + timedelta(minutes=rm), "by": "minutes", "minutes": rm, "lat": where[0], "lng": where[1]}
+        return levels
+    gr = [_grade(type_, r, p[1], p[2]) for p in pts]
+    # 1. magnitude, held for SUSTAIN_S (the lowest grade over the shortest run covering it)
+    for i, (t, v, lim, lat, lng) in enumerate(pts):
+        g, basis = gr[i]
+        if g is None or g == 0:
+            continue
+        lo, j, ok = g, i, False
+        while j > 0:
+            gj = gr[j - 1][0]
+            if gj is None or (pts[j][0] - pts[j - 1][0]).total_seconds() > 30:
+                break
+            j -= 1
+            lo = min(lo, gj)
+            if (t - pts[j][0]).total_seconds() >= SUSTAIN_S:
+                ok = True
+                break
+        if not ok or lo == 0:
+            continue
+        mag = round(float(v) - float(lim), 1) if type_ == "speeding" else round(float(v), 1)
+        c = {"at": t, "by": "value", "value": mag, "lat": lat, "lng": lng}
+        if type_ == "speeding":
+            c.update(speed=round(float(v), 1), limit=round(float(lim), 1))
+        if lo >= 1 and "yellow" not in levels:
+            levels["yellow"] = dict(c)
+        if lo >= 2 and "red" not in levels:
+            levels["red"] = {**c, "by": "cap" if basis == "cap" else "value"}
+            break
+    # 2. duration lifts by ONE level at most
+    ym, rm = (r.get("yellow") or {}).get("minutes"), (r.get("red") or {}).get("minutes")
+    if ym is not None and "yellow" not in levels:
+        if type_ == "off_route":
+            at = start + timedelta(minutes=ym)
+            if end is not None and end >= at and any(g[0] is not None for g in gr):
+                lat, lng = next(((p[3], p[4]) for p in pts if p[0] >= at), where)
+                levels["yellow"] = {"at": at, "by": "minutes", "minutes": ym, "lat": lat, "lng": lng}
+        else:
+            acc = 0.0
+            for a, b in zip(pts, pts[1:]):
+                dt = (b[0] - a[0]).total_seconds()
+                if 0 < dt <= 30 and _meaningful(type_, r, a[1], a[2]) and _meaningful(type_, r, b[1], b[2]):
+                    acc += dt
+                    if acc >= ym * 60:
+                        levels["yellow"] = {"at": b[0], "by": "minutes", "minutes": ym, "lat": b[3], "lng": b[4]}
+                        break
+    if rm is not None and "red" not in levels and "yellow" in levels:
+        acc = 0.0
+        for i in range(1, len(pts)):
+            dt = (pts[i][0] - pts[i - 1][0]).total_seconds()
+            ga, gb = gr[i - 1][0], gr[i][0]
+            if 0 < dt <= 30 and ga is not None and gb is not None and min(ga, gb) >= 1:
+                acc += dt
+                if acc >= rm * 60:
+                    levels["red"] = {"at": pts[i][0], "by": "minutes", "minutes": rm, "lat": pts[i][3], "lng": pts[i][4]}
+                    break
+    return levels
+
+
+def implausible(samples: Optional[list], peak: Optional[tuple] = None) -> bool:
+    """Off-route data no bus can produce (tens of km from the line: an emulator
+    or a corrupt fix) — corrupt data, never an event."""
+    vals = [float(s[1]) for s in (samples or []) if s[1] is not None]
+    if vals:
+        return min(vals) > OFF_ROUTE_PLAUSIBLE_M or sum(1 for v in vals if v > OFF_ROUTE_PLAUSIBLE_M) > len(vals) / 2
+    return bool(peak and peak[0] is not None and float(peak[0]) > OFF_ROUTE_PLAUSIBLE_M)
+
+
+def time_at_yellow_s(type_: str, rules: dict, samples: list) -> float:
+    """Seconds an episode spent at the YELLOW magnitude or more (what red.minutes counts)."""
+    r = _rules_for(type_, rules) or {}
+    pts = samples or []
+    acc = 0.0
+    for a, b in zip(pts, pts[1:]):
+        dt = (b[0] - a[0]).total_seconds()
+        ga, gb = _grade(type_, r, a[1], a[2])[0], _grade(type_, r, b[1], b[2])[0]
+        if 0 < dt <= 30 and ga is not None and gb is not None and min(ga, gb) >= 1:
+            acc += dt
+    return round(acc, 1)
+
+
 def evaluate(type_: str, rules: dict, *, start: datetime, end: Optional[datetime] = None,
              samples: Optional[list] = None, value: Optional[float] = None, value_at: Optional[datetime] = None,
              where: tuple = (None, None), fixed: Optional[str] = None, forced: Optional[dict] = None) -> dict:
@@ -331,13 +558,16 @@ def evaluate(type_: str, rules: dict, *, start: datetime, end: Optional[datetime
             levels[fixed] = {"at": start, "by": "fixed", "lat": where[0], "lng": where[1]}
         return {"severity": fixed, "levels": _iso_levels(levels)}
     r = _rules_for(type_, rules) or {}
-    sus = sustained(type_, samples) if samples else []
     end = end or start
-    for lv in ("yellow", "red"):
-        if lv in r:
-            c = _crossing(r[lv], start, end, sus, value, value_at, where)
-            if c:
-                levels[lv] = c
+    if type_ in GRADED and graded_enabled():
+        levels.update(_graded(type_, r, start=start, end=end, samples=samples, value=value, value_at=value_at, where=where))
+    else:
+        sus = sustained(type_, samples) if samples else []
+        for lv in ("yellow", "red"):
+            if lv in r and isinstance(r[lv], dict):
+                c = _crossing(r[lv], start, end, sus, value, value_at, where)
+                if c:
+                    levels[lv] = c
     for lv, c in (forced or {}).items():
         if lv not in levels or c["at"] < levels[lv]["at"]:
             levels[lv] = c
@@ -581,6 +811,9 @@ def record(trip: dict, type_: str, *, start: datetime, end: Optional[datetime] =
         if not ctx.get("org_id"):
             return None
         kind = TYPES.get(type_, {}).get("kind", "episode")
+        if type_ == "off_route" and implausible(samples, peak):
+            log.info("off_route on trip %s skipped: %s m from the route is corrupt data", ctx.get("trip_id"), peak and peak[0])
+            return None
         end = end if end is not None else (None if ongoing else start)
         span_end = end or last_seen or start
         # How far the event is judged: time-driven events grow with the clock
@@ -691,6 +924,12 @@ def episode(trip: dict, type_: str, ep: dict, *, limit_value=None, limit_source=
     if type_ == "speeding" and ep.get("limit"):
         m["peak_pct"] = round((float(ep["peak"]) - float(ep["limit"])) / float(ep["limit"]) * 100.0, 1)
         m["time_over_s"] = time_at_or_above(type_, samples)
+    if type_ in GRADED:
+        m["rules_v"] = RULES_VERSION if graded_enabled() else 1
+        try:
+            m["at_yellow_s"] = time_at_yellow_s(type_, org_rules((trip or {}).get("org_id")), samples)
+        except Exception:
+            pass
     return record(trip, type_, start=ep["start"], end=None if ongoing else ep["end"], ongoing=ongoing,
                   samples=samples, peak=(round(float(ep["peak"]), 1), ep.get("peak_at"), ep.get("peak_lat"), ep.get("peak_lng")),
                   lat=ep.get("start_lat"), lng=ep.get("start_lng"), end_lat=ep.get("end_lat"), end_lng=ep.get("end_lng"),
@@ -698,8 +937,8 @@ def episode(trip: dict, type_: str, ep: dict, *, limit_value=None, limit_source=
                   last_seen=ep.get("last_seen") or ep.get("end"))
 
 
-def time_at_or_above(type_: str, samples: list, ladder=(0, 10, 20, 30, 40, 50)) -> dict:
-    """Seconds spent at or above each excess step (% over the limit) — the
+def time_at_or_above(type_: str, samples: list, ladder=(0, 5, 10, 20, 30, 40)) -> dict:
+    """Seconds spent at or above each excess step (km/h over the limit) — the
     exposure profile a relative driver evaluation compares across peers."""
     out = {str(x): 0.0 for x in ladder}
     for a, b in zip(samples, samples[1:]):

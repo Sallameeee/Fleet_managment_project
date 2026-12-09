@@ -6,7 +6,8 @@ import {
   downloadReportPdf,
   listVehicles,
   listDrivers,
-  listReportSchedules,
+  getReportSchedules,
+  sendReportNow,
   createReportSchedule,
   deleteReportSchedule,
   type ReportParams,
@@ -14,6 +15,7 @@ import {
   type ManagerVehicle,
   type ManagerDriver,
   type ReportSchedule,
+  type ReportEmailStatus,
   getEtaOrgLine,
   type EtaOrgLine,
 } from "@/lib/manager";
@@ -27,7 +29,7 @@ function km(n: number | null): string {
 }
 
 export default function ManagerReportsPage() {
-  const { t } = useT();
+  const { t, lang } = useT();
 
   // Step A — subject
   const [subjectKind, setSubjectKind] = useState<"vehicle" | "driver">("vehicle");
@@ -54,6 +56,8 @@ export default function ManagerReportsPage() {
   const [email, setEmail] = useState("");
   const [savingSched, setSavingSched] = useState(false);
   const [schedError, setSchedError] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<ReportEmailStatus | null>(null);
+  const [sendingId, setSendingId] = useState<string | null>(null);
 
   useEffect(() => {
     listVehicles().then(setVehicles).catch(() => {});
@@ -64,7 +68,9 @@ export default function ManagerReportsPage() {
 
   const reloadSchedules = useCallback(async () => {
     try {
-      setSchedules(await listReportSchedules());
+      const r = await getReportSchedules();
+      setSchedules(r.schedules);
+      setEmailStatus(r.email);
     } catch {
       /* ignore */
     }
@@ -160,6 +166,26 @@ export default function ManagerReportsPage() {
       setSavingSched(false);
     }
   }
+
+  async function sendNow(id: string) {
+    setSendingId(id);
+    try {
+      const r = await sendReportNow(id);
+      if (r.status !== "sent") window.alert(`${t("reports.sendFailed")}${r.error ? `: ${r.error}` : ""}`);
+      await reloadSchedules();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : t("common.failed"));
+    } finally {
+      setSendingId(null);
+    }
+  }
+
+  const lastLine = (s: ReportSchedule) => {
+    if (!s.last_status) return t("reports.notSentYet");
+    const when = s.last_sent_at ? new Date(s.last_sent_at).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+    if (s.last_status === "sent") return `${t("reports.lastSent")} ${when}`;
+    return t(`reports.st.${s.last_status}`) || s.last_status;
+  };
 
   async function removeSchedule(id: string) {
     try {
@@ -282,9 +308,14 @@ export default function ManagerReportsPage() {
           <div className="rounded-xl border border-ink-800 bg-ink-900/50 p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-brand-sage">{t("reports.scheduleTitle")}</h3>
-              <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">{t("reports.deliverySoon")}</span>
+              {emailStatus?.configured && emailStatus.enabled ? (
+                <span className="rounded-full border border-brand/40 bg-brand/10 px-2 py-0.5 text-[10px] text-brand-sage">{t("reports.emailOn")}</span>
+              ) : (
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">{t("reports.emailOff")}</span>
+              )}
             </div>
             <p className="mt-1 text-xs text-slate-500">{t("reports.scheduleHint")}</p>
+            {emailStatus && !emailStatus.configured && <p className="mt-1 text-xs text-amber-300/80">{t("reports.emailSetupHint")}</p>}
             <div className="mt-3 grid grid-cols-2 gap-2">
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-400">{t("reports.frequency")}</span>
@@ -309,7 +340,13 @@ export default function ManagerReportsPage() {
                     <div className="min-w-0">
                       <div className="font-medium text-white">{freqLabel(s.frequency)} · {s.email}</div>
                       <div className="truncate text-slate-500">{s.types.split(",").map(typeLabel).join(", ")} · {s.period}</div>
+                      <div className={"truncate " + (s.last_status && s.last_status !== "sent" ? "text-amber-300/80" : "text-slate-500")}>{lastLine(s)}</div>
                     </div>
+                    {emailStatus?.configured && (
+                      <button onClick={() => sendNow(s.id)} disabled={sendingId === s.id} className="shrink-0 rounded-md border border-ink-700 px-2 py-1 text-slate-300 hover:border-brand hover:text-white disabled:opacity-50">
+                        {sendingId === s.id ? t("common.loading") : t("reports.sendNow")}
+                      </button>
+                    )}
                     <button onClick={() => removeSchedule(s.id)} className="shrink-0 rounded-md border border-red-500/40 px-2 py-1 text-red-300 hover:bg-red-500/10" title={t("common.delete")}>✕</button>
                   </li>
                 ))}

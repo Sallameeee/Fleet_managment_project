@@ -121,6 +121,19 @@ export interface TripEvent {
   type_label_ar: string;
 }
 
+/** Share of the trip's time with GPS points (trip_summary.coverage). */
+export interface TripCoverage {
+  pct: number | null;
+  covered_s: number;
+  missing_s: number;
+  no_data_km: number;
+  level: "full" | "partial" | "low" | null;
+  gaps: number;
+  points: number;
+  trust?: Record<string, number>;
+  unknown_speed?: number;
+}
+
 export type TimelineCat = "trip" | "stop" | "driving" | "tracking" | "admin";
 
 export interface TimelineItem {
@@ -233,6 +246,9 @@ export interface TripDetail {
   ended_by: EndedBy | null;
   end_text: [string, string] | null;
   is_test: boolean;
+  /** "auto" when the automatic check found it, "admin" when someone marked it. */
+  test_source?: "auto" | "admin" | null;
+  test_reasons?: { code: string; en: string; ar: string }[];
   reviewed_at: string | null;
   reviewed_by_name: string | null;
   assignment: { id: string; trip_date: string; start_time: string | null; end_time: string | null; shift_label: string | null } | null;
@@ -274,6 +290,7 @@ export interface TripDetail {
     speeding_count: number;
     worst_speeding: { id: string; peak: number | null; limit: number | null; at: string | null; duration_s: number | null } | null;
     gaps: TripGap[];
+    coverage?: TripCoverage | null;
   };
   stops: TripStop[];
   events: TripEvent[];
@@ -316,6 +333,8 @@ export interface TripTrack {
   kmh: (number | null)[];
   limit: (number | null)[];
   heading: (number | null)[];
+  /** GPS trust per fix: 0 good, 1 medium, 2 poor, 3 stale (null when all good). */
+  trust?: number[] | null;
   gap_ms: number;
   limit_basis: "caps" | "road";
   cap_kmh: number | null;

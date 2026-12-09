@@ -176,9 +176,24 @@ def collect(trip_id: str) -> Optional[dict]:
         speed_events = None
     events = _rows(supabase.table("trip_events").select("type, occurred_at, payload").eq("trip_id", trip_id)
                    .in_("type", list(EVENT_TYPES)))
+    sil = None
+    try:  # the one silence classifier (silence.py) decides what a gap was
+        import silence
+        if silence.enabled():
+            sil = silence.load(trip_id)
+    except Exception:
+        sil = None
+    cov = None
+    try:  # the trip's data coverage (trip_summary) — never judge on data we do not have
+        tr = _rows(supabase.table("trips").select("summary").eq("id", trip_id).limit(1))
+        c = ((tr[0].get("summary") or {}).get("coverage") or {}) if tr else {}
+        cov = float(c["pct"]) / 100.0 if c.get("pct") is not None else None
+    except Exception:
+        cov = None
     m = ds.extract_measures(trip, module=module, fixes=_pings(trip_id), stops=stops, route=route, stop_cfg=stop_cfg,
                             assignment=asg, route_start_time=route_start, alerts=alerts, events=events,
-                            org_slug=row.get("slug") or "", names=eta_learning._names(trip), speed_events=speed_events)
+                            org_slug=row.get("slug") or "", names=eta_learning._names(trip), speed_events=speed_events,
+                            silence_data=sil, coverage=cov)
     return {"trip": trip, "assignment": asg, "measures": m}
 
 

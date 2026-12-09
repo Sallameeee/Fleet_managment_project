@@ -187,6 +187,10 @@ class PingIn(BaseModel):
     # The phone said the fix came from a mock location provider (054). Such a
     # trip never teaches the learning ETA (eta_learn.assess_trip).
     mocked: Optional[bool] = None
+    # How sure the phone is of `speed` (m/s, 064). Newer app builds send speed
+    # null when the phone gave none (never 0); a large value means the speed is
+    # not usable for decisions (gps_filter.speed_unknown).
+    speed_accuracy: Optional[float] = Field(None, ge=0, le=1000)
 
 
 class HeartbeatIn(BaseModel):
@@ -1228,6 +1232,7 @@ def post_pings(
             naive_local += was_local
         norm.append({"lat": p.lat, "lng": p.lng, "speed": p.speed, "heading": p.heading,
                      "battery": p.battery, "net_state": p.net_state, "accuracy": p.accuracy,
+                     "speed_accuracy": p.speed_accuracy,
                      "mocked": p.mocked, "recorded_dt": dt, "recorded_at": dt.isoformat()})
     norm.sort(key=lambda n: n["recorded_dt"])
     min_ts, max_ts = norm[0]["recorded_dt"], norm[-1]["recorded_dt"]
@@ -1330,6 +1335,8 @@ def post_pings(
             row["accuracy"] = n.get("accuracy")
         if mocked_col and n.get("mocked") is not None:
             row["mocked"] = bool(n.get("mocked"))
+        if speed_acc_col and n.get("speed_accuracy") is not None:
+            row["speed_accuracy"] = n.get("speed_accuracy")
         if tag:
             row["is_outlier"] = bool(n.get("reject_reason"))
             row["reject_reason"] = n.get("reject_reason")
@@ -1338,6 +1345,7 @@ def post_pings(
 
     accuracy_col = lifecycle.has_col("location_pings", "accuracy")
     mocked_col = lifecycle.has_col("location_pings", "mocked")
+    speed_acc_col = lifecycle.has_col("location_pings", "speed_accuracy")
     to_store = accepted + outliers  # raw outliers kept (tagged); duplicates are not data
     stored = 0
     if to_store:
@@ -2827,6 +2835,7 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
         .order("recorded_at", desc=False).limit(5000)
     )
     window = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
+    window = gps_filter.for_decision(window, "path")  # poor / stale fixes never decide a stand-still
     if len(window) < 2:
         return
     flagged = _existing_alert_times(trip_id, "long_stop", min_ts - lookback, max_ts, detail_prefix="Long stop:")
@@ -2908,10 +2917,14 @@ def _insert_long_stop_alert(trip: dict, anchor: dict, detail: str) -> None:
 
 def _parse_ping_row(r: dict) -> dict:
     """Stored ping row -> internal form with a tz-aware recorded_dt."""
-    return {
+    out = {
         "lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"),
         "recorded_dt": _parse_dt(r["recorded_at"]),
     }
+    for k in ("accuracy", "trust", "speed_src", "speed_raw"):  # data-cleaning tags (gps_filter.annotate)
+        if r.get(k) is not None:
+            out[k] = r[k]
+    return out
 
 
 def _detect_incidents(trip, ordered_batch, rules, settings, summary, geometry=None, route_cap=None) -> None:

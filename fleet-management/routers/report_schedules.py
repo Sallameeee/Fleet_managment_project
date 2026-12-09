@@ -1,8 +1,9 @@
-"""Scheduled emailed reports — CRUD only (org-scoped, view_reports gated).
+"""Scheduled emailed reports (org-scoped, view_reports gated).
 
-Storage + management ship now; ACTUAL email delivery is deferred to the Firebase
-phase. These endpoints let a manager save, list, and remove recurring report
-schedules; a later worker will read `report_schedules` and send the emails.
+Managers save, list and remove recurring report schedules here; report_mailer.py
+sends them (PDF + summary by email, retries) and records every delivery in
+report_deliveries, listed by GET /report-schedules/deliveries. POST
+/{id}/send-now sends one at once (to check the email arrives).
 """
 
 from typing import List, Optional
@@ -47,6 +48,7 @@ def _validate(body: ScheduleCreate) -> None:
 
 @router.get("")
 def list_schedules(current_user: dict = Depends(require_permission("view_reports"))):
+    import report_mailer
     org_id = current_user["org_id"]
     rows = (
         supabase.table("report_schedules")
@@ -56,7 +58,33 @@ def list_schedules(current_user: dict = Depends(require_permission("view_reports
         .execute()
         .data
     )
-    return {"count": len(rows), "schedules": rows}
+    return {"count": len(rows), "schedules": rows, "email": report_mailer.status()}
+
+
+@router.get("/deliveries")
+def list_deliveries(current_user: dict = Depends(require_permission("view_reports"))):
+    """The last scheduled reports sent (or not), newest first."""
+    try:
+        rows = (supabase.table("report_deliveries")
+                .select("id, schedule_id, period_key, period_start, period_end, recipients, subject, status, attempts, "
+                        "provider, error, pdf_bytes, created_at, sent_at, next_try_at")
+                .eq("org_id", current_user["org_id"]).order("created_at", desc=True).limit(50).execute().data) or []
+    except Exception:
+        rows = []
+    return {"deliveries": rows}
+
+
+@router.post("/{schedule_id}/send-now")
+def send_now(schedule_id: str, current_user: dict = Depends(require_permission("view_reports"))):
+    """Send this schedule's report now (the period up to yesterday)."""
+    import report_mailer
+    rows = (supabase.table("report_schedules").select("*").eq("id", schedule_id).eq("org_id", current_user["org_id"])
+            .limit(1).execute().data)
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found.")
+    d = report_mailer.send_now(rows[0])
+    return {"status": d.get("status"), "error": d.get("error"), "sent_at": d.get("sent_at"),
+            "email": report_mailer.status()}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

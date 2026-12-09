@@ -33,7 +33,24 @@ from typing import Iterable, Optional
 import eta_learn as el
 import stop_progress as sp
 
-RULES_VERSION = 2  # 2: off route, wrong way and speeding read from alert_events (the Alerts page's events)
+RULES_VERSION = 3  # 2: off route, wrong way and speeding read from alert_events (the Alerts page's events)
+# 3: data coverage (missing data is never judged) + fair silences (silence.py is the one
+#    cause; a single short gap is never deducted — only repeated or long ones with evidence)
+
+COVERAGE_FULL = 0.90      # at or above: GPS-based criteria count fully
+COVERAGE_MIN = 0.50       # below: GPS-based criteria are not judged at all (missing data)
+GPS_CRITERIA = ("stops", "speeding", "route", "running", "early_departure")
+LONG_SILENCE_S = 300.0    # a silence with evidence counts on its own from 5 minutes
+# silence.py cause -> evaluation attribution (the ONE classifier, the same words the trip page says)
+SILENCE_ATTRIBUTION = {
+    "network_only": ("coverage", "network_only"),
+    "user_closed": ("deliberate", "app_closed_by_driver"),
+    "location_off": ("deliberate", "location_off"), "permission_removed": ("deliberate", "permission_removed"),
+    "airplane": ("deliberate", "airplane"),
+    "battery_saver": ("deliberate_saver", "power_saving_on"), "background_denied": ("deliberate_saver", "background_denied"),
+    "battery_manager": ("fault", "closed_by_phone"), "low_memory": ("fault", "closed_by_phone"), "crash": ("fault", "app_crash"),
+    "app_updated": ("fault", "app_update"), "phone_restarted": ("fault", "phone_restarted"), "app_stopped": ("fault", "app_stopped"),
+}
 LOCAL_TZ = el.LOCAL_TZ
 
 CRITERIA = ("start", "running", "early_departure", "stops", "speeding", "route", "discipline", "tracking", "consistency")
@@ -389,6 +406,48 @@ def _attribute_events(episodes: list, events: list, build: Optional[int], starte
                 break
 
 
+def _attribute_silences(episodes: list, silence_data: Optional[dict]) -> None:
+    """Second attribution, from silence.py (the one silence classifier): only the
+    phone's own report or Android's exit record makes a gap "deliberate"; a
+    neutral "the phone stopped giving location" never does. An attribution from
+    the trip's events is replaced only by stronger silence evidence."""
+    if not silence_data:
+        return
+    try:
+        import silence
+    except Exception:
+        return
+    for ep in episodes:
+        if ep.get("kind") != "no_fix" or ep.get("attribution") == "fault":
+            continue
+        try:
+            v = silence.for_window(silence_data, ep["start"], ep["end"])
+        except Exception:
+            continue
+        code = v.get("code")
+        ep["cause"] = code
+        att = SILENCE_ATTRIBUTION.get(code)
+        if code == "location_off" and v.get("basis") != "phone_report":
+            att = None  # never "switched off" without the phone's own report
+        if att:
+            ep["attribution"], ep["why"] = att
+        elif ep.get("attribution") == "deliberate" and code:
+            # the silence classifier knows better (e.g. the app was closed, cause unknown): no blame
+            ep["attribution"], ep["why"] = None, None
+
+
+def coverage_of(accepted: list, started: Optional[datetime], ended: Optional[datetime], gap_s: float = 60.0) -> Optional[float]:
+    """Share (0-1) of the trip's time covered by fixes (no gap longer than gap_s)."""
+    if not started or not ended or ended <= started:
+        return None
+    ts = sorted(t for t in (_p(f.get("recorded_at")) for f in accepted) if t and started <= t <= ended)
+    span = (ended - started).total_seconds()
+    if not ts:
+        return 0.0
+    covered = sum((b - a).total_seconds() for a, b in zip(ts, ts[1:]) if (b - a).total_seconds() <= gap_s)
+    return max(0.0, min(1.0, covered / span))
+
+
 def _stop_rows(stops: list, state: dict, times: list, accepted: list, started, ended, end_reason) -> tuple:
     """Per stop: status, times, closest, timetable; unverifiable skips (no GPS
     around them); stops left at an early end. Returns (rows, ended_early, unreached)."""
@@ -438,7 +497,8 @@ def _stop_rows(stops: list, state: dict, times: list, accepted: list, started, e
 def extract_measures(trip: dict, *, module: str, fixes: list, stops: list, route: Optional[dict], stop_cfg: dict,
                      assignment: Optional[dict] = None, route_start_time=None, alerts: Optional[list] = None,
                      events: Optional[list] = None, org_slug: str = "", names: tuple = (),
-                     speed_events: Optional[list] = None) -> dict:
+                     speed_events: Optional[list] = None, silence_data: Optional[dict] = None,
+                     coverage: Optional[float] = None) -> dict:
     """What happened on one finished trip, ready to be judged. Pure; the inputs
     are the stored rows (fixes = location_pings incl. rejected ones).
 
@@ -533,7 +593,12 @@ def extract_measures(trip: dict, *, module: str, fixes: list, stops: list, route
     # tracking episodes + first attribution
     eps = _gaps(accepted, started, ended, trip.get("end_reason")) + _late(accepted)
     _attribute_events(eps, events, build, started)
+    _attribute_silences(eps, silence_data)
     m["episodes"] = eps
+    # data coverage: the share of the trip's time with GPS points (trips.summary
+    # when known; else measured here) — GPS-based criteria are weighted by it
+    m["coverage"] = round(coverage if coverage is not None else (coverage_of(accepted, started, ended) or 0.0), 3) \
+        if (coverage is not None or (started and ended)) else None
     return m
 
 
@@ -909,6 +974,10 @@ def score_trip(m: dict, org: "_Org", excluded: Optional[dict] = None) -> dict:
         facts.append(_fact("mock_location", "tracking", -100))
     else:
         ded, unexplained = 0.0, 0.0
+        # Fair silences: a single short gap is never deducted, even with evidence;
+        # a long one (>= LONG_SILENCE_S) with evidence is, and so is a pattern
+        # (two or more deliberate gaps in one trip).
+        n_delib = sum(1 for e in m.get("episodes") or [] if e.get("attribution") == "deliberate")
         for ep in m.get("episodes") or []:
             att, why = ep.get("attribution"), ep.get("why")
             ep2 = {**ep, "trip": m["trip_id"]}
@@ -918,9 +987,13 @@ def score_trip(m: dict, org: "_Org", excluded: Optional[dict] = None) -> dict:
                 dz = org.dead_zone(ep2, _holder(m))
                 if dz:
                     att, why = "coverage", dz["why"]
-            if att == "deliberate":
-                ded += 40
-                facts.append(_fact("tracking_off", "tracking", -40, why=why, minutes=round(ep["s"] / 60.0, 1), at=ep["start"]))
+            if att == "deliberate" and ep["s"] < LONG_SILENCE_S and n_delib < 2:
+                dec.append(_decision("short_gap_not_counted", why=why, minutes=round(ep["s"] / 60.0, 1), at=ep["start"]))
+            elif att == "deliberate":
+                pts = 30.0 if ep["s"] >= LONG_SILENCE_S else 15.0
+                ded += pts
+                facts.append(_fact("tracking_off", "tracking", -pts, why=why, minutes=round(ep["s"] / 60.0, 1), at=ep["start"],
+                                   repeated=n_delib >= 2))
             elif att == "deliberate_saver":
                 ded += 15
                 facts.append(_fact("power_saving", "tracking", -15, minutes=round(ep["s"] / 60.0, 1), at=ep["start"]))
@@ -932,6 +1005,19 @@ def score_trip(m: dict, org: "_Org", excluded: Optional[dict] = None) -> dict:
         res["_unexplained_s"] = unexplained
         res["_tracking_ded"] = ded
         crit["tracking"] = {"score": max(0.0, 100.0 - ded), "conf": 1.0}     # relative part added in score_trips
+    # Data coverage: nobody is judged on data we do not have.
+    cov = m.get("coverage")
+    if cov is not None and cov < COVERAGE_FULL:
+        for c in GPS_CRITERIA:
+            if c not in crit:
+                continue
+            if cov < COVERAGE_MIN:
+                crit.pop(c)
+                dec.append(_decision("not_judged_low_coverage", crit=c, pct=round(cov * 100)))
+            else:
+                crit[c]["conf"] = round(float(crit[c].get("conf", 1.0)) * cov, 3)
+        if cov >= COVERAGE_MIN:
+            dec.append(_decision("weighted_by_coverage", pct=round(cov * 100)))
     return res
 
 

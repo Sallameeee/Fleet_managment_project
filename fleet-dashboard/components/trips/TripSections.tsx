@@ -155,7 +155,7 @@ export function SpeedTab({ trip, track, cursor, onSeek, onSelect }: { trip: Trip
         </Panel>
       )}
       {sp.length > 0 && (
-        <Panel title={`${t("tr.overLimit")}${dot(lang)}${timesText(s.speeding_count, lang)}${sp.length > s.speeding_count ? `${dot(lang)}${lang === "ar" ? `${countAr(sp.length - s.speeding_count, "قراءة لحظية واحدة", "قراءتان لحظيتان", "قراءات لحظية", "قراءة لحظية")} (أقل من ١٠ ثوانٍ، لا تُحتسب)` : t("tr.sp.momentary").replace("{n}", String(sp.length - s.speeding_count))}` : ""}`}>
+        <Panel title={`${t("tr.overLimit")}${dot(lang)}${timesText(s.speeding_count, lang)}`}>
           <Timeline items={sp} onSelect={onSelect} />
         </Panel>
       )}

@@ -77,7 +77,8 @@ def _pings(trip_id: str) -> list:
             break
         off += 1000
     clean = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
-    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_dt": P(r["recorded_at"])} for r in clean]
+    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_dt": P(r["recorded_at"]),
+             **{k: r[k] for k in ("accuracy", "trust", "speed_src", "speed_raw") if r.get(k) is not None}} for r in clean]
 
 
 def _meta(a: dict) -> dict:
@@ -230,18 +231,26 @@ class Converter:
             if type_ == "speeding":
                 m["peak_pct"] = round((float(ep["peak"]) - float(ep["limit"])) / float(ep["limit"]) * 100.0, 1)
                 m["time_over_s"] = ee.time_at_or_above(type_, samples)
+            if type_ in ee.GRADED:
+                m["rules_v"] = ee.RULES_VERSION
+                m["at_yellow_s"] = ee.time_at_yellow_s(type_, ee.org_rules(trip.get("org_id")), samples)
             self.record(mine, f"{type_}_episode_rebuilt", trip, type_, start=ep["start"], end=ep["end"], samples=samples,
                         peak=(round(float(ep["peak"]), 1), ep["peak_at"], ep.get("peak_lat"), ep.get("peak_lng")),
                         lat=ep.get("start_lat"), lng=ep.get("start_lng"), end_lat=ep.get("end_lat"), end_lng=ep.get("end_lng"),
                         metrics=m, messages=msg(ep), last_seen=ep["end"], **extra)
         for a in left:  # no recomputed episode holds it (a blip, or the fixes are gone): as it is
             ep = (_meta(a).get("episode") or {})
+            if type_ == "speeding" and not ep:
+                # A brief reading (under 10 s) does not count — so it is not shown either.
+                # The raw alerts row stays, and the ledger says why it has no event.
+                self.emit([a], "speeding_brief_not_counted", None, note="brief reading under 10 s: not an event")
+                continue
             t = P(ep.get("start") or a["occurred_at"])
             end = P(ep.get("end")) if ep.get("end") else t
             v = _num(r"(\d+(?:\.\d+)?) km/h exceeded", a.get("detail")) if type_ == "speeding" else _num(r"by (\d+(?:\.\d+)?) m", a.get("detail"))
             value = None
             if type_ == "speeding" and v and extra.get("limit_value"):
-                value = (v - extra["limit_value"]) / extra["limit_value"] * 100.0
+                value = v - extra["limit_value"]
             elif type_ == "off_route":
                 value = v
             msgs = (_meta(a).get("message_en") or a.get("detail"), _meta(a).get("message_ar") or a.get("detail"))

@@ -103,7 +103,7 @@ def _build_report(
     # optional subject filter narrows to one vehicle or one driver. ---
     trips_q = (
         supabase.table("trips")
-        .select("id, org_id, trip_no, driver_id, route_id, vehicle_id, status, started_at, ended_at, summary, summary_at")
+        .select("id, org_id, trip_no, driver_id, route_id, vehicle_id, status, started_at, ended_at, summary, summary_at, is_test")
         .eq("org_id", org_id)
         .gte("started_at", start_utc.isoformat())
         .lt("started_at", end_utc.isoformat())
@@ -113,6 +113,9 @@ def _build_report(
     if driver_id:
         trips_q = trips_q.eq("driver_id", driver_id)
     trips = trips_q.order("started_at", desc=False).execute().data
+    # Test trips (an admin's mark or the automatic check, trip_quality.py) are not fleet activity.
+    test_trips = sum(1 for t in trips if t.get("is_test"))
+    trips = [t for t in trips if not t.get("is_test")]
     trip_ids = [t["id"] for t in trips]
 
     # Lookup maps.
@@ -147,6 +150,7 @@ def _build_report(
     # trip from its clean GPS fixes — no GPS point is read here. Speeds are km/h.
     import trip_summary
     actual_m_by_trip = defaultdict(float)
+    cover_by_trip: dict = {}
     speed_by_driver = defaultdict(lambda: {"max": None, "km": 0.0, "moving_s": 0.0})
     refreshed = 0
     for t in trips:
@@ -157,6 +161,9 @@ def _build_report(
         if not s:
             continue
         actual_m_by_trip[t["id"]] = float(s.get("distance_km") or 0.0) * 1000.0
+        cov = s.get("coverage") if isinstance(s.get("coverage"), dict) else {}
+        if cov.get("pct") is not None:
+            cover_by_trip[t["id"]] = (float(cov["pct"]), float(s.get("duration_s") or 0.0), float(cov.get("no_data_km") or 0.0))
         st = speed_by_driver[t.get("driver_id")]
         top = s.get("top_speed_kmh")
         if top is not None:
@@ -208,10 +215,21 @@ def _build_report(
             break
         off += size
 
+    def coverage_of(tids) -> tuple:
+        """Time-weighted data coverage of some trips (%), and how many were below 50 %."""
+        got = [cover_by_trip[t] for t in tids if t in cover_by_trip]
+        span = sum(c[1] for c in got)
+        pct = round(sum(c[0] * c[1] for c in got) / span, 1) if span > 0 else None
+        return pct, sum(1 for c in got if c[0] < 50.0)
+
+    fleet_cov, fleet_low = coverage_of(trip_ids)
     report = {
         "org": {"id": org_id, "name": org_name},
         "period": {"from": d_from.isoformat(), "to": d_to.isoformat(), "preset": label},
         "sections": {},
+        # Data coverage: how much of the trips' time has location data — numbers
+        # built on little data are flagged, never presented as the whole truth.
+        "data": {"coverage_pct": fleet_cov, "low_coverage_trips": fleet_low, "test_trips_left_out": test_trips},
     }
 
     # ---------------- DRIVERS ----------------
@@ -225,11 +243,14 @@ def _build_report(
                 sum(planned_km(t["id"]) for t in dtrips if t["status"] == "completed"), 2
             )
             ac = alert_counts.get(did, {})
+            d_cov, d_low = coverage_of([t["id"] for t in dtrips])
             rows.append(
                 {
                     "driver_id": did,
                     "driver_name": dname,
                     "trips": len(dtrips),
+                    "coverage_pct": d_cov,
+                    "low_coverage_trips": d_low,
                     "actual_km": a_km,
                     "planned_km": p_km,
                     "difference_km": round(a_km - p_km, 2),
@@ -260,6 +281,8 @@ def _build_report(
                     "planned_km": p_km,
                     "actual_km": a_km,
                     "difference_km": round(a_km - (p_km or 0.0), 2),
+                    "coverage_pct": (cover_by_trip.get(t["id"]) or (None,))[0],
+                    "no_data_km": (cover_by_trip.get(t["id"]) or (None, None, None))[2],
                 }
             )
         report["sections"]["trips"] = rows
@@ -366,7 +389,9 @@ def get_report_pdf(
     )
 
 
-def _render_pdf(report: dict) -> bytes:
+def _render_pdf(report: dict, summary: Optional[dict] = None) -> bytes:
+    """The report as a PDF. `summary` (a scheduled email's alerts summary,
+    alert_insights.digest) adds a first section with the period's alerts."""
     # Imported lazily so the JSON endpoint doesn't pay reportlab's import cost.
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -374,8 +399,15 @@ def _render_pdf(report: dict) -> bytes:
     from reportlab.platypus import (
         Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
     )
+    import pdf_text
 
+    font, bold = pdf_text.fonts()
+    T = pdf_text.t
     styles = getSampleStyleSheet()
+    for k in ("Normal", "Italic", "BodyText"):
+        styles[k].fontName = font
+    for k in ("Title", "Heading1", "Heading2", "Heading3"):
+        styles[k].fontName = bold
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, title="Fleet Report")
     story = []
@@ -385,12 +417,20 @@ def _render_pdf(report: dict) -> bytes:
     import branding
 
     story.extend(branding.pdf_header(report["org"].get("id"), org, "Fleet Report", styles, width_pt=doc.width))
-    story.append(Paragraph(f"{org} — Fleet Report", styles["Title"]))
+    story.append(Paragraph(f"{T(org)} — Fleet Report", styles["Title"]))
     story.append(
         Paragraph(
             f"Period: {per['from']} to {per['to']} ({per['preset']})", styles["Normal"]
         )
     )
+    data = report.get("data") or {}
+    if data.get("coverage_pct") is not None:
+        line = f"Data coverage: {data['coverage_pct']}% of the trips' time has location data"
+        if data.get("low_coverage_trips"):
+            line += f"; {data['low_coverage_trips']} trip(s) under 50% (their numbers are incomplete)"
+        if data.get("test_trips_left_out"):
+            line += f"; {data['test_trips_left_out']} test trip(s) left out"
+        story.append(Paragraph(line, styles["Normal"]))
     story.append(Spacer(1, 12))
 
     def add_table(title, headers, data_rows):
@@ -399,10 +439,13 @@ def _render_pdf(report: dict) -> bytes:
             story.append(Paragraph("No data for this period.", styles["Italic"]))
             story.append(Spacer(1, 12))
             return
+        data_rows = [[T(c) if isinstance(c, str) else ("" if c is None else c) for c in r] for r in data_rows]
         table = Table([headers] + data_rows, repeatRows=1)
         table.setStyle(
             TableStyle(
                 [
+                    ("FONTNAME", (0, 0), (-1, -1), font),
+                    ("FONTNAME", (0, 0), (-1, 0), bold),
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2c3e50")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTSIZE", (0, 0), (-1, -1), 8),
@@ -415,13 +458,30 @@ def _render_pdf(report: dict) -> bytes:
         story.append(table)
         story.append(Spacer(1, 14))
 
+    if summary:
+        sv = summary.get("counts") or {}
+        pv = summary.get("previous") or {}
+        rows = [["Urgent (red)", sv.get("red", 0), pv.get("red", 0)],
+                ["Needs attention (yellow)", sv.get("yellow", 0), pv.get("yellow", 0)],
+                ["Still open", summary.get("open", 0), ""], ["Handled", summary.get("handled", 0), ""],
+                ["Trips", summary.get("trips", 0), ""], ["Distance (km)", summary.get("km", 0), ""]]
+        add_table("Alerts this period", ["", "This period", "Period before"], rows)
+        kinds = [[(k.get("label_ar") or k.get("label") or k.get("type")), k.get("count", 0), k.get("red", 0)]
+                 for k in (summary.get("by_type") or [])[:8]]
+        if kinds:
+            add_table("By kind (yellow and red)", ["Kind", "Count", "Red"], kinds)
+        top = [[d.get("name") or "—", d.get("trips", 0), d.get("km", 0), d.get("red", 0), d.get("yellow", 0)]
+               for d in (summary.get("drivers") or [])[:10]]
+        if top:
+            add_table("Drivers to look at", ["Driver", "Trips", "km", "Red", "Yellow"], top)
+
     s = report["sections"]
 
     if "drivers" in s:
         rows = [
             [
                 r["driver_name"], r["trips"], r["planned_km"], r["actual_km"],
-                r["difference_km"],
+                r["difference_km"], "—" if r.get("coverage_pct") is None else f"{r['coverage_pct']}%",
                 f"sp{r['alerts']['speeding']} or{r['alerts']['off_route']} "
                 f"ss{r['alerts']['short_stop']} of{r['alerts']['offline']}",
             ]
@@ -429,7 +489,7 @@ def _render_pdf(report: dict) -> bytes:
         ]
         add_table(
             "Drivers",
-            ["Driver", "Trips", "Planned km", "Actual km", "Diff km", "Alerts (sp/or/ss/of)"],
+            ["Driver", "Trips", "Planned km", "Actual km", "Diff km", "Data", "Alerts (sp/or/ss/of)"],
             rows,
         )
 
@@ -439,12 +499,13 @@ def _render_pdf(report: dict) -> bytes:
                 r.get("trip_code") or "", r["driver_name"], r["route_name"], r["vehicle_bus_number"],
                 (r["started_at"] or "")[:16], (r["ended_at"] or "")[:16],
                 r["status"], r["planned_km"], r["actual_km"], r["difference_km"],
+                "—" if r.get("coverage_pct") is None else f"{r['coverage_pct']:.0f}%",
             ]
             for r in s["trips"]
         ]
         add_table(
             "Trips",
-            ["Trip", "Driver", "Route", "Bus", "Started", "Ended", "Status", "Plan km", "Act km", "Diff"],
+            ["Trip", "Driver", "Route", "Bus", "Started", "Ended", "Status", "Plan km", "Act km", "Diff", "Data"],
             rows,
         )
 

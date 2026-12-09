@@ -349,6 +349,12 @@ WHY_LOSS = {
     "server_outage": ("انقطاع في الخادم أثّر على جميع الحافلات", "a server outage that affected every bus"),
     "dead_zone": ("منطقة ضعيفة التغطية (انقطع فيها الاتصال لدى سائقين آخرين)", "a coverage dead zone (other drivers lost it there too)"),
     "same_place": ("المكان نفسه في عدة رحلات (مشكلة تغطية في المكان)", "the same place on several trips (a coverage problem there)"),
+    "network_only": ("الهاتف ظل يسجّل، والشبكة فقط انقطعت", "the phone kept recording; only the network was down"),
+    "closed_by_phone": ("أغلق الهاتف التطبيق (إدارة البطارية أو الذاكرة)", "the phone closed the app (battery or memory manager)"),
+    "app_crash": ("توقف التطبيق بخطأ", "the app crashed"),
+    "app_update": ("تحديث التطبيق", "an app update"),
+    "phone_restarted": ("أُعيد تشغيل الهاتف", "the phone restarted"),
+    "app_stopped": ("توقف التطبيق", "the app stopped"),
 }
 
 
@@ -412,9 +418,13 @@ def fact_text(f: dict) -> dict:
     if c == "proper_trip":
         return _both("بدء الرحلة وإنهاؤها بشكل سليم", "Started and ended properly")
     if c == "tracking_off":
-        why = {"location_off": ("إيقاف الموقع", "location turned off"), "permission_removed": ("إلغاء إذن الموقع", "location access removed"),
-               "app_closed": ("إغلاق التطبيق", "app closed")}.get(f.get("why"), ("إيقاف التتبع", "tracking stopped"))
-        return _both(f"{why[0]} لمدة {ar_num(f['minutes'])} دقيقة", f"{why[1].capitalize()} for {f['minutes']} min")
+        why = {"location_off": ("إيقاف الموقع (حسب حالة الهاتف)", "location turned off (the phone's own report)"),
+               "permission_removed": ("إلغاء إذن الموقع", "location access removed"),
+               "airplane": ("تشغيل وضع الطيران", "airplane mode on"),
+               "app_closed": ("إغلاق التطبيق", "app closed"),
+               "app_closed_by_driver": ("إغلاق التطبيق من قائمة التطبيقات", "app closed from the recent apps")}.get(f.get("why"), ("إيقاف التتبع", "tracking stopped"))
+        rep = (" (تكرر في الرحلة)", " (repeated in the trip)") if f.get("repeated") else ("", "")
+        return _both(f"{why[0]} لمدة {ar_num(f['minutes'])} دقيقة{rep[0]}", f"{why[1].capitalize()} for {f['minutes']} min{rep[1]}")
     if c == "power_saving":
         return _both("تشغيل وضع توفير الطاقة أثناء الرحلة", "Power saving turned on during the trip")
     if c == "tracking_unstable":
@@ -475,6 +485,17 @@ def decision_text(d: dict) -> dict:
         kind = ("انقطاع الموقع", "No position") if d.get("kind") == "no_fix" else ("تأخر إرسال المواقع", "Positions sent late")
         return _both(f"{kind[0]} {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: لا يُحتسب ({w[0]})",
                      f"{kind[1]} for {d['minutes']} min at {_t(d.get('at'))}: not counted ({w[1]})")
+    if c == "short_gap_not_counted":
+        return _both(f"انقطاع قصير للموقع {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: لا يُخصم (مرة واحدة وأقل من ٥ دقائق)",
+                     f"Short location gap of {d['minutes']} min at {_t(d.get('at'))}: not deducted (once, under 5 minutes)")
+    if c == "not_judged_low_coverage":
+        crit = {"stops": ("المحطات", "stops"), "speeding": ("السرعة", "speed"), "route": ("المسار", "route"),
+                "running": ("زمن القيادة", "driving time"), "early_departure": ("المغادرة المبكرة", "early departure")}.get(d.get("crit"), ("", ""))
+        return _both(f"لم يُقيَّم معيار {crit[0]}: بيانات الموقع تغطي {ar_num(d.get('pct'))}٪ فقط من الرحلة",
+                     f"{crit[1].capitalize()} not judged: location data covers only {d.get('pct')}% of the trip")
+    if c == "weighted_by_coverage":
+        return _both(f"معايير الموقع وُزنت بتغطية البيانات: {ar_num(d.get('pct'))}٪ من وقت الرحلة",
+                     f"Location-based criteria weighted by data coverage: {d.get('pct')}% of the trip's time")
     if c == "loss_unexplained":
         kind = ("انقطاع الموقع", "No position") if d.get("kind") == "no_fix" else ("تأخر إرسال المواقع", "Positions sent late")
         return _both(f"{kind[0]} {ar_num(d['minutes'])} دقيقة الساعة {ar_num(_t(d.get('at')))}: دون سبب معروف (يُقارَن بالمعتاد في المؤسسة)",

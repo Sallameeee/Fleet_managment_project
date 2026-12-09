@@ -153,7 +153,10 @@ def _stored_fixes(trip_id: str) -> list:
             break
         off += 1000
     clean = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
-    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_at": str(r["recorded_at"])} for r in clean]
+    # Stop arrival is a decision: only GOOD fixes drive it (medium / poor / stale
+    # fixes are drawn on the map but never decide "arrived" or "passed").
+    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_at": str(r["recorded_at"])}
+            for r in clean if gps_filter.usable(r, "arrival")]
 
 
 def _ms(t) -> int:
@@ -308,9 +311,12 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
             return None
         cfg = org_config(trip["org_id"])
         route, _coords = route_runtime.load(trip.get("route_id"), stops, cfg["arrive_radius_m"])
+        import gps_filter
         fixes = [{"lat": a["lat"], "lng": a["lng"], "speed": a.get("speed"),
                   "recorded_at": a["recorded_dt"].isoformat() if a.get("recorded_dt") else a["recorded_at"]}
-                 for a in accepted]
+                 for a in accepted if gps_filter.usable(a, "arrival")]
+        if not fixes:
+            return None
         for _ in range(MAX_RETRIES):
             state, version = _load_state(trip["id"])
             decisions: list = []

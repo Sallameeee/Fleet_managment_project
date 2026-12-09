@@ -134,6 +134,7 @@ export default function TripReportPage() {
             <Row k={t("tr.topSpeed")} v={s.top_speed_kmh != null ? `${fmtNum(s.top_speed_kmh, lang, 0)} ${t("tr.kmh")}` : "—"} />
             <Row k={t("tr.overLimitTime")} v={`${fmtDur(s.over_limit_s, lang)}${dot(lang)}${timesText(s.speeding_count, lang)}`} />
             <Row k={t("tr.untracked")} v={fmtDur(s.untracked_s, lang)} />
+            {s.coverage?.pct != null && <Row k={t("tr.coverage")} v={`${localizeDigits(String(Math.round(s.coverage.pct)), lang)}%${s.coverage.no_data_km >= 0.1 ? `${dot(lang)}${fmtNum(s.coverage.no_data_km, lang)} ${t("tr.km")} ${t("tr.coverageNoData")}` : ""}`} />}
             <Row k={t("tr.stops")} v={s.stops.total ? localizeDigits(`${s.stops.served}/${s.stops.total}`, lang) : "—"} />
             <Row k={t("tr.events")} v={<SeverityCounts c={s.events} />} />
           </dl>

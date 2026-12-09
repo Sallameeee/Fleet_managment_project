@@ -13,11 +13,20 @@ import { localizeDigits } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 
-type Draft = Record<string, { yellow: Record<string, string>; red: Record<string, string> }>;
+type Draft = Record<string, { yellow: Record<string, string>; red: Record<string, string>; extra: Record<string, string> }>;
 
-function toDraft(types: SeverityType[]): Draft {
+function toDraft(types: SeverityType[], useDefaults = false): Draft {
   const lv = (l: SeverityLevel) => ({ value: l.value == null ? "" : String(l.value), minutes: l.minutes == null ? "" : String(l.minutes) });
-  return Object.fromEntries(types.map((ty) => [ty.type, { yellow: lv(ty.yellow), red: lv(ty.red) }]));
+  return Object.fromEntries(
+    types.map((ty) => [
+      ty.type,
+      {
+        yellow: lv(ty.yellow),
+        red: lv(ty.red),
+        extra: Object.fromEntries((ty.extra ?? []).map((x) => [x.key, String((useDefaults ? x.default : x.value ?? x.default) ?? "")])),
+      },
+    ]),
+  );
 }
 
 /**
@@ -46,12 +55,12 @@ export default function SeveritySettings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function set(type: string, level: "yellow" | "red", key: string, v: string) {
+  function set(type: string, level: "yellow" | "red" | "extra", key: string, v: string) {
     setDraft((d) => ({ ...d, [type]: { ...d[type], [level]: { ...d[type][level], [key]: v } } }));
   }
 
   function defaults(ty: SeverityType) {
-    setDraft((d) => ({ ...d, ...toDraft([{ ...ty, yellow: ty.default_yellow, red: ty.default_red }]) }));
+    setDraft((d) => ({ ...d, ...toDraft([{ ...ty, yellow: ty.default_yellow, red: ty.default_red }], true) }));
   }
 
   async function save() {
@@ -65,7 +74,11 @@ export default function SeveritySettings() {
         if (!d) continue;
         const level = (l: Record<string, string>) =>
           Object.fromEntries(ty.measures.map((m) => [m.key, l[m.key]?.trim() === "" || l[m.key] == null ? null : Number(l[m.key])]));
-        body[ty.type] = { yellow: level(d.yellow), red: level(d.red) };
+        const entry: Record<string, unknown> = { yellow: level(d.yellow), red: level(d.red) };
+        if (ty.extra?.length) {
+          entry.extra = Object.fromEntries(ty.extra.map((x) => [x.key, d.extra[x.key]?.trim() ? Number(d.extra[x.key]) : null]));
+        }
+        body[ty.type] = entry;
       }
       if (data.schedule && win.early.trim() !== "" && win.late.trim() !== "") {
         body.schedule = { early_min: Number(win.early), late_min: Number(win.late) };
@@ -134,7 +147,8 @@ export default function SeveritySettings() {
                   <div className="font-medium text-white">{lang === "ar" ? ty.label_ar : ty.label}</div>
                   <button type="button" onClick={() => defaults(ty)} className="text-xs text-slate-500 hover:text-white">{t("sevset.reset")}</button>
                 </div>
-                {ty.type === "speeding" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.speedNote")}</p>}
+                {ty.type === "speeding" && <p className="mt-0.5 text-xs text-slate-500">{t(ty.graded ? "sevset.speedNote2" : "sevset.speedNote")}</p>}
+                {ty.type === "off_route" && ty.graded && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.offRouteNote")}</p>}
                 {ty.type === "running_late" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.scheduleNote")}</p>}
                 {ty.type === "stop_departure" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.departNote")}</p>}
                 {(["yellow", "red"] as const).map((level) => (
@@ -161,6 +175,23 @@ export default function SeveritySettings() {
                     ))}
                   </div>
                 ))}
+                {(ty.extra ?? []).length > 0 && (
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(ty.extra ?? []).map((x) => (
+                      <label key={x.key} className="flex items-center gap-2 text-sm text-slate-300">
+                        <input
+                          type="number"
+                          min={x.min}
+                          max={x.max}
+                          value={d.extra[x.key] ?? ""}
+                          onChange={(e) => set(ty.type, "extra", x.key, e.target.value)}
+                          className={inputCls}
+                        />
+                        <span className="text-slate-400">{localizeDigits(lang === "ar" ? x.label_ar : x.label, lang)}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
