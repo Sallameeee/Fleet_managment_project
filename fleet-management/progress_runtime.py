@@ -41,6 +41,7 @@ RANK = {"skipped": 1, "passed": 2, "visited": 3}
 SEEN_RING = 120  # recorded times (ms) of the last fixes used: ~10 min at the app's 5 s cadence
 _RANK = RANK
 MAX_RETRIES = 3
+CATCH_UP_GAP_S = 20.0   # a batch starting this long after the last fix used: look for stored fixes in between
 
 
 def available() -> bool:
@@ -156,6 +157,20 @@ def _stored_fixes(trip_id: str) -> list:
     clean = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
     # Stop arrival is a decision: only GOOD fixes drive it (medium / poor / stale
     # fixes are drawn on the map but never decide "arrived" or "passed").
+    return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_at": str(r["recorded_at"])}
+            for r in clean if gps_filter.usable(r, "arrival")]
+
+
+def _stored_between(trip_id: str, after: str, before) -> list:
+    """Stored CLEAN fixes recorded strictly between two moments (same shape as
+    _stored_fixes): what earlier requests saved but stop progress never used."""
+    import gps_filter
+    def z(t) -> str:   # UTC with Z: no '+' in the filter
+        return sp._parse(t if isinstance(t, str) else t.isoformat()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    rows = gps_filter.select_pings_tolerant(
+        lambda cols: supabase.table("location_pings").select(cols).eq("trip_id", trip_id)
+        .gt("recorded_at", z(after)).lt("recorded_at", z(before)).order("recorded_at", desc=False).limit(2000))
+    clean = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
     return [{"lat": r["lat"], "lng": r["lng"], "speed": r.get("speed"), "recorded_at": str(r["recorded_at"])}
             for r in clean if gps_filter.usable(r, "arrival")]
 
@@ -329,6 +344,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                 dupes = len(older) - len(late)
                 fixes_now = [f for f in fixes if f not in older]
                 rebuilt = None
+                caught = None
                 if late:
                     # Out-of-order delivery: replay the whole trip in RECORDED order
                     # (the batch is already stored), so late fixes count where they
@@ -344,6 +360,18 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                     _remember(state, all_fixes)
                     rebuilt = {"late_fixes": len(late), "replayed": len(all_fixes), "from": sp._iso(cut)}
                 else:
+                    # Catch up: fixes an earlier request STORED but whose stop
+                    # progress failed (the database dropped its update) are not
+                    # in this batch; without this they never count. Seen live on
+                    # 2026-12-10: 4 min of TR-1004 lost, its stop departure never
+                    # decided. Only looked up when there is a gap in time.
+                    if last is not None and fixes_now:
+                        first = min(sp._parse(f["recorded_at"]) for f in fixes_now)
+                        if (first - sp._parse(last["t"])).total_seconds() > CATCH_UP_GAP_S:
+                            missed = [f for f in _stored_between(trip["id"], last["t"], first) if _ms(f["recorded_at"]) not in seen]
+                            if missed:
+                                caught = {"fixes": len(missed), "from": missed[0]["recorded_at"], "to": missed[-1]["recorded_at"]}
+                                fixes_now = missed + fixes_now
                     for f in fixes_now:
                         state, ds = sp.step(state, stops, f, cfg, route)
                         decisions += ds
@@ -365,6 +393,10 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                     rows.append(trip_events.make(trip, "progress_fixes_ignored",
                                                  f"{dupes} fix(es) already used for stop progress arrived again (a re-sent batch) — not counted twice",
                                                  {"count": dupes, "duplicates": True}))
+                if caught:
+                    rows.append(trip_events.make(trip, "progress_caught_up",
+                                                 f"{caught['fixes']} stored fix(es) never used for stop progress (an earlier "
+                                                 f"update failed) were used now, in recorded order", caught))
                 if rebuilt:
                     rows.append(trip_events.make(trip, "progress_rebuilt",
                                                  f"{rebuilt['late_fixes']} late fix(es) arrived out of order: stop progress rebuilt "
