@@ -2632,6 +2632,7 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
         stops = []
         geometry = None
         route_cap = None
+        line_unread = False   # the route HAS a line we could not read (not: a route without a line)
         if route_id:
             stops = (
                 supabase.table("route_stops").select("id, name, lat, lng, dwell_minutes")
@@ -2639,11 +2640,17 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
             ).data
             try:
                 cols = "geometry" + (", speed_limit_kmh" if lifecycle.has_col("routes", "speed_limit_kmh") else "")
-                rr = supabase.table("routes").select(cols).eq("id", route_id).limit(1).execute().data
+                rr = retry_transient(lambda: supabase.table("routes").select(cols).eq("id", route_id).limit(1).execute().data)
                 geometry = gps_filter.route_line_coords(rr[0].get("geometry")) if rr else None
                 route_cap = rr[0].get("speed_limit_kmh") if rr else None
-            except Exception:
+            except Exception as exc:
+                # Not "this route has no line": measuring this batch against the
+                # stops instead raised a red off-route alert on a bus driving on
+                # its line (TR-1001, 2026-12-10, during dropped connections).
+                # Off-route waits for the next batch, whose window covers this one.
                 geometry = None
+                line_unread = True
+                log.warning("route line %s unreadable, off-route skipped this batch: %s", route_id, str(exc)[:160])
         rules = _load_active_rules(org_id)
         ordered = sorted(norm_pings, key=lambda x: x["recorded_dt"])
 
@@ -2660,7 +2667,8 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
             # No stops -> no geofence/short_stop. Speeding, off-route (against the
             # route line if there is one), long stops and offline gaps still run.
             _detect_incidents(trip, ordered, rules, settings, summary, geometry, route_cap)
-            _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
+            if not line_unread:
+                _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
             _detect_long_stop(trip, ordered, stops, settings, summary)
             return summary
 
@@ -2724,7 +2732,8 @@ def _process_pings(trip: dict, norm_pings: list, anchor: Optional[dict] = None) 
                     last_inside.pop(sid, None)
 
         _detect_incidents(trip, ordered, rules, settings, summary, geometry, route_cap)
-        _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
+        if not line_unread:
+            _detect_off_route(trip, ordered, rules, settings, stops, geometry, summary)
         _detect_long_stop(trip, ordered, stops, settings, summary)
     except Exception as exc:
         summary["error"] = f"detection skipped: {exc}"
