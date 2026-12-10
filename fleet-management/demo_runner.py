@@ -339,6 +339,15 @@ def launch(org_id: str, scenario: str, route_id: Optional[str] = None, *, by: st
     live = open_runs(org_id)
     if len(live) >= MAX_PER_ORG:
         raise LaunchError("full", f"{MAX_PER_ORG} demo trips are already running here. Stop one first.")
+    # the server drives at most MAX_ACTIVE at once (both organisations, the
+    # daily plan's next hour included); one more would wait and then show as a
+    # late start (seen live on 2026-12-10: a School detour "started 13 min late")
+    soon = _now() + timedelta(minutes=60)
+    busy = [r for r in (supabase.table("demo_runs").select("status, source, scheduled_start").in_("status", ["queued", "running"])
+                        .execute().data or [])
+            if r["status"] == "running" or r["source"] != "schedule" or _dt(r["scheduled_start"]) <= soon]
+    if len(busy) >= MAX_ACTIVE:
+        raise LaunchError("full", f"{MAX_ACTIVE} demo trips are already running on the server. Stop one first.")
     routes = {r["id"] for r in supabase.table("routes").select("id").eq("org_id", org_id).execute().data or []}
     metas = settings(org_id).get("routes") or {}
     if route_id and route_id not in routes:
