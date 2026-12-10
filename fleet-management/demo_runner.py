@@ -233,20 +233,8 @@ def _crew(org: dict, start: datetime, end: datetime, meta: dict) -> tuple:
     oid = org["id"]
     s_min, e_min = start.hour * 60 + start.minute, end.hour * 60 + end.minute
     busy_d, busy_v, busy_b = set(), set(), set()
-    rows = (supabase.table("assignments").select("id, driver_id, vehicle_id, bus_driver_id, start_time, end_time")
-            .eq("org_id", oid).eq("trip_date", start.date().isoformat()).execute().data) or []
-    # a crew whose trip of that window is already over is free again (a trip
-    # ends before its window does; the assignment stays for the history)
-    over = set()
-    ids = [a["id"] for a in rows]
-    if ids:
-        over |= {r["assignment_id"] for r in supabase.table("demo_runs").select("assignment_id, status").in_("assignment_id", ids)
-                 .execute().data or [] if r.get("status") in ("done", "stopped", "failed")}
-        over |= {t["assignment_id"] for t in supabase.table("trips").select("assignment_id, status").in_("assignment_id", ids)
-                 .execute().data or [] if t.get("status") in ("completed", "cancelled")}
-    for a in rows:
-        if a["id"] in over:
-            continue
+    for a in (supabase.table("assignments").select("driver_id, vehicle_id, bus_driver_id, start_time, end_time")
+              .eq("org_id", oid).eq("trip_date", start.date().isoformat()).execute().data) or []:
         a0, a1 = _hm(a.get("start_time")), _hm(a.get("end_time"))
         if a0 is None or a1 is None or (s_min < a1 and a0 < e_min):
             busy_d.add(a["driver_id"])
@@ -285,7 +273,32 @@ def _assign(org: dict, route_id: str, start: datetime, minutes: int, meta: dict)
     d, v, b = _crew(org, local, end, meta)
     body = A.AssignmentCreate(driver_id=d, route_id=route_id, vehicle_id=v, trip_date=local.date(), shift_label=_shift(org, meta),
                               start_time=time(local.hour, local.minute), end_time=time(end.hour, end.minute), bus_driver_id=b)
-    return A.create_assignment(body, current_user=_owner(org["id"]))
+    from fastapi import HTTPException
+    try:
+        return A.create_assignment(body, current_user=_owner(org["id"]))
+    except HTTPException as exc:
+        if exc.status_code == 409:   # the ordinary overlap rule: someone of this crew is taken then
+            raise LaunchError("no_crew", "Every demo driver or bus is busy at this time. Wait for a trip to end, or stop one.") from exc
+        raise
+
+
+def release_crew(assignment_id: Optional[str], at: Optional[datetime] = None) -> None:
+    """The trip is over: its assignment ends now (as the dispatcher's record
+    would say), so the crew can take the next demo trip at once instead of
+    waiting for the planned window's end (the overlap rule then holds)."""
+    if not assignment_id:
+        return
+    try:
+        a = supabase.table("assignments").select("id, org_id, start_time, end_time").eq("id", assignment_id).limit(1).execute().data
+        if not a or not demo_org(a[0]["org_id"]):
+            return
+        local = (at or _now()).astimezone(LOCAL_TZ) + timedelta(minutes=1)
+        a0, a1, now_m = _hm(a[0].get("start_time")), _hm(a[0].get("end_time")), local.hour * 60 + local.minute
+        if a0 is None or a1 is None or not (a0 < now_m < a1):
+            return
+        supabase.table("assignments").update({"end_time": time(local.hour, local.minute).isoformat()}).eq("id", assignment_id).execute()
+    except Exception as exc:  # noqa: BLE001
+        log.info("demo crew release %s: %s", assignment_id, str(exc)[:120])
 
 
 def _shift(org: dict, meta: dict) -> str:
@@ -481,6 +494,7 @@ def _drive(run: dict) -> None:
                     if row.get("stop_requested"):
                         phone.stop()
                         _finish(rid, "stopped", phone.progress(), trip_id=phone.trip_id)
+                        release_crew(run.get("assignment_id"))
                         _drop_assignment({**run, "trip_id": phone.trip_id})
                         return
                 if _time.time() > hard_end:
@@ -488,6 +502,7 @@ def _drive(run: dict) -> None:
                 _time.sleep(1.0)
             phone.drain()
         _finish(rid, "done", phone.progress(), trip_id=phone.trip_id)
+        release_crew(run.get("assignment_id"))
     except Exception as exc:  # noqa: BLE001
         log.warning("demo run %s failed: %s", rid, str(exc)[:200])
         try:
