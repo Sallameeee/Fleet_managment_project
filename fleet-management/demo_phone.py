@@ -12,18 +12,19 @@ lib/ping_buffer.dart), through the same public endpoints with the same payloads:
                          and at once when that state changes
   the app's own log      POST /trips/{id}/events
   attendance (School)    POST /trips/{id}/attendance
+  stop decisions         POST /trips/{id}/stop-visits from the app's own stop
+                         tracker (stop_progress, the rule the app mirrors 1:1),
+                         through an outbox that waits for the network
 
 When the plan takes the network away, fixes and heartbeats wait in the phone
 with their original times and go up together afterwards. When the app is closed
 nothing is recorded, and the first heartbeat after it carries Android's reason.
 
-It never writes to the database and never tells the server what happened on the
-road: stop visits, events and automatic endings come from the real engine.
-(The real app also posts its own stop decisions; this one leaves them out on
-purpose, so the server has to find every visit by itself.)
+It never writes to the database: alerts, schedule verdicts, silence causes and
+automatic endings come from the real engine, and the server checks the app's
+stop decisions against its own as it does for every phone.
 
-The clock and the HTTP client are passed in, so the same phone can replay an
-earlier day (demo history) as faithfully as it drives live.
+The clock and the HTTP client are passed in (tests drive it without a server).
 """
 
 from __future__ import annotations
