@@ -27,6 +27,8 @@ import Input from "@/components/Input";
 import Modal from "@/components/Modal";
 import AccountAccess from "@/components/AccountAccess";
 import CentersManager from "@/components/CentersManager";
+import RiderAppSettings from "@/components/RiderAppSettings";
+import { RIDER_SETTINGS_ON } from "@/lib/riderSettings";
 
 function toInput(s: string | null): string {
   return s ? s.slice(0, 5) : "";
@@ -42,7 +44,7 @@ function permsFor(role: StaffRole): Record<string, boolean> {
   return Object.fromEntries(MANAGER_PERMISSIONS.map((p) => [p, ROLE_DEFAULTS[role].includes(p)]));
 }
 
-type SettingsTab = "tracking" | "users" | "centers" | "school";
+type SettingsTab = "tracking" | "users" | "centers" | "school" | "riders";
 
 export default function ManagerSettingsPage() {
   const { t } = useT();
@@ -50,11 +52,14 @@ export default function ManagerSettingsPage() {
   const [tab, setTab] = useState<SettingsTab>("tracking");
 
   // School orgs get an extra "School" tab; University never sees it.
-  const tabs: SettingsTab[] = isSchool ? ["tracking", "users", "centers", "school"] : ["tracking", "users", "centers"];
+  // "Parents app" (School) / "Students app" (University): same tab key, each module's own wording and defaults.
+  const base: SettingsTab[] = isSchool ? ["tracking", "users", "centers", "school"] : ["tracking", "users", "centers"];
+  const tabs: SettingsTab[] = RIDER_SETTINGS_ON ? [...base, "riders"] : base;
   const tabLabel = (key: SettingsTab) =>
     key === "tracking" ? t("settings.tabTracking")
       : key === "users" ? t("settings.tabUsers")
       : key === "centers" ? t("settings.tabCenters")
+      : key === "riders" ? t(isSchool ? "settings.tabRiders.school" : "settings.tabRiders.uni")
       : t("settings.tabSchool");
 
   return (
@@ -78,7 +83,7 @@ export default function ManagerSettingsPage() {
         ))}
       </div>
 
-      {tab === "tracking" ? <div className="space-y-6"><TrackingTab /><AutoTripSection /></div> : tab === "users" ? <UsersTab /> : tab === "school" ? <SchoolTab /> : <CentersManager />}
+      {tab === "tracking" ? <div className="space-y-6"><TrackingTab /><AutoTripSection /></div> : tab === "users" ? <UsersTab /> : tab === "school" ? <SchoolTab /> : tab === "riders" ? <RiderAppSettings /> : <CentersManager />}
     </div>
   );
 }
