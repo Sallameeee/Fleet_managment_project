@@ -98,5 +98,6 @@ export const demoDict: Record<string, { en: string; ar: string }> = {
   "demo.e.demo_full": { en: "Too many demo trips are running. Stop one first.", ar: "رحلات العرض الجارية كثيرة. أوقف واحدة أولًا." },
   "demo.e.demo_detour": { en: "This route has no prepared detour. Pick another route.", ar: "لا يوجد طريق بديل مُعَد لهذا المسار. اختر مسارًا آخر." },
   "demo.e.demo_route": { en: "This route cannot be used for a demo trip.", ar: "لا يمكن استخدام هذا المسار لرحلة عرض." },
+  "demo.e.demo_db": { en: "The database did not answer just now. Try again in a minute.", ar: "لم تستجب قاعدة البيانات الآن. حاول مرة أخرى بعد دقيقة." },
   "demo.e.demo_off": { en: "The simulator is switched off on the server.", ar: "المحاكي متوقف على الخادم." },
 };

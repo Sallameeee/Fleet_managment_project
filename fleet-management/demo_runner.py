@@ -152,19 +152,41 @@ def _hm(v) -> Optional[int]:
         return None
 
 
+class LimitsUnread(Exception):
+    """The route's limit profile could not be read. Driving without it would mean
+    80 km/h through 40 and 60 zones (seen live on 2026-12-10: TR-1004 at 62 km/h
+    in a 40 street during a database outage), so the drive waits instead."""
+
+
 def limits_on(route_id: str, coords: list) -> list:
     """The road limits in force along the line, from the same stored profile the
-    speeding engine reads ([] until the profile is built)."""
+    speeding engine reads ([] only while the route has no profile yet)."""
+    import speed_limits as SL
+    import speed_profile
     try:
-        import speed_limits as SL
-        import speed_profile
-        row = speed_profile.get_profile(route_id)
-        if row and row.get("segments"):
-            cap = {"kmh": FLEET_CAP_KMH, "src": "default", "fleet": FLEET_CAP_KMH}
-            return SL.compose(row["segments"], SL.Line(coords).length, [], cap, grace=False)
+        row = retry_transient(lambda: speed_profile._db().table(speed_profile.TABLE)
+                              .select("route_id, status, segments").eq("route_id", route_id).limit(1).execute().data, tries=4)
     except Exception as exc:  # noqa: BLE001
-        log.warning("demo limits %s: %s", route_id, str(exc)[:120])
+        raise LimitsUnread(f"limit profile of {route_id}: {str(exc)[:120]}") from exc
+    row = row[0] if row else None
+    if row and row.get("segments"):
+        cap = {"kmh": FLEET_CAP_KMH, "src": "default", "fleet": FLEET_CAP_KMH}
+        return SL.compose(row["segments"], SL.Line(coords).length, [], cap, grace=False)
     return []
+
+
+def facts_patiently(route_id: str, wait_s: float = 180.0) -> dict:
+    """route_facts, waiting out a passing database outage (a plan is never made
+    from half-read facts)."""
+    until = _time.monotonic() + wait_s
+    while True:
+        try:
+            return route_facts(route_id)
+        except Exception as exc:  # noqa: BLE001
+            if not (isinstance(exc, LimitsUnread) or is_transient(exc)) or _time.monotonic() > until:
+                raise
+            log.info("demo facts %s: %s; trying again", route_id, str(exc)[:120])
+            _time.sleep(8.0)
 
 
 def route_facts(route_id: str) -> dict:
@@ -306,7 +328,12 @@ def launch(org_id: str, scenario: str, route_id: Optional[str] = None, *, by: st
     meta = metas.get(route_id) or {}
     if "detour" in demo_sim.SCENARIOS[scenario][0] and not meta.get("detour"):
         raise LaunchError("detour", "This route has no detour road prepared. Pick another route.")
-    facts = route_facts(route_id)
+    try:
+        facts = route_facts(route_id)
+    except Exception as exc:  # noqa: BLE001
+        if not (isinstance(exc, LimitsUnread) or is_transient(exc)):
+            raise
+        raise LaunchError("db", "The database did not answer just now. Try again in a minute.") from exc
     if len(facts["coords"]) < 2 or len(facts["stops"]) < 2:
         raise LaunchError("route", "This route has no line or stops to drive on.")
     late = demo_sim.SCENARIOS[scenario][1]
@@ -415,7 +442,7 @@ def _drive(run: dict) -> None:
             return _no_show(run)
         if not run.get("assignment_id"):
             raise RuntimeError("the run has no assignment")
-        facts = route_facts(run["route_id"])
+        facts = facts_patiently(run["route_id"])
         plan = run.get("plan")
         if not plan:
             meta = (settings(org["id"]).get("routes") or {}).get(run["route_id"]) or {}
