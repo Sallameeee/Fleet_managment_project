@@ -233,8 +233,20 @@ def _crew(org: dict, start: datetime, end: datetime, meta: dict) -> tuple:
     oid = org["id"]
     s_min, e_min = start.hour * 60 + start.minute, end.hour * 60 + end.minute
     busy_d, busy_v, busy_b = set(), set(), set()
-    for a in (supabase.table("assignments").select("driver_id, vehicle_id, bus_driver_id, start_time, end_time")
-              .eq("org_id", oid).eq("trip_date", start.date().isoformat()).execute().data) or []:
+    rows = (supabase.table("assignments").select("id, driver_id, vehicle_id, bus_driver_id, start_time, end_time")
+            .eq("org_id", oid).eq("trip_date", start.date().isoformat()).execute().data) or []
+    # a crew whose trip of that window is already over is free again (a trip
+    # ends before its window does; the assignment stays for the history)
+    over = set()
+    ids = [a["id"] for a in rows]
+    if ids:
+        over |= {r["assignment_id"] for r in supabase.table("demo_runs").select("assignment_id, status").in_("assignment_id", ids)
+                 .execute().data or [] if r.get("status") in ("done", "stopped", "failed")}
+        over |= {t["assignment_id"] for t in supabase.table("trips").select("assignment_id, status").in_("assignment_id", ids)
+                 .execute().data or [] if t.get("status") in ("completed", "cancelled")}
+    for a in rows:
+        if a["id"] in over:
+            continue
         a0, a1 = _hm(a.get("start_time")), _hm(a.get("end_time"))
         if a0 is None or a1 is None or (s_min < a1 and a0 < e_min):
             busy_d.add(a["driver_id"])
