@@ -213,6 +213,12 @@ app.include_router(_notify.router, dependencies=[Depends(require_feature("alerts
 app.include_router(_notify.public)
 app.include_router(_devices.router)
 
+# Riders app (parents in School, students in University): one ride object per
+# rider, visibility + privacy enforced here, language, notifications. RIDER_APP.
+from routers import rider as _rider  # noqa: E402
+
+app.include_router(_rider.router)
+
 
 @app.on_event("startup")
 def _start_alert_delivery() -> None:

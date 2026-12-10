@@ -531,6 +531,11 @@ def on_trip_ended(trip: dict, reason: str, *, at: Optional[datetime] = None, det
     if isinstance(detail, dict) and detail.get("cause"):
         params["cause"] = detail["cause"]
     log_event(trip, "trip_ended", occurred_at=at, lat=fx.get("lat"), lng=fx.get("lng"), params=params)
+    try:  # Riders app: a cancelled trip is told to its riders
+        import rider_notify
+        rider_notify.on_trip_ended(trip, reason)
+    except Exception:
+        pass
 
 
 def phone_cause_now(sig: dict, since: Optional[datetime]) -> tuple[Optional[str], dict]:

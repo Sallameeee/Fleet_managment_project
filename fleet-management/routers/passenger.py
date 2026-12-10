@@ -267,7 +267,47 @@ def _build_track(org_id: str, subject: dict, effective_route_id, effective_stop,
             result["eta"] = eta_runtime.for_stop({"id": tr["id"], "status": "active"}, dst["id"])
         except Exception:
             result["eta"] = None
+    _apply_rider_privacy(org_id, result, stops, bool(tr and tr.get("status") == "active"))
     return result
+
+
+def _apply_rider_privacy(org_id: str, result: dict, stops: list, trip_active: bool) -> None:
+    """The riders-app privacy rules (rider_logic), enforced for EVERY client —
+    also an old APK that still reads this endpoint. Off with RIDER_PRIVACY=0.
+
+      * the bus is on the map only while its trip is running (never a parked
+        bus's last place, never a depot or a driver's home);
+      * names and phone numbers as the organisation's rider settings allow;
+      * the plate number is not sent; School hides other families' stops."""
+    try:
+        import rider_logic as rl
+        import rider_runtime as rt
+        if not rt.privacy_on():
+            return
+        st, mod = rt.settings(org_id), rt.module(org_id)
+        if not trip_active:
+            result["position"], result["online"], result["live_state"] = None, False, "offline"
+        sup, drv = result.get("supervisor"), result.get("bus_driver")
+        if mod == rl.SCHOOL:
+            if sup:
+                result["supervisor"] = {"name": sup.get("name"), "phone": sup.get("phone") if st["show_supervisor_phone"] else None}
+            if drv:
+                result["bus_driver"] = ({"name": rl.first_name(drv.get("name")), "phone": drv.get("phone") if st["show_driver_phone"] else None}
+                                        if st["show_driver_name"] else None)
+        else:
+            for key, person in (("supervisor", sup), ("bus_driver", drv)):
+                if person:
+                    result[key] = ({"name": rl.first_name(person.get("name")), "phone": person.get("phone") if st["show_driver_phone"] else None}
+                                   if st["show_driver_name"] else None)
+        if result.get("bus"):
+            result["bus"] = {"bus_number": result["bus"].get("bus_number"), "plate_number": None}
+        if result.get("route") and not st["show_other_stops"]:
+            mine = (result.get("drop_off_stop") or {}).get("id")
+            shown, _hidden = rl.stops_view(stops or [], mine, False)
+            result["route"]["stops"] = [{"id": x["id"], "name": x["name"], "lat": x["lat"], "lng": x["lng"],
+                                         "stop_order": x["stop_order"]} for x in shown]
+    except Exception:
+        return
 
 
 def _trip_events_today(org_id: str, route_id, driver_id) -> Optional[dict]:
@@ -416,6 +456,18 @@ def _rider_notice(org_id: str, route_id) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+def _rider_safe_name(org_id: str, name):
+    """Riders see the driver's first name only (rider settings; RIDER_PRIVACY)."""
+    try:
+        import rider_logic as rl
+        import rider_runtime as rt
+        if not rt.privacy_on():
+            return name
+        return rl.first_name(name) if rt.settings(org_id)["show_driver_name"] else None
+    except Exception:
+        return name
+
+
 @router.get("/live")
 def passenger_live(current_user: dict = Depends(require_role("passenger"))):
     """Live positions of the drivers currently assigned to (running an active
@@ -476,7 +528,7 @@ def passenger_live(current_user: dict = Depends(require_role("passenger"))):
         out.append(
             {
                 "driver_id": did,
-                "name": names.get(did),
+                "name": _rider_safe_name(org_id, names.get(did)),
                 "vehicle_bus_number": buses.get(t.get("vehicle_id")),
                 "position": position,
                 "online": online,

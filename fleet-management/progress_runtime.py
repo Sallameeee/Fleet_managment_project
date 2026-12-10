@@ -378,6 +378,9 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                 # Task 3: arrival / departure vs the trip's schedule + "running late".
                 import schedule
                 schedule.on_progress(trip, state, stops, decisions, summ, eta, route)
+                # Riders app: approaching / at my stop / running late (never raises, deduped).
+                import rider_notify
+                rider_notify.on_progress(trip, stops, decisions, eta)
                 return summ
         trip_events.emit(trip, "progress_conflict", "stop progress not updated: concurrent updates kept winning",
                          {"fixes": len(fixes)})

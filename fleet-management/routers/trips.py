@@ -675,6 +675,12 @@ def start_trip(
     # School only, best-effort: tell each parent whose child is on this bus today
     # that "<child>'s bus has started" (deduped per trip+parent).
     notify.trip_started(trip)
+    # Riders app (both modules): "the bus has set off" in the rider's inbox + push.
+    try:
+        import rider_notify
+        rider_notify.on_trip_started(trip)
+    except Exception:
+        pass
     # Trip-lifecycle log point (shared): TRIP STARTED — marker patched in by the first accepted fix.
     lifecycle.on_trip_started(trip, start_mode=start_mode)
     if start_mode == "auto":
@@ -2145,6 +2151,11 @@ def record_attendance(
         row = supabase.table("attendance").upsert(payload, on_conflict="trip_id,student_id").execute().data[0]
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not record attendance: {exc}")
+    try:  # Riders app: tell the parent (after a short settle, so a corrected mis-tap says the final mark)
+        import rider_notify
+        rider_notify.on_attendance(trip, body.student_id)
+    except Exception:
+        pass
     return {
         "student_id": body.student_id,
         "boarded": row["boarded"],

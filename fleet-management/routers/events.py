@@ -496,6 +496,11 @@ def notify_riders(event_id: str, body: NotifyIn, current_user: dict = Depends(AC
         recipients = len(supabase.table("passengers").select("id").eq("org_id", org_id).eq("route_id", ev["route_id"])
                          .execute().data or [])
         channel = "riders_app"
+    try:  # Riders app: the same message in each rider's inbox (+ push when configured)
+        import rider_notify
+        rider_notify.office_notice(org_id, ev["route_id"], ev.get("trip_id"), event_id, len(done), en, ar)
+    except Exception:
+        pass
     act = _log_action(org_id, ev, "riders_notified", current_user, None,
                       {"channel": channel, "recipients": recipients, "message_en": en, "message_ar": ar})
     return {"channel": channel, "recipients": recipients, "message_en": en, "message_ar": ar, "action": act}
