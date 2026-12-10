@@ -373,7 +373,9 @@ def _visit_events(trip: dict, sched: dict, stop: dict, v: dict, win: dict, *, fi
     dep = _parse(v.get("departure_time"))
     # nobody saw it leave (location / the app was off there): the arrival
     # counts, the departure is not judged
-    unseen = bool(v.get("departure_unseen")) and status == "visited"
+    unseen = bool(v.get("departure_unseen")) and status in ("visited", "passed")
+    if unseen and status == "passed":
+        return   # it went by while nobody saw: neither early nor late can be told
     if unseen:
         dep = None
     name = stop.get("name") or e.get("name") or f"#{stop.get('stop_order')}"
@@ -664,7 +666,7 @@ def on_progress(trip: dict, state: dict, stops: list, decisions: list, summ: Opt
         by_id = {s["id"]: s for s in stops}
         final: dict = {}
         import progress_runtime as pr
-        unseen = {d.get("stop_id") for d in decisions if pr.departure_unseen(d)}
+        unseen = {d.get("stop_id") for d in decisions if pr.departure_unseen(d) or pr.pass_unseen(trip["id"], d)}
         for d in decisions:
             if d.get("type") == "visit" and d.get("stop_id") in by_id:
                 final[d["stop_id"]] = {**final.get(d["stop_id"], {}), **{k: x for k, x in d.items() if x is not None}}

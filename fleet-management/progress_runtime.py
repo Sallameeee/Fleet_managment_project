@@ -191,6 +191,29 @@ def departure_unseen(d: dict) -> bool:
         return False
 
 
+def pass_unseen(trip_id: str, d: dict) -> bool:
+    """A stop_passed decision made across a hole in the data: between the bus's
+    closest approach and the fix that decided "passed" there is a gap of more
+    than 90 s with no stored fix (location / the app was off near the stop).
+    Nobody saw whether it stopped (seen live on 2026-12-10: demo TR-1017,
+    "did not stop at الحي الأول" as location went off on the way in)."""
+    if d.get("type") != "stop_passed":
+        return False
+    p = d.get("payload") or {}
+    try:
+        a, b = sp._parse(p.get("closest_at") or d["at"]), sp._parse(d["at"])
+    except Exception:  # noqa: BLE001
+        return False
+    if (b - a).total_seconds() <= UNSEEN_DEPARTURE_S:
+        return False
+    try:
+        between = _stored_between(trip_id, a, b + timedelta(seconds=1))
+    except Exception:  # noqa: BLE001 — unread: not unseen (the ordinary rule)
+        return False
+    times = [a] + [sp._parse(f["recorded_at"]) for f in between] + [b]
+    return any((y - x).total_seconds() > UNSEEN_DEPARTURE_S for x, y in zip(times, times[1:]))
+
+
 def _ms(t) -> int:
     return int(sp._parse(t).timestamp() * 1000)
 
@@ -306,7 +329,7 @@ def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
                                    {"stop_id": s["id"], "stop_order": s.get("stop_order"), "dwell_s": dwell,
                                     "required_s": req_min * 60, "stand_s": p.get("stand_s"), "how": p.get("how")}):
                         out["short_stop"] += 1
-            elif d["type"] == "stop_passed" and missed_on and req_min > 0:
+            elif d["type"] == "stop_passed" and missed_on and req_min > 0 and not pass_unseen(trip["id"], d):
                 top = p.get("max_speed_mps")
                 top_kmh = float(top) * 3.6 if top is not None else None
                 en, ar = stop_missed_messages(name, req_min, top_kmh)
