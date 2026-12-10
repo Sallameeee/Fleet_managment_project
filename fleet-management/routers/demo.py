@@ -91,7 +91,7 @@ def overview(actor: dict = Depends(demo_actor)):
         if ids("vehicle_id"):
             names.update({v["id"]: v["bus_number"] for v in supabase.table("vehicles").select("id, bus_number").in_("id", ids("vehicle_id")).execute().data or []})
         if ids("trip_id"):
-            names.update({t["id"]: t.get("trip_number") for t in supabase.table("trips").select("id, trip_number").in_("id", ids("trip_id")).execute().data or []})
+            names.update({t["id"]: f"TR-{t['trip_no']}" if t.get("trip_no") else None for t in supabase.table("trips").select("id, trip_no").in_("id", ids("trip_id")).execute().data or []})
         out.append({
             "id": o["id"], "name": o["name"], "slug": o["slug"], "module": o.get("module") or "university",
             "schedule_enabled": bool(st.get("schedule_enabled")),
