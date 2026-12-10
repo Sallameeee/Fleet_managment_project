@@ -3,3 +3,6 @@ qa/__pycache__/
 
 # Local production credentials (never commit)
 .secrets/
+
+# Demo logins with passwords (local only, never commit)
+docs/*.local.md
