@@ -371,12 +371,19 @@ def _visit_events(trip: dict, sched: dict, stop: dict, v: dict, win: dict, *, fi
     status = v.get("status")
     arr = _parse(v.get("arrival_time"))
     dep = _parse(v.get("departure_time"))
+    # nobody saw it leave (location / the app was off there): the arrival
+    # counts, the departure is not judged
+    unseen = bool(v.get("departure_unseen")) and status == "visited"
+    if unseen:
+        dep = None
     name = stop.get("name") or e.get("name") or f"#{stop.get('stop_order')}"
     base_m = {"stop_id": stop["id"], "stop_order": stop.get("stop_order"), "stop_name": name, "planned_at": _iso(planned),
               "basis": sched.get("basis"), "early_min": win["early_min"], "late_min": win["late_min"]}
     if status not in ("visited", "passed") or arr is None:
         return
     if first:
+        if unseen:
+            return
         if status == "visited" and dep is None and (rec or {}).get("decided_at"):
             # "arrived near" the start (the pin is off the bay where the bus
             # waits): it left when the stop was closed and the next one began
@@ -403,6 +410,8 @@ def _visit_events(trip: dict, sched: dict, stop: dict, v: dict, win: dict, *, fi
             ee.instant(trip, "stop_arrival", at=arr, key=f"stop_arrival:{trip['id']}:{stop['id']}",
                        lat=stop.get("lat"), lng=stop.get("lng"), value=delta / 60.0, messages=(en, ar), metrics=m,
                        start=arr, end=dep or arr)
+    if unseen:
+        return
     left = dep if status == "visited" else arr
     if left is not None and (planned - left).total_seconds() >= EARLY_EVENT_S and "stop_departure" in win.get("on", {"stop_departure"}):
         early = (planned - left).total_seconds()
@@ -654,9 +663,13 @@ def on_progress(trip: dict, state: dict, stops: list, decisions: list, summ: Opt
         win = {**win, "on": on}
         by_id = {s["id"]: s for s in stops}
         final: dict = {}
+        import progress_runtime as pr
+        unseen = {d.get("stop_id") for d in decisions if pr.departure_unseen(d)}
         for d in decisions:
             if d.get("type") == "visit" and d.get("stop_id") in by_id:
                 final[d["stop_id"]] = {**final.get(d["stop_id"], {}), **{k: x for k, x in d.items() if x is not None}}
+        for sid in unseen & set(final):
+            final[sid]["departure_unseen"] = True
         for sid, v in final.items():
             try:
                 _visit_events(trip, sched, by_id[sid], v, win, first=sid == stops[0]["id"],

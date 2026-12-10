@@ -41,7 +41,8 @@ RANK = {"skipped": 1, "passed": 2, "visited": 3}
 SEEN_RING = 120  # recorded times (ms) of the last fixes used: ~10 min at the app's 5 s cadence
 _RANK = RANK
 MAX_RETRIES = 3
-CATCH_UP_GAP_S = 20.0   # a batch starting this long after the last fix used: look for stored fixes in between
+CATCH_UP_GAP_S = 20.0
+UNSEEN_DEPARTURE_S = 90.0   # the stop was closed by a fix this long after the last one inside it   # a batch starting this long after the last fix used: look for stored fixes in between
 
 
 def available() -> bool:
@@ -175,6 +176,21 @@ def _stored_between(trip_id: str, after: str, before) -> list:
             for r in clean if gps_filter.usable(r, "arrival")]
 
 
+def departure_unseen(d: dict) -> bool:
+    """A stop_departed decision whose departure nobody saw: the last fix inside
+    the stop and the fix that closed it are more than 90 s apart (location or
+    the app was off while the bus stood there). The bus may have stood much
+    longer, so "short stop" / "left early" cannot be judged from it (seen live
+    on 2026-12-10: demo TR-1011, "stopped 0.3 min" as location went off)."""
+    if d.get("type") != "stop_departed":
+        return False
+    dep = (d.get("payload") or {}).get("departure")
+    try:
+        return dep is not None and (sp._parse(d["at"]) - sp._parse(dep)).total_seconds() > UNSEEN_DEPARTURE_S
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _ms(t) -> int:
     return int(sp._parse(t).timestamp() * 1000)
 
@@ -281,7 +297,7 @@ def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
             req_min = float(s.get("dwell_minutes") or 0)
             p = d.get("payload") or {}
             name = s.get("name") or f"stop {s.get('stop_order')}"
-            if d["type"] == "stop_departed" and short_on and req_min > 0:
+            if d["type"] == "stop_departed" and short_on and req_min > 0 and not departure_unseen(d):
                 dwell = p.get("dwell_s")
                 if dwell is not None and float(dwell) < req_min * 60:
                     en = f"Stopped {float(dwell) / 60.0:.1f} min at {name}, required {int(req_min) if req_min == int(req_min) else req_min} min"
