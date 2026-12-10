@@ -421,6 +421,16 @@ def _next_scheduled(sched: dict, stops: list, k: int):
     return None, None
 
 
+PAST_STOP_M = 250.0   # this far beyond a stop along the line, the bus is past it
+
+
+def _past_on_route(state: dict, route: Optional[dict], target: dict) -> bool:
+    rm = state.get("rm") or {}
+    rs = (route or {}).get("stops") or {} if (route or {}).get("ok") else {}
+    b = (rs.get(target["id"]) or {}).get("along")
+    return bool(rm.get("on")) and rm.get("prog") is not None and b is not None and float(rm["prog"]) > b + PAST_STOP_M
+
+
 _last_sample: dict = {}
 ETA_HORIZON_S = 30 * 60   # closer than this to the stop, the live ETA is the better judge
 
@@ -506,6 +516,12 @@ def _running_late(trip: dict, sched: dict, state: dict, stops: list, win: dict, 
     if target is None:  # every scheduled stop is behind the bus: the warning is over
         for r in ongoing:
             _end_running_late(trip, r, t)
+        return
+    if _past_on_route(state, route, target):
+        # the bus is already beyond this stop along the line (tracking came back
+        # after a gap): stop progress decides the stop first; judging lateness
+        # against it now would say "20 min late" about a stop left behind
+        # (seen live on 2026-12-10, demo TR-1008 after 22 min of location off)
         return
     late_s, expected, source = estimate_late(sched, state, stops, target, planned, t, eta, route)
     late_min = late_s / 60.0
