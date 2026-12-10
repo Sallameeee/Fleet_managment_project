@@ -222,7 +222,10 @@ export default function OrganizationsPage() {
                 className="cursor-pointer hover:bg-ink-900/40"
               >
                 <td className="px-4 py-3">
-                  <div className="font-medium text-white">{o.name}</div>
+                  <div className="font-medium text-white">
+                    {o.name}
+                    {o.is_demo && <span title={t("demo.badgeHelp")} className="ms-2 rounded border border-amber-500/50 px-1.5 py-px text-[11px] font-medium text-amber-200">{t("demo.badge")}</span>}
+                  </div>
                   <div className="text-xs text-slate-500">{o.slug}</div>
                 </td>
                 <td className="px-4 py-3"><StatusBadge status={o.status} /></td>

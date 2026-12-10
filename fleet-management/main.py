@@ -228,3 +228,17 @@ def _start_alert_delivery() -> None:
     import alert_delivery
 
     alert_delivery.start()
+
+# Demo organisations (demo_runner.py): virtual phones that drive real trips
+# through the ordinary endpoints, for demos and live end-to-end proof. Refuses
+# every organisation without is_demo. Off with DEMO_SIMULATOR=0.
+from routers import demo as _demo  # noqa: E402
+
+app.include_router(_demo.router)
+
+
+@app.on_event("startup")
+def _start_demo_runner() -> None:
+    import demo_runner
+
+    demo_runner.start()

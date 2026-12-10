@@ -97,6 +97,8 @@ export interface ManagerProfile {
   org_name?: string | null;
   org_logo_url?: string | null;
   org_phone?: string | null;
+  // A demo organisation (simulated buses): badge + the Demo page.
+  is_demo?: boolean;
 }
 
 interface LoginResponse {

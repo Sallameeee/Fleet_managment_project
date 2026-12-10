@@ -1,6 +1,7 @@
 // The manager menu (one definition shared by the layout and the redirects of
 // retired pages).
 
+import { DEMO_ON } from "@/lib/demo";
 import { canAccess, type ManagerProfile } from "@/lib/manager";
 
 // Each nav item: href, translation key, required permission(s), and — for
@@ -13,7 +14,7 @@ import { canAccess, type ManagerProfile } from "@/lib/manager";
 // fleet itself, the riders, and the settings. Old pages that were merged keep
 // working by redirect: Overview → the first page here, History → Trips,
 // Logs → Alerts; the trip decision log lives inside each trip (Logs tab).
-export type NavDef = { href: string; key: string; perm?: string; anyPerm?: string[]; group: string; schoolOnly?: boolean; feature?: string; features?: string[] };
+export type NavDef = { href: string; key: string; perm?: string; anyPerm?: string[]; group: string; schoolOnly?: boolean; demoOnly?: boolean; feature?: string; features?: string[] };
 export const TRIPS_ON = process.env.NEXT_PUBLIC_TRIPS !== "0";
 
 export const MANAGER_NAV: NavDef[] = [
@@ -46,6 +47,8 @@ export const MANAGER_NAV: NavDef[] = [
   { href: "/manager/notifications", key: "nav.notifications", anyPerm: ["manage_trips", "view_tracking"], group: "nav.grpSettings", feature: "alerts" },
   { href: "/manager/logs/settings", key: "nav.alertSettings", perm: "manage_settings", group: "nav.grpSettings", feature: "alerts" },
   { href: "/manager/settings", key: "nav.settings", perm: "manage_settings", group: "nav.grpSettings" },
+  // Demo organisations only (simulated buses)
+  ...(DEMO_ON ? [{ href: "/manager/demo", key: "nav.demo", perm: "manage_trips", group: "nav.grpDemo", demoOnly: true }] : []),
 ];
 
 /** The first menu page this profile may open — where /manager and retired pages land. */
@@ -58,6 +61,7 @@ export function firstManagerPage(p: ManagerProfile): string {
       (!n.perm || canAccess(p, n.perm)) &&
       (!n.anyPerm || n.anyPerm.some((x) => canAccess(p, x))) &&
       (!n.schoolOnly || school) &&
+      (!n.demoOnly || !!p.is_demo) &&
       on(n.feature) &&
       (!n.features || n.features.some((f) => on(f))),
   );

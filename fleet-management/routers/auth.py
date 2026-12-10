@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import demo_runner
 import branding
 import features as feature_flags
 from auth import get_current_user, require_super_admin
@@ -196,6 +197,8 @@ def me(current_user: dict = Depends(get_current_user)):
         **_id_details(current_user),
         # Branding: org display name, logo URL (or null) and transport-office phone.
         **branding.org_branding(_oid),
+        # A demo organisation (simulated buses): the dashboard says so and shows Demo.
+        "is_demo": bool(_oid and _oid in demo_runner.org_ids()),
     }
 
 

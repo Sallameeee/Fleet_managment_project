@@ -23,6 +23,7 @@ from pydantic import BaseModel
 import eta_learn as el
 import eta_metrics as em
 from auth import require_permission, require_super_admin
+import demo_runner
 from database import supabase
 
 router = APIRouter(prefix="/eta", tags=["eta"])
@@ -59,10 +60,16 @@ def accuracy_overview(days: int = Query(56, ge=7, le=180), org_id: Optional[str]
     now = datetime.now(timezone.utc)
     recs = _records(now - timedelta(days=days), org_id)
     orgs = {o["id"]: o for o in (supabase.table("organizations").select("id, name, module, slug").execute().data or [])}
+    # Simulated trips say nothing about how good the arrival times are: demo
+    # organisations appear only when one is asked for by id.
+    demo = set() if org_id else demo_runner.org_ids()
+    recs = [r for r in recs if r.get("org_id") not in demo]
     routes = {r["id"]: r for r in (supabase.table("routes").select("id, name, org_id").execute().data or [])}
     models = {m["route_id"]: m for m in (supabase.table("eta_models").select("route_id, org_id, trips_learned, samples, computed_at")
                                          .execute().data or [])} if _has("eta_models") else {}
     logs = _all(supabase.table("eta_trip_log").select("trip_id, org_id, route_id, eligible, reasons, learned_at")) if _has("eta_trip_log") else []
+    models = {k: m for k, m in models.items() if m.get("org_id") not in demo}
+    logs = [x for x in logs if x.get("org_id") not in demo]
     stop_names = {}
     if routes:
         for s in _all(supabase.table("route_stops").select("id, name, stop_order, route_id")):

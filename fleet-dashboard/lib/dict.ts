@@ -12,6 +12,7 @@ import { tripsDict } from "./tripsDict";
 import { alertsDict } from "./alertsDict";
 import { notifyDict } from "./notifyDict";
 import { riderDict } from "./riderDict";
+import { demoDict } from "./demoDict";
 
 export type Lang = "en" | "ar";
 
@@ -1449,4 +1450,6 @@ export const dict: Record<string, { en: string; ar: string }> = {
   ...notifyDict,
   // Riders app settings tab: Parents app (School) / Students app (University) (lib/riderDict.ts)
   ...riderDict,
+  // Demo organisations: control page + badge (lib/demoDict.ts)
+  ...demoDict,
 };

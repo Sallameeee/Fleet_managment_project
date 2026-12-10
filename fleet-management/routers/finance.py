@@ -30,6 +30,7 @@ def finance_summary(_admin: dict = Depends(require_super_admin)):
     orgs = (
         supabase.table("organizations")
         .select("id, name, status, monthly_fee, subscription_expiry")
+        .eq("is_demo", False)  # demo organisations are not customers (migration 067)
         .order("name", desc=False)
         .execute()
     ).data

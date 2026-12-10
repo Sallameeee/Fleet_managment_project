@@ -230,7 +230,7 @@ def list_organizations(_admin: dict = Depends(require_super_admin)):
         supabase.table("organizations")
         .select(
             "id, name, slug, status, plan, module, max_devices, monthly_fee, "
-            "subscription_expiry, created_at"
+            "subscription_expiry, created_at, is_demo"
         )
         .order("created_at", desc=True)
         .execute()

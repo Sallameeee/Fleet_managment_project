@@ -12,6 +12,7 @@ import {
   SessionError,
   type SuperAdmin,
 } from "@/lib/api";
+import { DEMO_ON } from "@/lib/demo";
 import { useT } from "@/lib/i18n";
 import Sidebar, { type NavItem } from "@/components/Sidebar";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -28,6 +29,7 @@ const ADMIN_NAV: { href: string; key: string; perm: string }[] = [
   { href: "/dashboard/app-releases", key: "nav.appReleases", perm: "manage_app_releases" },
   // Every platform admin may read it (the API checks super admin only).
   { href: "/dashboard/eta-accuracy", key: "nav.etaAccuracy", perm: "" },
+  ...(DEMO_ON ? [{ href: "/dashboard/demo", key: "nav.demo", perm: "" }] : []),
 ];
 
 export default function DashboardLayout({

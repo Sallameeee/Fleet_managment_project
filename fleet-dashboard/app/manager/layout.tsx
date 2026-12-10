@@ -25,6 +25,7 @@ import UrgentPulse from "@/components/UrgentPulse";
 import PushOptIn from "@/components/PushOptIn";
 import ReauthModal, { SessionStrip } from "@/components/ReauthModal";
 import TripSearch from "@/components/trips/TripSearch";
+import { DEMO_ON } from "@/lib/demo";
 import { MANAGER_NAV, TRIPS_ON } from "@/lib/managerNav";
 
 export default function ManagerLayout({ children }: { children: React.ReactNode }) {
@@ -185,6 +186,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
       (!n.perm || canAccess(profile, n.perm)) &&
       (!n.anyPerm || n.anyPerm.some((x) => canAccess(profile, x))) &&
       (!n.schoolOnly || isSchool) &&
+      (!n.demoOnly || !!profile.is_demo) &&
       featureOn(n.feature) &&
       (!n.features || n.features.some((f) => featureOn(f))),
   ).map((n) => ({
@@ -271,6 +273,11 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
           </button>
           <div className="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {DEMO_ON && profile.is_demo && (
+              <span title={t("demo.badgeHelp")} className="me-auto rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-200">
+                {t("demo.badge")}
+              </span>
+            )}
             {/* School-only: manager notification bell, next to the language toggle. */}
             {isSchool && <NotificationBell />}
             {/* Both modules: urgent (red) events + the Alerts badge count. */}

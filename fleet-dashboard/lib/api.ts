@@ -164,6 +164,7 @@ export interface Organization {
   monthly_fee: number;
   subscription_expiry: string | null;
   created_at: string;
+  is_demo?: boolean; // simulated buses; never counted in finance or platform totals
   counts?: OrgCounts;
 }
 

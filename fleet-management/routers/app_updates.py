@@ -38,6 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 import apk_inspect
+import demo_runner
 import readiness_logic
 import releases_logic as rl
 from auth import get_current_user, require_permission, require_role, require_super_permission
@@ -310,6 +311,7 @@ def list_releases(_a: dict = Depends(_admin)):
         ready = supabase.table("device_readiness").select(
             "driver_id, org_id, checked_at, app_version, app_build, phone_model, manufacturer, android_version, ready"
         ).execute().data
+        ready = [d for d in ready if d.get("org_id") not in demo_runner.org_ids()]  # virtual phones are not installs
     except Exception:  # noqa: BLE001
         ready = []
     events: list = []

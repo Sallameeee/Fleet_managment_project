@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from auth import require_super_admin, require_super_permission
+import demo_runner
 from database import supabase
 import live_status
 
@@ -42,6 +43,8 @@ def all_vehicles(_admin: dict = Depends(require_super_admin)):
         .order("created_at", desc=True)
         .execute()
     ).data
+    demo = demo_runner.org_ids()  # simulated fleets are not part of the platform's numbers
+    vehicles = [v for v in vehicles if v.get("org_id") not in demo]
 
     # Org names (one query).
     org_ids = list({v["org_id"] for v in vehicles if v.get("org_id")})
@@ -85,6 +88,8 @@ def all_drivers(_admin: dict = Depends(require_super_admin)):
         .order("created_at", desc=True)
         .execute()
     ).data
+    demo = demo_runner.org_ids()
+    drivers = [d for d in drivers if d.get("org_id") not in demo]
 
     # Org names (one query).
     org_ids = list({d["org_id"] for d in drivers if d.get("org_id")})
