@@ -34,7 +34,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 import demo_sim
-from database import supabase
+from database import is_transient, retry_transient, supabase
 
 log = logging.getLogger("demo")
 
@@ -379,7 +379,7 @@ def _finish(run_id: str, status: str, progress: dict, error: Optional[str] = Non
     upd = {"status": status, "progress": progress, "ended_at": _now().isoformat(), "plan": None, "lease_until": None, "error": error}
     if trip_id:
         upd["trip_id"] = trip_id
-    supabase.table("demo_runs").update(upd).eq("id", run_id).execute()
+    retry_transient(lambda: supabase.table("demo_runs").update(upd).eq("id", run_id).execute())
 
 
 def base_url() -> str:
@@ -420,7 +420,7 @@ def _drive(run: dict) -> None:
         if not plan:
             meta = (settings(org["id"]).get("routes") or {}).get(run["route_id"]) or {}
             plan = build_plan(facts, run["scenario"], int((run.get("params") or {}).get("seed") or 1), meta)
-            if _save(rid, {"plan": plan, "started_at": run.get("started_at") or _now().isoformat()}) is None:
+            if retry_transient(lambda: _save(rid, {"plan": plan, "started_at": run.get("started_at") or _now().isoformat()})) is None:
                 return
         with httpx.Client(base_url=base_url(), timeout=30.0, headers={"User-Agent": "fleet-demo-phone/1.0"}) as http:
             phone = make_phone(run, org, plan, facts, http=http)
@@ -430,7 +430,12 @@ def _drive(run: dict) -> None:
                 phone.tick()
                 if _time.monotonic() - saved >= SAVE_EVERY_S:
                     saved = _time.monotonic()
-                    row = _save(rid, {"progress": phone.progress(), "trip_id": phone.trip_id})
+                    try:
+                        row = _save(rid, {"progress": phone.progress(), "trip_id": phone.trip_id})
+                    except Exception as exc:  # noqa: BLE001 — a dropped connection: the phone drives on, saved next time
+                        if not is_transient(exc):
+                            raise
+                        row = {}
                     if row is None:
                         log.info("demo run %s moved to another worker", rid)
                         return

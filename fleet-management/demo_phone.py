@@ -470,12 +470,18 @@ class VirtualPhone:
         wait = 95 if self.end_mode == "driver" else 780      # 'auto': the server closes it; 13 min is the safety net
         if rel < end + wait or self.buf:
             return
-        self._finish_stops(rel)
-        self.retry_at = -1e9
-        self._send(rel)
-        if self.ended:
+        if rel < self.retry_at:
             return
-        r = self._call("POST", f"/trips/{self.trip_id}/end", {"ended_at": iso(self.t0 + rel)})
+        self._finish_stops(rel)
+        self._send(rel)
+        if self.ended or self.visits or self.buf:
+            return
+        try:
+            r = self._call("POST", f"/trips/{self.trip_id}/end", {"ended_at": iso(self.t0 + rel)})
+        except Exception as exc:  # noqa: BLE001 — no network: the driver presses End again a little later
+            self.stats["last_error"] = f"end: {str(exc)[:120]}"
+            self.retry_at = rel + 15
+            return
         if r.status_code < 500:
             self.ended = True
             self.end_reason = self.end_reason or ("driver" if self.end_mode == "driver" else "driver_after_wait")

@@ -25,6 +25,7 @@ trip's own org (organizations.log_settings.stop_progress.arrive_radius_m).
 from __future__ import annotations
 
 import logging
+import time as _time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -32,7 +33,7 @@ import route_runtime
 import stop_progress as sp
 import trip_events
 import trip_lifecycle as lifecycle
-from database import supabase
+from database import is_transient, retry_transient, supabase
 
 log = logging.getLogger("progress_runtime")
 
@@ -317,37 +318,48 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                  for a in accepted if gps_filter.usable(a, "arrival")]
         if not fixes:
             return None
-        for _ in range(MAX_RETRIES):
-            state, version = _load_state(trip["id"])
-            decisions: list = []
-            last = state.get("last_fix")
-            seen = set(state.get("seen") or [])
-            older = [f for f in fixes if last is not None and sp._parse(f["recorded_at"]) <= sp._parse(last["t"])]
-            late = [f for f in older if _ms(f["recorded_at"]) not in seen]  # new data, recorded earlier
-            dupes = len(older) - len(late)
-            fixes_now = [f for f in fixes if f not in older]
-            rebuilt = None
-            if late:
-                # Out-of-order delivery: replay the whole trip in RECORDED order
-                # (the batch is already stored), so late fixes count where they
-                # belong instead of being ignored.
-                cut = min(sp._parse(f["recorded_at"]) for f in late)
-                all_fixes = _stored_fixes(trip["id"])
-                state = sp.new_state()
-                every: list = []
-                for f in all_fixes:
-                    state, ds = sp.step(state, stops, f, cfg, route)
-                    every += ds
-                decisions = [d for d in every if d["type"] == "visit" or (d.get("at") and sp._parse(d["at"]) >= cut)]
-                _remember(state, all_fixes)
-                rebuilt = {"late_fixes": len(late), "replayed": len(all_fixes), "from": sp._iso(cut)}
-            else:
-                for f in fixes_now:
-                    state, ds = sp.step(state, stops, f, cfg, route)
-                    decisions += ds
-                _remember(state, fixes_now)
-            if _save_state(trip["id"], state, version):
-                _apply_visits(trip, [d for d in decisions if d["type"] == "visit"])
+        for attempt in range(MAX_RETRIES):
+            try:
+                state, version = _load_state(trip["id"])
+                decisions: list = []
+                last = state.get("last_fix")
+                seen = set(state.get("seen") or [])
+                older = [f for f in fixes if last is not None and sp._parse(f["recorded_at"]) <= sp._parse(last["t"])]
+                late = [f for f in older if _ms(f["recorded_at"]) not in seen]  # new data, recorded earlier
+                dupes = len(older) - len(late)
+                fixes_now = [f for f in fixes if f not in older]
+                rebuilt = None
+                if late:
+                    # Out-of-order delivery: replay the whole trip in RECORDED order
+                    # (the batch is already stored), so late fixes count where they
+                    # belong instead of being ignored.
+                    cut = min(sp._parse(f["recorded_at"]) for f in late)
+                    all_fixes = _stored_fixes(trip["id"])
+                    state = sp.new_state()
+                    every: list = []
+                    for f in all_fixes:
+                        state, ds = sp.step(state, stops, f, cfg, route)
+                        every += ds
+                    decisions = [d for d in every if d["type"] == "visit" or (d.get("at") and sp._parse(d["at"]) >= cut)]
+                    _remember(state, all_fixes)
+                    rebuilt = {"late_fixes": len(late), "replayed": len(all_fixes), "from": sp._iso(cut)}
+                else:
+                    for f in fixes_now:
+                        state, ds = sp.step(state, stops, f, cfg, route)
+                        decisions += ds
+                    _remember(state, fixes_now)
+                saved = _save_state(trip["id"], state, version)
+            except Exception as exc:
+                # Nothing is saved yet: a dropped connection must not lose these
+                # fixes (the next batch would not bring them again). Try again.
+                if not is_transient(exc) or attempt == MAX_RETRIES - 1:
+                    raise
+                _time.sleep(0.3 * (attempt + 1))
+                continue
+            if saved:
+                # Saved: these decisions exist nowhere else now, so their writes
+                # retry a dropped connection (upserts and keyed events: idempotent).
+                retry_transient(lambda: _apply_visits(trip, [d for d in decisions if d["type"] == "visit"]))
                 rows = _events(trip, [d for d in decisions if d["type"] != "fix_out_of_order"], cfg)
                 if dupes and not rebuilt:
                     rows.append(trip_events.make(trip, "progress_fixes_ignored",
@@ -358,7 +370,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                                                  f"{rebuilt['late_fixes']} late fix(es) arrived out of order: stop progress rebuilt "
                                                  f"from {rebuilt['replayed']} stored fixes in recorded order", rebuilt))
                 trip_events.write(rows)
-                stop_alerts(trip, decisions, stops)
+                retry_transient(lambda: stop_alerts(trip, decisions, stops))
                 for d in decisions:
                     if d["type"] == "route_wrong_way":
                         try:
@@ -377,7 +389,7 @@ def apply_fixes(trip: dict, accepted: list) -> Optional[dict]:
                     log.warning("eta update %s failed: %s", trip.get("id"), str(exc)[:200])
                 # Task 3: arrival / departure vs the trip's schedule + "running late".
                 import schedule
-                schedule.on_progress(trip, state, stops, decisions, summ, eta, route)
+                retry_transient(lambda: schedule.on_progress(trip, state, stops, decisions, summ, eta, route))
                 # Riders app: approaching / at my stop / running late (never raises, deduped).
                 import rider_notify
                 rider_notify.on_progress(trip, stops, decisions, eta)

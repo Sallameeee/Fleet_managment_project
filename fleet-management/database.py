@@ -8,8 +8,10 @@ Loads credentials from .env and exposes a single, shared Supabase client
 
 import os
 
+import httpx
 from dotenv import load_dotenv
 from supabase import Client, create_client
+from supabase.lib.client_options import SyncClientOptions
 
 # Load variables from the local .env file into the environment.
 load_dotenv()
@@ -34,7 +36,24 @@ for suffix in ("/rest/v1", "/rest"):
 
 # Shared client, created once at import time, using the service-role key.
 # The service key bypasses Row Level Security — keep it server-side only.
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+#
+# Transport: a pool of HTTP/1.1 connections, not the library's default single
+# HTTP/2 connection. Every thread of this process (request workers, the 30 s
+# sweeper, delivery, ETA, the demo phones) shares this client; on one HTTP/2
+# connection their streams interleave, and when Supabase's edge drops or resets
+# that connection every request in flight fails at once ("Server disconnected",
+# h2 "Invalid input StreamInputs.SEND_HEADERS in state 5"), seen on 2026-12-10
+# with six buses driving at the same time. A pool gives each request its own
+# connection, so one reset costs at most one request. SUPABASE_HTTP2=1 restores
+# the old transport.
+_HTTP2 = os.getenv("SUPABASE_HTTP2", "0").strip().lower() in ("1", "true", "on", "yes")
+_options = None if _HTTP2 else SyncClientOptions(httpx_client=httpx.Client(
+    http2=False,
+    timeout=httpx.Timeout(120.0, connect=10.0),
+    follow_redirects=True,
+    limits=httpx.Limits(max_connections=64, max_keepalive_connections=24, keepalive_expiry=30.0),
+))
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY, options=_options) if _options else create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 
 # Transient transport failures between this API and Supabase, seen under
