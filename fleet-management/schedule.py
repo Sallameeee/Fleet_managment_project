@@ -51,7 +51,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 import trip_lifecycle as lc
-from database import supabase
+from database import retry_transient, supabase
 
 log = logging.getLogger("schedule")
 
@@ -235,57 +235,75 @@ def validate_window(body: dict) -> dict:
 _cache: dict = {}
 
 
+class _Unread(Exception):
+    """A read the schedule depends on failed (not "missing": failed). A schedule
+    built without it would be frozen wrong (2026-12-10, demo TR-1006: the
+    assignment read failed, the trip was timed from the route's afternoon start
+    and "arrived 76 min early" in red), so nothing is built or stored then."""
+
+
+def _read(what: str, fn):
+    try:
+        return retry_transient(fn)
+    except Exception as exc:
+        raise _Unread(f"{what}: {str(exc)[:120]}") from exc
+
+
 def _route_row(route_id: Optional[str]) -> dict:
     if not route_id:
         return {}
-    try:
-        rows = supabase.table("routes").select("id, start_time, updated_at").eq("id", route_id).limit(1).execute().data
-        return rows[0] if rows else {}
-    except Exception:
-        return {}
+    rows = _read("route", lambda: supabase.table("routes").select("id, start_time, updated_at").eq("id", route_id).limit(1).execute().data)
+    return rows[0] if rows else {}
 
 
 def _assignment(aid: Optional[str]) -> Optional[dict]:
     if not aid:
         return None
-    try:
-        rows = supabase.table("assignments").select("id, trip_date, start_time").eq("id", aid).limit(1).execute().data
-        return rows[0] if rows else None
-    except Exception:
-        return None
+    rows = _read("assignment", lambda: supabase.table("assignments").select("id, trip_date, start_time").eq("id", aid).limit(1).execute().data)
+    return rows[0] if rows else None
 
 
 def _stops(route_id: Optional[str]) -> list:
     if not route_id:
         return []
-    try:
-        return (supabase.table("route_stops").select("id, stop_order, name, lat, lng, dwell_minutes, arrival_time")
-                .eq("route_id", route_id).order("stop_order", desc=False).execute().data) or []
-    except Exception:
-        return []
+    return _read("stops", lambda: (supabase.table("route_stops").select("id, stop_order, name, lat, lng, dwell_minutes, arrival_time")
+                                   .eq("route_id", route_id).order("stop_order", desc=False).execute().data)) or []
 
 
 def for_trip(trip: dict, stops: Optional[list] = None, *, store: bool = True) -> Optional[dict]:
     """The trip's frozen schedule (built + stored the first time). Stops added to
     the route later are timed from the current template with the same base.
-    None when switched off or the route has no times at all."""
+    None when switched off or the route has no times at all, and for this call
+    only when a read it depends on failed (the next call tries again)."""
     if not enabled() or not trip or not trip.get("id"):
         return None
+    try:
+        return _for_trip(trip, stops, store=store)
+    except _Unread as exc:
+        log.warning("schedule %s not built this time: %s", trip["id"], exc)
+        hit = _cache.get(trip["id"])
+        return hit[1] if hit and has_times(hit[1]) else None
+
+
+def _for_trip(trip: dict, stops: Optional[list], *, store: bool) -> Optional[dict]:
     tid = trip["id"]
     hit = _cache.get(tid)
     if hit and _time.monotonic() - hit[0] < CACHE_S and (stops is None or all(s["id"] in hit[1]["stops"] for s in stops)):
         return hit[1] if has_times(hit[1]) else None
     stored = None
     if available():
-        try:
-            rows = supabase.table("trips").select("schedule, started_at, assignment_id, route_id").eq("id", tid).limit(1).execute().data
-            if rows:
-                stored = rows[0].get("schedule")
-                trip = {**rows[0], **{k: v for k, v in trip.items() if v is not None}}
-        except Exception:
-            stored = None
-    full = _stops(trip.get("route_id"))
+        rows = _read("trip", lambda: supabase.table("trips").select("schedule, started_at, assignment_id, route_id")
+                     .eq("id", tid).limit(1).execute().data)
+        if rows:
+            stored = rows[0].get("schedule")
+            trip = {**rows[0], **{k: v for k, v in trip.items() if v is not None}}
     sched = stored if isinstance(stored, dict) and stored.get("v") == VERSION else None
+    try:
+        full = _stops(trip.get("route_id"))
+    except _Unread:
+        if sched is None:
+            raise
+        return sched if has_times(sched) else None   # the frozen schedule stands; added stops wait
     changed = False
     if sched is None:
         sched = build(_parse(trip.get("started_at")), _route_row(trip.get("route_id")), full, _assignment(trip.get("assignment_id")))

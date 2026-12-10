@@ -289,17 +289,14 @@ def demo_settings(mod, c, oid, rids, crew):
     metas = {}
     for i, r in enumerate(x for x in ROUTES if x["module"] == mod):
         eff = demo_runner.limits_on(rids[r["key"]], r["coords"])
-        path = demo_sim.Path(r["coords"])
-        lim = demo_sim._limits(path, eff, 80.0)
         st = [p["ch"] for p in r["points"] if p["kind"] == "stop"]
-        a, b = demo_sim._fast_stretch(path, lim, st, None, 2600.0)
-        part = lim[int(a // 10): int(b // 10)]
-        fast = sum(1 for x in part if x >= 70) * 10 >= 1500
+        f = demo_runner.route_facts(rids[r["key"]])
+        fast = demo_sim.has_fast_road(f["coords"], f["stops"], eff, 80.0)
         # morning and afternoon of one line share a crew, as in real life
         n = {"u1": 0, "u2": 1, "u3": 2, "s1": 0, "s2": 1, "s3": 2}[r["key"][:2]]
         metas[rids[r["key"]]] = {"key": r["key"], "rank": c["rank"].index(r["key"]) + 1, "direction": r["direction"], "stops": len(st), "detour": r["detour"], "fast_road": fast,
                                  "crew": {"driver_id": drivers[n], "vehicle_id": buses[n], **({"bus_driver_id": bd[n]} if bd else {})}}
-        say("  ", r["key"], "fast" if fast else "-", round(a), round(b), "limits", sorted(set(part)))
+        say("  ", r["key"], "fast road" if fast else "no fast road")
     supabase.table("demo_settings").upsert({"org_id": oid, "routes": metas, "retention": demo_runner.DEFAULT_RETENTION}, on_conflict="org_id").execute()
 
 

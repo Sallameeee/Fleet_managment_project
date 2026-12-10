@@ -530,6 +530,7 @@ def _loop() -> None:
                     plan_days()
                 if _time.monotonic() - last_prune > 6 * 3600:
                     last_prune = _time.monotonic()
+                    refresh_fast_roads()
                     prune()
             _status.update(last_tick=_now().isoformat(), error=None)
         except Exception as exc:  # noqa: BLE001 — never let the loop die
@@ -630,6 +631,33 @@ def set_schedule(org_id: str, on: bool, by: str = "") -> None:
         # gone for good, so switching the schedule on again plans the day again
         if supabase.table("demo_runs").delete().eq("id", r["id"]).eq("status", "queued").execute().data:
             _drop_assignment(r)
+
+
+def refresh_fast_roads() -> int:
+    """Which routes have a road fast enough for the serious speeding scenarios,
+    from the limits in force now (a route's limit profile can change after it
+    was drawn: refreshed, or finished after an Overpass outage)."""
+    changed = 0
+    for org in orgs(True):
+        st = settings(org["id"])
+        metas = st.get("routes") or {}
+        dirty = False
+        for rid, meta in metas.items():
+            try:
+                f = route_facts(rid)
+                if not f["eff"]:
+                    continue
+                fast = demo_sim.has_fast_road(f["coords"], f["stops"], f["eff"], f["cap"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("demo fast road %s: %s", rid, str(exc)[:120])
+                continue
+            if bool(meta.get("fast_road")) != fast:
+                meta["fast_road"] = fast
+                dirty = True
+                changed += 1
+        if dirty:
+            supabase.table("demo_settings").update({"routes": metas}).eq("org_id", org["id"]).execute()
+    return changed
 
 
 # ── retention (demo organisations only) ─────────────────────────────────────

@@ -376,19 +376,38 @@ def _fast_stretch(path: Path, limits: list, stop_s: list, hint: Optional[list], 
         if a is not None and b is not None and b - a > 600:
             return a, min(b, a + want_m)
     marks = [0.0] + [s for s in stop_s if s is not None] + [path.line.length]
-    best = None
-    for a, b in zip(marks, marks[1:]):
-        a, b = a + 250.0, b - 300.0
-        if b - a < 700:
-            continue
-        seg = limits[int(a // GRID_M): int(b // GRID_M)]
-        w = max(1, int(min(want_m, b - a) // GRID_M))
-        for i in range(0, max(1, len(seg) - w), 10):
-            part = seg[i:i + w]
-            score = sum(part) / len(part) + min(w * GRID_M, want_m) / 500.0
-            if best is None or score > best[0]:
-                best = (score, a + i * GRID_M, a + i * GRID_M + w * GRID_M)
+
+    def best_window(min_kmh: float, want_m: float):
+        best = None
+        for a, b in zip(marks, marks[1:]):
+            a, b = a + 250.0, b - 300.0
+            if b - a < 700:
+                continue
+            seg = limits[int(a // GRID_M): int(b // GRID_M)]
+            w = max(1, int(min(want_m, b - a) // GRID_M))
+            for i in range(0, max(1, len(seg) - w), 10):
+                part = seg[i:i + w]
+                if not part or min(part) < min_kmh:
+                    continue
+                score = sum(part) / len(part) + min(w * GRID_M, want_m) / 500.0
+                if best is None or score > best[0]:
+                    best = (score, a + i * GRID_M, a + i * GRID_M + w * GRID_M)
+        return best
+    # a road at 70 km/h or more all along, shorter if it must be; any road only if there is none
+    best = (best_window(70.0, want_m) or best_window(70.0, want_m * 0.7) or best_window(70.0, max(900.0, want_m * 0.45))
+            or best_window(0.0, want_m))
     return (best[1], best[2]) if best else (path.line.length * 0.4, path.line.length * 0.5)
+
+
+def has_fast_road(coords: list, stops: list, eff: list, cap_kmh: float = 80.0) -> bool:
+    """A stretch of at least 900 m between two stops where the road allows
+    70 km/h or more all along: only there is serious speeding believable."""
+    path = Path(coords)
+    limits = _limits(path, eff, cap_kmh)
+    stop_s = [path.from_route(c) for c in place_stops(coords, stops)]
+    a, b = _fast_stretch(path, limits, stop_s, None, 900.0)
+    part = limits[int(a // GRID_M): int(b // GRID_M)]
+    return bool(part) and min(part) >= 70.0
 
 
 def _phone_windows(inc: list, rnd, visits: list, end_s: float, start_rel: float) -> list:
