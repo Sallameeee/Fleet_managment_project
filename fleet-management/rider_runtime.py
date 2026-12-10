@@ -384,9 +384,14 @@ def ride(org_id: str, subject: dict, route_id: Optional[str], stop_name: Optiona
     live = route_live(org_id, route_id)
     my = find_stop(stops, stop_name)
     shown, hidden = rl.stops_view(stops, (my or {}).get("id"), bool(st.get("show_other_stops")))
-    out["route"] = {"id": route.get("id"), "name": route.get("name"), "color": route.get("color"), "version": static["version"],
+    # The phone keeps a shape by version. What a rider may see depends on their
+    # own stop and on the organisation's setting, so both are part of the
+    # version: change either and the phone is sent the new, filtered list.
+    view = "%s|%d" % ((my or {}).get("id"), 1 if st.get("show_other_stops") else 0)
+    version = static["version"] + "-" + hashlib.sha1(view.encode()).hexdigest()[:6]
+    out["route"] = {"id": route.get("id"), "name": route.get("name"), "color": route.get("color"), "version": version,
                     "stops_hidden": hidden, "stops_total": len(stops)}
-    if not have or static["version"] not in have:
+    if not have or version not in have:
         out["route"]["geometry"] = route.get("geometry")
         out["route"]["stops"] = shown
     if my:
