@@ -9,6 +9,7 @@ import { tripHref } from "@/lib/trips";
 import { useT } from "@/lib/i18n";
 import { localizeDigits } from "@/lib/time";
 import { playNotificationSound } from "@/lib/notificationSound";
+import { pushOnHere } from "@/lib/push";
 
 const POLL_MS = 15000;
 const SHOW_MS = 2 * 60 * 1000;
@@ -19,7 +20,9 @@ const SHOW_MS = 2 * 60 * 1000;
  *   * reports the attention count (yellow + red, unread) for the Alerts badge;
  *   * a RED event notified since the last poll appears as a card that stays
  *     until dismissed (2 min max), and rings the existing chime once — unless
- *     the backend says the org's manager bell already rings for it (`chime`).
+ *     the backend says the org's manager bell already rings for it (`chime`),
+ *     or this tab is hidden on a device whose system notification rang;
+ *   * a push received by this browser's service worker polls at once.
  * The first poll is a silent baseline: what was already there never rings.
  */
 export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => void }) {
@@ -40,7 +43,11 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
     if (!fresh.length) return;
     fresh.forEach((x) => seen.current.add(x.id));
     setCards((cs) => [...fresh.map((x) => ({ ...x, shownAt: Date.now() })), ...cs].slice(0, 3));
-    if (p.chime && fresh.some((x) => x.sound)) playNotificationSound();
+    // Never twice for one alert: a hidden tab on a device with notifications on
+    // stays silent (the system notification rang); in front, the service
+    // worker showed nothing and this chime is the one ring.
+    const pushedHere = document.visibilityState === "hidden" && pushOnHere();
+    if (p.chime && !pushedHere && fresh.some((x) => x.sound)) playNotificationSound();
   }, [onUnread]);
 
   useEffect(() => {
@@ -48,9 +55,15 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
     const id = setInterval(poll, POLL_MS);
     const onChange = () => poll();
     window.addEventListener("fleet:alerts-changed", onChange);
+    // A push reached this browser: show its card now, not at the next poll.
+    const onSw = (e: MessageEvent) => {
+      if (e.data?.type === "fleet-push") poll();
+    };
+    navigator.serviceWorker?.addEventListener("message", onSw);
     return () => {
       clearInterval(id);
       window.removeEventListener("fleet:alerts-changed", onChange);
+      navigator.serviceWorker?.removeEventListener("message", onSw);
     };
   }, [poll]);
 

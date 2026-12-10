@@ -30,6 +30,8 @@ import {
 import ReplayMap, { type MapPin, type MapStop } from "@/components/trips/ReplayMap";
 import SpeedChart from "@/components/trips/SpeedChart";
 import { fmtDur, fmtNum, dot, countAr } from "@/components/trips/ui";
+import DeliveryList from "@/components/notify/DeliveryList";
+import { markSeen } from "@/lib/push";
 import { fill, useNow, lastedS, worstText, limitText, SEV_HEX, SevChip, LivePill, alertsWord, driversWord, schoolT } from "./util";
 
 const SILENCE = ["connection_lost", "gps_lost", "offline"];
@@ -96,6 +98,10 @@ export default function AlertDetail({
     setFeedbackSent(false);
     setCursor(ms(a.peak_at) ?? ms(a.started_at));
     loadCtx();
+    // opening an urgent alert acknowledges it: stops the email safety net and the escalation
+    if (canAct && a.severity === "red") markSeen(a.id).then((r) => {
+        if (r?.ok) loadCtx();
+      });
     if (a.trip_id && !["trip_not_started"].includes(a.type)) getTrack(a.trip_id, 9000).then(setTrack).catch(() => setTrack(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [a.id]);
@@ -540,6 +546,16 @@ export default function AlertDetail({
           </section>
         </div>
 
+        {/* who was notified */}
+        <section>
+          <SectionTitle>{t("nt.who.title")}</SectionTitle>
+          {!ctx ? (
+            <p className="text-sm text-slate-500">{t("common.loading")}</p>
+          ) : (
+            <WhoWasNotified d={ctx.delivery ?? null} severity={a.severity} t={t} lang={lang} canSettings={canSettings} />
+          )}
+        </section>
+
         {/* what was done */}
         <section>
           <SectionTitle>{t("al.a.done")}</SectionTitle>
@@ -616,6 +632,42 @@ export default function AlertDetail({
             <span aria-hidden>{lang === "ar" ? "←" : "→"}</span>
           </Link>
         </div>
+      )}
+    </div>
+  );
+}
+
+function WhoWasNotified({
+  d,
+  severity,
+  t,
+  lang,
+  canSettings,
+}: {
+  d: import("@/lib/push").EventDelivery | null;
+  severity: string;
+  t: (k: string) => string;
+  lang: string;
+  canSettings: boolean;
+}) {
+  const rows = d?.rows ?? [];
+  const when = (iso: string) => fmtDateTime(iso, lang, { alwaysDate: true });
+  let empty: string | null = null;
+  if (!rows.length) empty = severity === "green" ? t("nt.who.green") : severity === "yellow" ? t("nt.who.yellow") : d?.planned_at ? t("nt.who.none") : t("nt.who.old");
+  return (
+    <div className="space-y-2 text-sm">
+      {d?.acked_at && (
+        <p className="text-emerald-300">
+          {localizeDigits(fill(t("nt.who.acked"), { name: d.acked_by_name ?? "—", t: when(d.acked_at) }), lang)}
+          {d.acked_via && t(`nt.who.via.${d.acked_via}`) !== `nt.who.via.${d.acked_via}` && <span className="text-slate-400"> {t(`nt.who.via.${d.acked_via}`)}</span>}
+        </p>
+      )}
+      {d?.escalated_at && <p className="text-amber-300">{localizeDigits(fill(t("nt.who.escalated"), { t: when(d.escalated_at) }), lang)}</p>}
+      {empty ? <p className="text-slate-500">{empty}</p> : <DeliveryList rows={rows} showKind />}
+      {canSettings && (
+        <Link href="/manager/notifications" className="inline-block text-xs text-slate-400 underline-offset-2 hover:text-white hover:underline">
+          {t("nt.who.settings")}
+        </Link>
       )}
     </div>
   );

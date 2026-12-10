@@ -22,6 +22,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import NotificationBell from "@/components/NotificationBell";
 import UrgentPulse from "@/components/UrgentPulse";
+import PushOptIn from "@/components/PushOptIn";
 import ReauthModal, { SessionStrip } from "@/components/ReauthModal";
 import TripSearch from "@/components/trips/TripSearch";
 import { MANAGER_NAV, TRIPS_ON } from "@/lib/managerNav";
@@ -295,6 +296,8 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
           </div>
         </header>
         <main className="flex-1 p-4 md:p-6 print:p-0">
+          {/* Urgent alerts on this device, with the dashboard closed (alert delivery). */}
+          {featureOn("alerts") && (canAccess(profile, "manage_trips") || canAccess(profile, "view_tracking")) && !impersonation && <PushOptIn />}
           <ModuleProvider module={module}>{children}</ModuleProvider>
         </main>
       </div>

@@ -114,6 +114,8 @@ export interface AlertContext {
     first: string | null;
   };
   actions: AlertAction[];
+  /** Who was told about it, how and when (alert delivery). null on an older backend. */
+  delivery?: import("./push").EventDelivery | null;
   cause: null | {
     code: string;
     basis: string | null;

@@ -202,3 +202,23 @@ def _start_route_guidance() -> None:
     import route_guidance
 
     route_guidance.start_maintenance()
+
+
+# Alert delivery (study item 4): push to browsers / installed dashboard / phones,
+# email safety net, yellow summaries, quiet hours, caps, escalation, receipts.
+from routers import devices as _devices  # noqa: E402
+from routers import notify as _notify  # noqa: E402
+
+app.include_router(_notify.router, dependencies=[Depends(require_feature("alerts"))])
+app.include_router(_notify.public)
+app.include_router(_devices.router)
+
+
+@app.on_event("startup")
+def _start_alert_delivery() -> None:
+    """The delivery worker (alert_delivery.py): plans each newly notified red
+    alert once, sends and retries, escalates, sends the summaries. Off with
+    ALERT_DELIVERY=0 or LIFECYCLE_SWEEP=0; needs migration 065."""
+    import alert_delivery
+
+    alert_delivery.start()

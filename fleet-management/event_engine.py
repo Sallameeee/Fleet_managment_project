@@ -48,6 +48,9 @@ Notification policy (EVENT_POLICY_ENABLED, ON unless set to 0)
   green   recorded only (stored as read)
   An upgrade (green -> yellow -> red) of an ongoing event updates the SAME row
   and makes it unread again; reaching red notifies once.
+  Delivery beyond the open dashboard (push to browsers and phones, email, the
+  yellow summary, quiet hours, caps, escalation) is alert_delivery.py: it reads
+  what this module stamped (notified_at / notify_sound) and is woken here.
 
 Pure parts (rules, evaluate, levels) need no database, so the replay and the
 historical conversion judge exactly like production.
@@ -742,6 +745,17 @@ def _notify(ev: dict, now: datetime) -> dict:
     return fields
 
 
+def _delivery_wake() -> None:
+    """A red event was just notified: the delivery worker (alert_delivery.py)
+    sends it to people's browsers / phones / email right away instead of at
+    its next pass. Never raises (the ping path must not care)."""
+    try:
+        import alert_delivery
+        alert_delivery.wake()
+    except Exception:
+        pass
+
+
 # ── the upsert ──────────────────────────────────────────────────────────────
 _TS_FIELDS = ("started_at", "ended_at", "last_seen_at", "peak_at")
 
@@ -865,6 +879,7 @@ def record(trip: dict, type_: str, *, start: datetime, end: Optional[datetime] =
                 upd = _notify(stored, now)
                 _update(stored["id"], upd)
                 stored.update(upd)
+                _delivery_wake()
             return stored
         # update: one row, the others folded into it
         existing.sort(key=lambda r: (_dt(r.get("created_at")) or now, str(r.get("id"))))
@@ -907,6 +922,8 @@ def record(trip: dict, type_: str, *, start: datetime, end: Optional[datetime] =
             return primary
         _update(primary["id"], upd)
         primary.update(upd)
+        if upd.get("notified_at") and RANK[sev] > RANK[prev]:
+            _delivery_wake()
         return primary
     except Exception as exc:
         log.warning("event %s/%s failed: %s", (trip or {}).get("id"), type_, str(exc)[:200])

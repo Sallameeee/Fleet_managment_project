@@ -1,0 +1,22 @@
+{
+  "name": "Fleet Dashboard",
+  "short_name": "Fleet",
+  "description": "Live buses, trips and urgent alerts — لوحة الأسطول: الحافلات والرحلات والتنبيهات العاجلة",
+  "id": "/manager",
+  "start_url": "/manager/alerts",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0f1a",
+  "theme_color": "#0a0f1a",
+  "dir": "auto",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Alerts — التنبيهات", "url": "/manager/alerts", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Notifications — الإشعارات", "url": "/manager/notifications", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

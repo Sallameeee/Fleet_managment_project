@@ -351,6 +351,12 @@ def _resolve(org_id: str, ev: dict, resolution: str, user: dict, note: Optional[
     supabase.table(event_engine.TABLE).update(fields).eq("id", ev["id"]).eq("org_id", org_id).execute()
     _log_action(org_id, ev, "reopened" if resolution == "reopen" else resolution, user, note,
                 {"was": ev.get("resolution")})
+    if resolution != "reopen":  # handled = acknowledged: no email safety net, no escalation
+        try:
+            import alert_delivery as ad
+            ad.ack(org_id, ev["id"], user=user, via="resolved")
+        except Exception:
+            pass
     return fields
 
 
@@ -510,6 +516,12 @@ def event_context(event_id: str, current_user: dict = Depends(READ)):
         except Exception as exc:
             log.warning("context %s %s failed: %s", k, event_id, str(exc)[:160])
     out["actions"] = ai.actions(event_id)
+    try:  # who was told about it, how and when (alert_delivery, migration 065)
+        import alert_delivery as ad
+        out["delivery"] = ad.for_event(org_id, event_id) if ad.available() else None
+    except Exception as exc:
+        log.warning("context delivery %s failed: %s", event_id, str(exc)[:160])
+        out["delivery"] = None
     m = ev.get("metrics") or {}
     if m.get("cause"):
         import silence

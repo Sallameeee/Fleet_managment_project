@@ -43,6 +43,7 @@ export const MANAGER_NAV: NavDef[] = [
   { href: "/manager/profile-requests", key: "nav.profileRequests", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true, feature: "profile_requests" },
   { href: "/manager/parent-reports", key: "nav.parentReports", perm: "manage_passengers", group: "nav.grpRiders", feature: "reports" },
   // Settings
+  { href: "/manager/notifications", key: "nav.notifications", anyPerm: ["manage_trips", "view_tracking"], group: "nav.grpSettings", feature: "alerts" },
   { href: "/manager/logs/settings", key: "nav.alertSettings", perm: "manage_settings", group: "nav.grpSettings", feature: "alerts" },
   { href: "/manager/settings", key: "nav.settings", perm: "manage_settings", group: "nav.grpSettings" },
 ];

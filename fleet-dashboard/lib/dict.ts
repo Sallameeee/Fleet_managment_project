@@ -10,6 +10,7 @@
 
 import { tripsDict } from "./tripsDict";
 import { alertsDict } from "./alertsDict";
+import { notifyDict } from "./notifyDict";
 
 export type Lang = "en" | "ar";
 
@@ -1443,4 +1444,6 @@ export const dict: Record<string, { en: string; ar: string }> = {
   ...tripsDict,
   // Alerts page, Task 5 (lib/alertsDict.ts)
   ...alertsDict,
+  // Alert delivery: opt-in, Notifications page, who was notified (lib/notifyDict.ts)
+  ...notifyDict,
 };
