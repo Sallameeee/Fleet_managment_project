@@ -52,8 +52,8 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
     return (
       <div className="flex items-start justify-between gap-4 px-4 py-3">
         <div>
-          <div className="font-medium text-white">{label}</div>
-          <p className="mt-0.5 text-xs text-slate-500">{help}</p>
+          <div className="font-medium text-fg">{label}</div>
+          <p className="mt-0.5 text-xs text-muted">{help}</p>
         </div>
         <button
           type="button"
@@ -64,7 +64,7 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
           onClick={() => toggle(k)}
           className={
             "relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 " +
-            (on ? "bg-brand" : "bg-ink-700")
+            (on ? "bg-accent-solid" : "bg-line-strong")
           }
         >
           <span className={"inline-block h-5 w-5 rounded-full bg-white shadow transition-transform " + (on ? "translate-x-[22px] rtl:-translate-x-[22px]" : "translate-x-0.5 rtl:-translate-x-0.5")} />
@@ -76,22 +76,22 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
   return (
     <section className="mt-8 space-y-3">
       <div>
-        <h2 className="text-lg font-semibold text-white">{t("speed.title")}</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-400">{t("speed.intro")}</p>
+        <h2 className="t-sec">{t("speed.title")}</h2>
+        <p className="mt-1 max-w-3xl text-sm text-muted">{t("speed.intro")}</p>
       </div>
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+      {error && <div className="note note-bad">{error}</div>}
       {data && !data.engine.enabled && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">{t("speed.engineOff")}</div>
+        <div className="note note-warn">{t("speed.engineOff")}</div>
       )}
       {data && (
         <>
-          <div className="divide-y divide-ink-800 rounded-xl border border-ink-800">
+          <div className="divide-y divide-line border-y border-line">
             <div className="flex items-start justify-between gap-4 px-4 py-3">
               <div>
-                <div className="font-medium text-white">{t("speed.fleetMax")}</div>
-                <p className="mt-0.5 text-xs text-slate-500">{data.fleet.enabled ? t("speed.fleetMaxHelp") : t("speed.fleetOff")}</p>
+                <div className="font-medium text-fg">{t("speed.fleetMax")}</div>
+                <p className="mt-0.5 text-xs text-muted">{data.fleet.enabled ? t("speed.fleetMaxHelp") : t("speed.fleetOff")}</p>
               </div>
-              <div className="shrink-0 text-lg font-semibold text-white">
+              <div className="shrink-0 t-sec">
                 {data.fleet.enabled && fleet != null ? L(`${Math.round(fleet)} ${t("speed.kmh")}`) : "—"}
               </div>
             </div>
@@ -101,39 +101,39 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
           </div>
 
           <div className="grid gap-3 lg:grid-cols-2">
-            <div className="rounded-xl border border-ink-800 px-4 py-3">
-              <div className="font-medium text-white">{t("speed.howCombine")}</div>
-              <ul className="mt-2 list-disc space-y-1.5 ps-5 text-sm text-slate-300">
+            <div className="border-t border-line pt-4 px-4 py-3">
+              <div className="font-medium text-fg">{t("speed.howCombine")}</div>
+              <ul className="mt-2 list-disc space-y-1.5 ps-5 text-sm text-body">
                 {data.combine.map((c, i) => (
                   <li key={i}>{lang === "ar" ? c.ar : c.en}</li>
                 ))}
               </ul>
             </div>
-            <div className="rounded-xl border border-ink-800 px-4 py-3">
-              <div className="font-medium text-white">{t("speed.law")}</div>
-              <table className="mt-2 w-full text-sm">
-                <thead className="text-xs text-slate-500">
+            <div className="border-t border-line pt-4 px-4 py-3">
+              <div className="font-medium text-fg">{t("speed.law")}</div>
+              <table className="tbl mt-2">
+                <thead>
                   <tr>
-                    <th className="py-1 text-start font-normal">{t("speed.lawRoad")}</th>
-                    <th className="py-1 text-end font-normal">{t("speed.lawBus")}</th>
-                    <th className="py-1 text-end font-normal">{t("speed.lawCar")}</th>
+                    <th className="text-start font-normal">{t("speed.lawRoad")}</th>
+                    <th className="text-end font-normal">{t("speed.lawBus")}</th>
+                    <th className="text-end font-normal">{t("speed.lawCar")}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-ink-800 text-slate-300">
+                <tbody className="divide-y divide-line text-body">
                   {data.law.table.map((r) => (
                     <tr key={r.road_en}>
-                      <td className="py-1.5">{lang === "ar" ? r.road_ar : r.road_en}</td>
-                      <td className="py-1.5 text-end font-medium text-white">{L(String(r.bus))}</td>
-                      <td className="py-1.5 text-end">{L(String(r.car))}</td>
+                      <td>{lang === "ar" ? r.road_ar : r.road_en}</td>
+                      <td className="text-end text-fg">{L(String(r.bus))}</td>
+                      <td className="text-end">{L(String(r.car))}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-xs text-slate-500">
+              <p className="mt-2 text-xs text-muted">
                 {t("speed.postedToBus")}:{" "}
                 {L(data.law.posted_to_bus.map((p) => `${p.posted}${lang === "ar" ? "←" : "→"}${p.bus}`).join(" · "))}
               </p>
-              <p className="mt-1 text-[11px] text-slate-600">{lang === "ar" ? data.law.ref_ar : data.law.ref_en}</p>
+              <p className="mt-1 text-[12px] text-faint">{lang === "ar" ? data.law.ref_ar : data.law.ref_en}</p>
             </div>
           </div>
         </>

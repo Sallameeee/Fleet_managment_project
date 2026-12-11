@@ -5,6 +5,8 @@
 /* Dark is the default (no class on <html>). */
 :root {
   color-scheme: dark;
+  --font-ui: ui-sans-serif;
+  --font-code: ui-monospace;
   --c-ink-950: 10 15 26;
   --c-ink-900: 15 23 42;
   --c-ink-850: 20 29 49;
@@ -17,6 +19,26 @@
   --c-slate-500: 100 116 139;
   --c-strong: 255 255 255;
   --c-brand-sage: 98 196 146; /* #62C492 */
+  --red-100: 254 226 226;
+  --red-200: 254 202 202;
+  --red-300: 252 165 165;
+  --red-400: 248 113 113;
+  --red-500: 239 68 68;
+  --red-600: 220 38 38;
+  --amber-100: 254 243 199;
+  --amber-200: 253 230 138;
+  --amber-300: 252 211 77;
+  --amber-400: 251 191 36;
+  --amber-500: 245 158 11;
+  --amber-600: 217 119 6;
+  --emerald-200: 167 243 208;
+  --emerald-300: 110 231 183;
+  --emerald-400: 52 211 153;
+  --emerald-500: 16 185 129;
+  --sky-200: 186 230 253;
+  --sky-300: 125 211 252;
+  --sky-400: 56 189 248;
+  --sky-500: 14 165 233;
   /* ETA accuracy chart */
   --eta-blended: #62c492;
   --eta-history: #8fb8f0;
@@ -99,71 +121,71 @@ body {
    ============================================================================ */
 
 /* --- WARNING (amber): alert-type pills, impersonation banner, outstanding --- */
-html.light .text-amber-100,
-html.light .text-amber-200,
-html.light .text-amber-300 {
+html.light:not(.v3) .text-amber-100,
+html.light:not(.v3) .text-amber-200,
+html.light:not(.v3) .text-amber-300 {
   color: #78350f; /* amber-900 — dark text */
 }
-html.light .bg-amber-500\/5 {
+html.light:not(.v3) .bg-amber-500\/5 {
   background-color: #fef3c7; /* amber-100 — subtle row highlight */
 }
-html.light .bg-amber-500\/10,
-html.light .bg-amber-500\/15,
-html.light .bg-amber-500\/20 {
+html.light:not(.v3) .bg-amber-500\/10,
+html.light:not(.v3) .bg-amber-500\/15,
+html.light:not(.v3) .bg-amber-500\/20 {
   background-color: #fde68a; /* amber-200 — saturated pill/banner fill */
 }
-html.light .border-amber-500\/30,
-html.light .border-amber-500\/40,
-html.light .border-amber-500\/50 {
+html.light:not(.v3) .border-amber-500\/30,
+html.light:not(.v3) .border-amber-500\/40,
+html.light:not(.v3) .border-amber-500\/50 {
   border-color: #d97706; /* amber-600 — visible border */
 }
 
 /* --- DANGER (red): error banners, delete actions, expired status --- */
-html.light .text-red-200,
-html.light .text-red-300 {
+html.light:not(.v3) .text-red-200,
+html.light:not(.v3) .text-red-300 {
   color: #991b1b; /* red-800 — dark text */
 }
-html.light .bg-red-500\/10,
-html.light .bg-red-500\/15 {
+html.light:not(.v3) .bg-red-500\/10,
+html.light:not(.v3) .bg-red-500\/15 {
   background-color: #fecaca; /* red-200 — saturated fill */
 }
-html.light .border-red-500\/30,
-html.light .border-red-500\/40 {
+html.light:not(.v3) .border-red-500\/30,
+html.light:not(.v3) .border-red-500\/40 {
   border-color: #ef4444; /* red-500 — visible border */
 }
 
 /* --- SUCCESS (brand green): active status, online, selected --- */
 /* (green TEXT already flips to #2c8255 via the --c-brand-sage var) */
-html.light .text-brand {
+html.light:not(.v3) .text-brand {
   color: #2c8255; /* #3AA76D is too faint on white (~2.8:1) */
 }
-html.light .bg-brand\/10,
-html.light .bg-brand\/15 {
+html.light:not(.v3) .bg-brand\/10,
+html.light:not(.v3) .bg-brand\/15 {
   background-color: rgb(58 167 109 / 0.16); /* on-brand light-green fill */
 }
-html.light .border-brand\/30,
-html.light .border-brand\/40 {
+html.light:not(.v3) .border-brand\/30,
+html.light:not(.v3) .border-brand\/40 {
   border-color: #3aa76d; /* solid brand border */
 }
 
 /* --- SOLID colored buttons/badges: force real white text on a dark-enough fill.
    (text-white is remapped to dark for headings, which would make these
    unreadable on red/green; restore white here.) --- */
-html.light .bg-brand {
+html.light:not(.v3) .bg-brand {
   background-color: #2c8255; /* darker green so white text passes contrast */
   color: #ffffff;
 }
-html.light .hover\:bg-brand-sage:hover {
+html.light:not(.v3) .hover\:bg-brand-sage:hover {
   background-color: #24694a; /* darker hover */
 }
-html.light .bg-red-500 {
+html.light:not(.v3) .bg-red-500 {
   background-color: #dc2626; /* red-600 — deeper solid (unread badge etc.) */
   color: #ffffff;
 }
-html.light .bg-red-600 {
+html.light:not(.v3) .bg-red-600 {
   color: #ffffff;
 }
-html.light .hover\:bg-red-500:hover {
+html.light:not(.v3) .hover\:bg-red-500:hover {
   background-color: #b91c1c; /* red-700 hover */
 }
 
@@ -182,7 +204,7 @@ html.light .hover\:bg-red-500:hover {
     linear-gradient(to right, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) left / 18px 100% no-repeat scroll,
     linear-gradient(to left, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) right / 18px 100% no-repeat scroll;
 }
-html.light .table-scroll {
+html.light:not(.v3) .table-scroll {
   background:
     linear-gradient(to right, rgb(var(--c-ink-900)) 35%, rgba(0, 0, 0, 0)) left / 44px 100% no-repeat local,
     linear-gradient(to left, rgb(var(--c-ink-900)) 35%, rgba(0, 0, 0, 0)) right / 44px 100% no-repeat local,

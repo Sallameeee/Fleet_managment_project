@@ -126,7 +126,7 @@ def driver_live_positions(org_id: str) -> list:
     out = []
     for did, (tr, on_trip) in driver_trip.items():
         # Newest ACCEPTED fix (shared GPS plausibility rule) — never a spike.
-        _pos = gps_filter.latest_position(supabase, tr["id"])
+        _pos = gps_filter.latest_position(supabase, tr["id"], motion=True)
         lp = [_pos] if _pos else []
         position = None
         if lp:
@@ -151,6 +151,11 @@ def driver_live_positions(org_id: str) -> list:
                 "assignment_window": c.get("window"),
                 "assignment_count": c.get("count", 0),
                 "position": position,
+                # Beside `position`, never inside it: riders receive `position`
+                # as is, and speed is for the organisation's own map only.
+                "trip_id": tr["id"],
+                "speed_kmh": (_pos or {}).get("speed_kmh") if on_trip else None,
+                "heading": (_pos or {}).get("heading"),
                 "online": online,
                 "live_state": live["state"] if on_trip else "offline",
                 "gps_fresh": bool(on_trip and live["gps_fresh"]),

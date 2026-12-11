@@ -33,8 +33,8 @@ export default function FeatureToggles({
     };
   }, [module]);
 
-  if (err) return <div className="text-sm text-red-300">{err}</div>;
-  if (!cat) return <div className="text-sm text-slate-500">Loading features…</div>;
+  if (err) return <div className="text-sm text-bad">{err}</div>;
+  if (!cat) return <div className="text-sm text-muted">Loading features…</div>;
 
   const allKeys = cat.toggleable.map((f) => f.key);
   const effective = value ?? allKeys; // legacy (null) → everything on
@@ -47,21 +47,21 @@ export default function FeatureToggles({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-ink-800 bg-ink-900/40 p-3">
+    <div className="space-y-3 rounded-lg border border-line bg-transparent p-3">
       <div>
-        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Core — always on</div>
+        <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-muted">Core — always on</div>
         <div className="flex flex-wrap gap-1.5">
           {cat.core.map((f) => (
-            <span key={f.key} className="inline-flex items-center gap-1 rounded-full border border-ink-700 bg-ink-850 px-2.5 py-1 text-xs text-slate-400">
+            <span key={f.key} className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-canvas px-2.5 py-1 text-xs text-muted">
               <Icon name="lock" /> {f.label}
             </span>
           ))}
         </div>
       </div>
       <div>
-        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Enabled features</div>
+        <div className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-muted">Enabled features</div>
         {cat.toggleable.length === 0 ? (
-          <div className="text-xs text-slate-500">No optional features for this module.</div>
+          <div className="text-xs text-muted">No optional features for this module.</div>
         ) : (
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {cat.toggleable.map((f) => {
@@ -71,10 +71,10 @@ export default function FeatureToggles({
                   key={f.key}
                   className={
                     "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors " +
-                    (on ? "border-brand/50 bg-brand/10 text-white" : "border-ink-700 text-slate-300 hover:border-ink-600")
+                    (on ? "border-accent-line bg-accent-soft text-fg" : "border-line-strong text-body hover:border-faint")
                   }
                 >
-                  <input type="checkbox" checked={on} onChange={(e) => toggle(f.key, e.target.checked)} className="h-4 w-4 accent-[#3AA76D]" />
+                  <input type="checkbox" checked={on} onChange={(e) => toggle(f.key, e.target.checked)} className="h-4 w-4 " />
                   {f.label}
                 </label>
               );

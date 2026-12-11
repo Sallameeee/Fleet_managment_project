@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { getMyNotify, pushState, pushSupport, resyncPush, turnOn, type PushState } from "@/lib/push";
@@ -17,7 +16,7 @@ declare global {
 }
 
 /**
- * A quiet strip under the header: "Get urgent alerts on this device" until the
+ * A quiet note at the foot of the menu: "Get urgent alerts on this device" until the
  * person turns notifications on here or says "not now" (asked again in a week).
  * The browser's permission prompt only ever opens from the button (never by
  * itself). On iPhone it explains the Home Screen step first. Also keeps an
@@ -86,34 +85,18 @@ export default function PushOptIn() {
   }
 
   const ios = state === "ios_install" || pushSupport() === "ios_install";
+  const quiet = "rounded-[5px] px-2 py-1 text-[12.5px] text-rail-muted hover:bg-rail-hover hover:text-rail-fg";
   return (
-    <div role="region" aria-label={t("nt.banner.title")} className="mb-4 flex flex-wrap items-start gap-3 rounded-xl border border-brand/40 bg-brand/10 px-4 py-3 text-sm print:hidden">
-      <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0 text-brand-sage">
-        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-      </svg>
-      <div className="min-w-[14rem] flex-1">
-        <p className="font-medium text-white">{ios ? t("nt.dev.ios") : t("nt.banner.title")}</p>
-        <p className="mt-0.5 text-slate-300">{ios ? (how ? t("nt.dev.iosSteps") : t("nt.banner.body")) : t("nt.banner.body")}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
+    <div role="region" aria-label={t("nt.banner.title")} className="mx-3 mb-3 rounded-[8px] border border-rail-line p-3 text-[12.5px] print:hidden">
+      <p className="font-medium text-rail-fg">{ios ? t("nt.dev.ios") : t("nt.banner.title")}</p>
+      <p className="mt-1 leading-snug text-rail-muted">{ios && how ? t("nt.dev.iosSteps") : t("nt.banner.body")}</p>
+      <div className="-ms-2 mt-2 flex flex-wrap items-center">
         {ios ? (
-          !how && (
-            <button onClick={() => setHow(true)} className="rounded-lg bg-brand px-3 py-1.5 font-medium text-white hover:bg-brand-dark">
-              {t("nt.banner.how")}
-            </button>
-          )
+          !how && <button onClick={() => setHow(true)} className={quiet + " font-medium !text-[#8fdcb2]"}>{t("nt.banner.how")}</button>
         ) : (
-          <button disabled={busy} onClick={enable} className="rounded-lg bg-brand px-3 py-1.5 font-medium text-white hover:bg-brand-dark disabled:opacity-60">
-            {busy ? t("nt.testing") : t("nt.banner.on")}
-          </button>
+          <button disabled={busy} onClick={enable} className={quiet + " font-medium !text-[#8fdcb2] disabled:opacity-60"}>{busy ? t("nt.testing") : t("nt.banner.on")}</button>
         )}
-        <Link href="/manager/notifications" className="rounded-lg px-2 py-1.5 text-slate-300 hover:text-white">
-          {t("nt.who.settings")}
-        </Link>
-        <button onClick={later} className="rounded-lg px-2 py-1.5 text-slate-400 hover:text-white">
-          {t("nt.banner.later")}
-        </button>
+        <button onClick={later} className={quiet}>{t("nt.banner.later")}</button>
       </div>
     </div>
   );

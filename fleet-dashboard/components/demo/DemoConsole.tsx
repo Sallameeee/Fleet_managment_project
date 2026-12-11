@@ -11,6 +11,7 @@ import Icon, { type IconName } from "@/components/Icon";
 import { fmtDateTime, fmtTime, localeFor, toDate } from "@/lib/time";
 import { impersonateOrganization } from "@/lib/api";
 import { startImpersonation } from "@/lib/manager";
+import { ask } from "@/lib/confirm";
 import {
   DemoError,
   getDemo,
@@ -58,19 +59,19 @@ export default function DemoConsole({ caller }: { caller: DemoCaller }) {
   const org = data?.organizations.find((o) => o.id === orgId) ?? data?.organizations[0] ?? null;
 
   return (
-    <div className="mx-auto max-w-5xl pb-16">
+    <div className="max-w-5xl pb-16">
       <header>
-        <h1 className="text-[1.75rem] font-semibold leading-tight tracking-tight text-white">{t("demo.title")}</h1>
-        <p className="mt-1 max-w-2xl text-[0.95rem] leading-relaxed text-slate-400">{t("demo.intro")}</p>
+        <h1 className="t-page">{t("demo.title")}</h1>
+        <p className="mt-1 max-w-2xl text-[0.95rem] leading-relaxed text-muted">{t("demo.intro")}</p>
       </header>
 
       {error && (
-        <div role="alert" className="mt-6 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>
+        <div role="alert" className="note note-bad mt-6">{error}</div>
       )}
-      {!data && !error && <div className="mt-8 text-slate-500">{t("common.loading")}</div>}
-      {data && !data.organizations.length && <p className="mt-8 text-slate-400">{t("demo.none")}</p>}
+      {!data && !error && <div className="mt-8 text-muted">{t("common.loading")}</div>}
+      {data && !data.organizations.length && <p className="mt-8 text-muted">{t("demo.none")}</p>}
       {data && !data.worker.running && (
-        <div role="status" className="mt-6 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">{t("demo.workerOff")}</div>
+        <div role="status" className="note note-warn mt-6">{t("demo.workerOff")}</div>
       )}
 
       {data && data.organizations.length > 1 && (
@@ -82,12 +83,12 @@ export default function DemoConsole({ caller }: { caller: DemoCaller }) {
               aria-selected={o.id === org?.id}
               onClick={() => setOrgId(o.id)}
               className={
-                "rounded-lg border px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand " +
-                (o.id === org?.id ? "border-brand bg-brand/10 text-white" : "border-ink-700 text-slate-300 hover:border-brand hover:text-white")
+                "rounded-lg border px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-solid/40 " +
+                (o.id === org?.id ? "border-accent-solid bg-accent-soft text-fg" : "border-line-strong text-body hover:border-accent-solid hover:text-fg")
               }
             >
               <bdi>{o.name}</bdi>
-              {o.running.length > 0 && <span className="ms-2 tabular-nums text-brand-sage">{new Intl.NumberFormat(localeFor(lang)).format(o.running.length)}</span>}
+              {o.running.length > 0 && <span className="ms-2 tabular-nums text-accent">{new Intl.NumberFormat(localeFor(lang)).format(o.running.length)}</span>}
             </button>
           ))}
         </div>
@@ -123,13 +124,13 @@ function OrgPanel({ org, now, caller, reload }: { org: DemoOrg; now: string; cal
   return (
     <div className="mt-6 space-y-10">
       <section className="grid gap-4 md:grid-cols-2">
-        <div className="flex flex-col justify-between gap-4 rounded-xl border border-ink-800 p-4">
-          <p className="text-sm leading-relaxed text-slate-400">{t("demo.fleetHelp")}</p>
+        <div className="border-t border-line pt-4 flex flex-col justify-between gap-4">
+          <p className="text-sm leading-relaxed text-muted">{t("demo.fleetHelp")}</p>
           <div className="flex flex-wrap gap-2">
             <button
               disabled={!!busy}
               onClick={() => act("fleet", () => startDemoFleet(caller, org.id))}
-              className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-sage focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-sage/60 disabled:opacity-60"
+              className="btn btn-primary disabled:opacity-60"
             >
               {busy === "fleet" ? t("demo.starting") : t("demo.fleet")}
             </button>
@@ -143,64 +144,64 @@ function OrgPanel({ org, now, caller, reload }: { org: DemoOrg; now: string; cal
                     window.location.assign("/manager/today");
                   })
                 }
-                className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-200 transition-colors hover:border-brand hover:text-white disabled:opacity-60"
+                className="btn btn-line disabled:opacity-60"
               >
                 {t("demo.open")}
               </button>
             )}
           </div>
         </div>
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-ink-800 p-4">
+        <div className="border-t border-line pt-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="font-medium text-white">{t("demo.schedule")}</h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-400">{t("demo.scheduleHelp")}</p>
+            <h2 className="font-medium text-fg">{t("demo.schedule")}</h2>
+            <p className="mt-1 text-sm leading-relaxed text-muted">{t("demo.scheduleHelp")}</p>
           </div>
           <button
             role="switch"
             aria-checked={org.schedule_enabled}
             aria-label={t("demo.schedule")}
             disabled={!!busy}
-            onClick={() => {
-              if (org.schedule_enabled && !window.confirm(t("demo.scheduleOffAsk"))) return;
+            onClick={async () => {
+              if (org.schedule_enabled && !(await ask(t("demo.scheduleOffAsk")))) return;
               act("schedule", () => setDemoSchedule(caller, org.id, !org.schedule_enabled));
             }}
-            className="flex shrink-0 items-center gap-2 text-sm text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60"
+            className="flex shrink-0 items-center gap-2 text-sm text-body focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-solid/40 disabled:opacity-60"
           >
             <span>{org.schedule_enabled ? t("demo.on") : t("demo.off")}</span>
-            <span className={"flex h-6 w-11 items-center rounded-full p-0.5 transition-colors " + (org.schedule_enabled ? "justify-end bg-brand" : "justify-start bg-ink-700")}>
+            <span className={"flex h-6 w-11 items-center rounded-full p-0.5 transition-colors " + (org.schedule_enabled ? "justify-end bg-accent-solid" : "justify-start bg-line-strong")}>
               <span className="h-5 w-5 rounded-full bg-white" />
             </span>
           </button>
         </div>
       </section>
 
-      {problem && <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{problem}</div>}
+      {problem && <div role="alert" className="note note-bad">{problem}</div>}
 
       <section>
-        <h2 className="text-lg font-medium text-white">{t("demo.running")}</h2>
+        <h2 className="text-lg font-medium text-fg">{t("demo.running")}</h2>
         {org.running.length === 0 ? (
-          <p className="mt-3 rounded-xl border border-dashed border-ink-700 px-4 py-6 text-sm text-slate-400">{t("demo.runningNone")}</p>
+          <p className="mt-3 rounded-[6px] bg-sunken px-4 py-6 text-sm text-muted">{t("demo.runningNone")}</p>
         ) : (
-          <ul className="mt-3 divide-y divide-ink-800 rounded-xl border border-ink-800">
+          <ul className="mt-3 divide-y divide-line border-y border-line">
             {org.running.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0 flex-1 basis-64">
-                  <div className="font-medium text-white">{t(`demo.s.${r.scenario}`)}</div>
-                  <div className="mt-0.5 text-sm text-slate-400">
+                  <div className="font-medium text-fg">{t(`demo.s.${r.scenario}`)}</div>
+                  <div className="mt-0.5 text-sm text-muted">
                     <RunWho r={r} />
                   </div>
                 </div>
-                <div className="basis-48 text-sm tabular-nums text-slate-300">
+                <div className="basis-48 text-sm tabular-nums text-body">
                   <RunState r={r} now={now} n={n} />
                 </div>
                 <div className="flex items-center gap-2">
                   <TripLink r={r} caller={caller} />
                   <button
                     disabled={!!busy || r.stop_requested}
-                    onClick={() => {
-                      if (window.confirm(t("demo.stopAsk"))) act(r.id, () => stopDemoRun(caller, r.id));
+                    onClick={async () => {
+                      if (await ask(t("demo.stopAsk"))) act(r.id, () => stopDemoRun(caller, r.id));
                     }}
-                    className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 transition-colors hover:border-red-500/60 hover:text-red-300 disabled:opacity-50"
+                    className="btn btn-line btn-sm disabled:opacity-50"
                   >
                     {t("demo.stop")}
                   </button>
@@ -213,13 +214,13 @@ function OrgPanel({ org, now, caller, reload }: { org: DemoOrg; now: string; cal
 
       <section>
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="text-lg font-medium text-white">{t("demo.startOne")}</h2>
-          <label className="flex items-center gap-2 text-sm text-slate-400">
+          <h2 className="text-lg font-medium text-fg">{t("demo.startOne")}</h2>
+          <label className="flex items-center gap-2 text-sm text-muted">
             {t("demo.route")}
             <select
               value={route}
               onChange={(e) => setRoute(e.target.value)}
-              className="max-w-[18rem] rounded-lg border border-ink-700 bg-ink-900 px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              className="field field-sm max-w-[18rem]"
             >
               <option value="">{t("demo.routeAuto")}</option>
               {org.routes.map((r) => (
@@ -231,23 +232,23 @@ function OrgPanel({ org, now, caller, reload }: { org: DemoOrg; now: string; cal
         <div className="mt-4 grid gap-x-8 gap-y-6 md:grid-cols-2">
           {GROUPS.map((g) => (
             <div key={g.key}>
-              <h3 className="flex items-center gap-2 text-sm font-medium text-slate-300">
-                <Icon name={g.icon} className="text-brand-sage" /> {t(`demo.grp.${g.key}`)}
+              <h3 className="flex items-center gap-2 text-sm font-medium text-body">
+                <Icon name={g.icon} className="text-accent" /> {t(`demo.grp.${g.key}`)}
               </h3>
-              <ul className="mt-2 divide-y divide-ink-800 border-y border-ink-800">
+              <ul className="mt-2 divide-y divide-line border-y border-line">
                 {g.scenarios.map((s) => {
                   const ok = !picked || picked.scenarios.includes(s);
                   return (
                     <li key={s} className="flex items-center justify-between gap-4 py-3">
                       <div className="min-w-0">
-                        <div className={ok ? "text-slate-100" : "text-slate-500"}>{t(`demo.s.${s}`)}</div>
-                        <div className="mt-0.5 text-sm leading-relaxed text-slate-500">{ok ? t(`demo.h.${s}`) : t("demo.notOnRoute")}</div>
+                        <div className={ok ? "text-fg" : "text-muted"}>{t(`demo.s.${s}`)}</div>
+                        <div className="mt-0.5 text-sm leading-relaxed text-muted">{ok ? t(`demo.h.${s}`) : t("demo.notOnRoute")}</div>
                       </div>
                       <button
                         disabled={!!busy || !ok}
                         onClick={() => act(s, () => startDemoRun(caller, org.id, s, route || null))}
                         aria-label={`${t("demo.start")}: ${t(`demo.s.${s}`)}`}
-                        className="shrink-0 rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-200 transition-colors hover:border-brand hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-40"
+                        className="btn btn-line btn-sm shrink-0 disabled:opacity-40"
                       >
                         {busy === s ? t("demo.starting") : t("demo.start")}
                       </button>
@@ -284,9 +285,9 @@ function RunWho({ r }: { r: DemoRun }) {
 
 function TripLink({ r, caller }: { r: DemoRun; caller: DemoCaller }) {
   if (!r.trip_number) return null;
-  if (caller === "admin" || !r.trip_id) return <span dir="ltr" className="text-sm text-slate-400">{r.trip_number}</span>;
+  if (caller === "admin" || !r.trip_id) return <span dir="ltr" className="text-sm text-muted">{r.trip_number}</span>;
   return (
-    <Link href={`/manager/trips/${r.trip_id}`} dir="ltr" className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-brand-sage transition-colors hover:border-brand hover:text-white">
+    <Link href={`/manager/trips/${r.trip_id}`} dir="ltr" className="btn btn-line btn-sm">
       {r.trip_number}
     </Link>
   );
@@ -297,20 +298,20 @@ function RunState({ r, now, n }: { r: DemoRun; now: string; n: Intl.NumberFormat
   const put = (k: string, v: number) => t(k).replace("{n}", n.format(v));
   if (r.status === "done") return <>{t("demo.st.done")}</>;
   if (r.status === "stopped") return <>{t("demo.st.stopped")}</>;
-  if (r.status === "failed") return <span title={r.error ?? undefined} className="text-red-300">{t("demo.st.failed")}</span>;
+  if (r.status === "failed") return <span title={r.error ?? undefined} className="text-bad">{t("demo.st.failed")}</span>;
   if (r.stop_requested) return <>{t("demo.st.stopping")}</>;
   const start = toDate(r.scheduled_start)?.getTime() ?? 0;
   const mins = Math.round((new Date(now).getTime() - start) / 60000);
   if (r.source === "schedule" && r.status === "queued") return <>{fmtDateTime(r.scheduled_start, lang)}</>;
   if (!r.trip_id) {
-    if (mins > 0) return <span className="text-amber-200">{put("demo.st.overdue", mins)}</span>;
+    if (mins > 0) return <span className="text-warn">{put("demo.st.overdue", mins)}</span>;
     return <>{r.status === "queued" ? t("demo.st.queued") : put("demo.st.waiting", Math.max(1, -mins))}</>;
   }
   if (mins < 0) return <>{put("demo.st.waiting", -mins)}</>;
   return (
     <>
       {put("demo.st.driving", mins)}
-      {(r.phone.waiting ?? 0) > 8 && <span className="mt-0.5 block text-xs text-amber-200">{put("demo.st.holding", r.phone.waiting ?? 0)}</span>}
+      {(r.phone.waiting ?? 0) > 8 && <span className="mt-0.5 block text-xs text-warn">{put("demo.st.holding", r.phone.waiting ?? 0)}</span>}
     </>
   );
 }
@@ -320,28 +321,28 @@ function RunTable({ title, rows, org, caller, n, now }: { title: string; rows: D
   const person = org.module === "school" ? "demo.col.person.school" : "demo.col.person.uni";
   return (
     <section>
-      <h2 className="text-lg font-medium text-white">{title}</h2>
-      <div className="mt-3 overflow-x-auto rounded-xl border border-ink-800">
-        <table className="w-full min-w-[46rem] text-sm">
-          <thead className="text-start text-xs text-slate-500">
+      <h2 className="text-lg font-medium text-fg">{title}</h2>
+      <div className="tbl-wrap mt-3">
+        <table className="tbl min-w-[46rem]">
+          <thead>
             <tr>
               {["demo.col.time", "demo.col.story", "demo.col.route", "demo.col.bus", person, "demo.col.state", "demo.col.trip"].map((k) => (
-                <th key={k} className="px-4 py-2.5 text-start font-medium">{t(k)}</th>
+                <th key={k} className="text-start">{t(k)}</th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-ink-800 text-slate-300">
+          <tbody className="divide-y divide-line text-body">
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{r.status === "queued" ? fmtDateTime(r.scheduled_start, lang, { alwaysDate: true }) : `${fmtDateTime(r.scheduled_start, lang)}`}</td>
-                <td className="px-4 py-2.5 text-slate-100">{t(`demo.s.${r.scenario}`)}</td>
-                <td className="px-4 py-2.5"><bdi>{r.route_name ?? "—"}</bdi></td>
-                <td className="px-4 py-2.5" dir="ltr">{r.bus_number ?? "—"}</td>
-                <td className="px-4 py-2.5"><bdi>{r.driver_name ?? "—"}</bdi></td>
-                <td className="whitespace-nowrap px-4 py-2.5">
+                <td className="whitespace-nowrap tabular-nums">{r.status === "queued" ? fmtDateTime(r.scheduled_start, lang, { alwaysDate: true }) : `${fmtDateTime(r.scheduled_start, lang)}`}</td>
+                <td className="text-fg">{t(`demo.s.${r.scenario}`)}</td>
+                <td><bdi>{r.route_name ?? "—"}</bdi></td>
+                <td dir="ltr">{r.bus_number ?? "—"}</td>
+                <td><bdi>{r.driver_name ?? "—"}</bdi></td>
+                <td className="whitespace-nowrap">
                   {r.status === "queued" ? fmtTime(r.due_at, lang) : <RunState r={r} now={now} n={n} />}
                 </td>
-                <td className="px-4 py-2.5"><TripLink r={r} caller={caller} /></td>
+                <td><TripLink r={r} caller={caller} /></td>
               </tr>
             ))}
           </tbody>

@@ -69,7 +69,7 @@ export default function OrgEditForm({
   }
 
   const selectCls =
-    "w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-slate-100 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/40";
+    "w-full rounded-[6px] bg-sunken px-3 py-2.5 text-fg focus:border-accent-solid focus:outline-none focus:ring-2 focus:ring-accent-solid/40";
 
   return (
     <Modal
@@ -82,7 +82,7 @@ export default function OrgEditForm({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white"
+            className="btn btn-line"
           >
             {t("common.cancel")}
           </button>
@@ -95,7 +95,7 @@ export default function OrgEditForm({
       <form id={FORM_ID} onSubmit={handleSave} className="space-y-4">
         <FormSection title={t("orgs.subscriptionSection")}>
           <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-slate-300">{t("orgs.plan")}</span>
+            <span className="mb-1.5 block text-sm font-medium text-body">{t("orgs.plan")}</span>
             <select value={plan} onChange={(e) => setPlan(e.target.value)} className={selectCls}>
               <option value="basic">basic</option>
               <option value="pro">pro</option>
@@ -120,7 +120,7 @@ export default function OrgEditForm({
           onFeaturesChange={setFeatures}
         />
 
-        {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>}
+        {error && <div className="note note-bad">{error}</div>}
       </form>
     </Modal>
   );

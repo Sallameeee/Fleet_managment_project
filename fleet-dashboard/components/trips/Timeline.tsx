@@ -24,14 +24,31 @@ export default function Timeline({
   onSelect?: (it: TimelineItem) => void;
   compact?: boolean;
 }) {
-  const { t, lang } = useT();
+  const { t, tx, lang } = useT();
   const [cat, setCat] = useState<TimelineCat | "all">("all");
   const [important, setImportant] = useState(false);
   const present = useMemo(() => new Set(items.map((i) => i.cat)), [items]);
-  const shown = useMemo(
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const filtered = useMemo(
     () => items.filter((i) => (cat === "all" || i.cat === cat) && (!important || i.sev === "red" || i.sev === "yellow")),
     [items, cat, important],
   );
+  // The same thing again and again (signal lost, signal lost…) is one line with a count.
+  const shown = useMemo(() => {
+    const out: { it: TimelineItem; n: number; head: string | null }[] = [];
+    let head: { key: string; type: string; title: string; sev: string } | null = null;
+    for (const it of filtered) {
+      if (head && head.type === it.type && head.title === it.title_en && head.sev === it.sev && !it.note_id) {
+        const g = out.find((o) => o.head === null && timelineKey(o.it) === head!.key)!;
+        g.n += 1;
+        if (open.has(head.key)) out.push({ it, n: 1, head: head.key });
+        continue;
+      }
+      head = { key: timelineKey(it), type: it.type, title: it.title_en, sev: it.sev };
+      out.push({ it, n: 1, head: null });
+    }
+    return out;
+  }, [filtered, open]);
 
   return (
     <div>
@@ -40,21 +57,22 @@ export default function Timeline({
           <button
             key={c}
             onClick={() => setCat(c)}
-            className={"rounded-full border px-2.5 py-1 text-xs transition-colors " + (cat === c ? "border-brand/60 bg-brand/15 text-brand-sage" : "border-ink-700 text-slate-400 hover:text-white")}
+            aria-pressed={cat === c}
+            className={"h-[26px] rounded-[4px] px-2 text-[12.5px] transition-colors " + (cat === c ? "bg-fg text-canvas" : "text-muted hover:bg-hover hover:text-fg")}
           >
             {t(`tr.cat.${c}`)}
           </button>
         ))}
-        <label className="ms-auto inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-400">
-          <input type="checkbox" checked={important} onChange={(e) => setImportant(e.target.checked)} className="h-3.5 w-3.5 accent-[#3AA76D]" />
+        <label className="ms-auto inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+          <input type="checkbox" checked={important} onChange={(e) => setImportant(e.target.checked)} className="h-3.5 w-3.5 " />
           {t("tr.onlyImportant")}
         </label>
       </div>
       {shown.length === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-500">{t("tr.noEvents")}</p>
+        <p className="py-6 text-center text-sm text-muted">{t("tr.noEvents")}</p>
       ) : (
         <ol className="relative">
-          {shown.map((it, i) => {
+          {shown.map(({ it, n, head }, i) => {
             const key = timelineKey(it);
             const sev = SEV[it.sev] ?? SEV.info;
             const title = lang === "ar" ? it.title_ar : it.title_en;
@@ -63,28 +81,53 @@ export default function Timeline({
             const clickable = !!onSelect;
             return (
               <li key={key + i} className="relative ps-6">
-                {i < shown.length - 1 && <span className="absolute start-[7px] top-4 h-full w-px bg-ink-800" aria-hidden />}
-                <span className={"absolute start-0.5 top-[7px] h-3 w-3 rounded-full border-2 border-ink-950 " + sev.dot} aria-hidden />
+                {i < shown.length - 1 && <span className="absolute start-[7px] top-4 h-full w-px bg-line" aria-hidden />}
+                <span className={"absolute start-[3px] top-[9px] h-[9px] w-[9px] rounded-full ring-[3px] ring-surface " + (head ? "opacity-50 " : "") + sev.dot} aria-hidden />
                 <button
                   type="button"
                   disabled={!clickable}
                   onClick={() => onSelect?.(it)}
                   className={
-                    "mb-1 w-full rounded-lg px-2.5 py-2 text-start transition-colors " +
-                    (active ? "bg-brand/10 ring-1 ring-brand/40" : clickable ? "hover:bg-ink-800/60" : "")
+                    "mb-0.5 w-full rounded-[5px] px-2 py-1.5 text-start transition-colors " +
+                    (active ? "bg-accent-soft ring-1 ring-accent-solid/40" : clickable ? "hover:bg-hover" : "")
                   }
                 >
                   <div className="flex items-baseline gap-2">
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500" dir="ltr">{fmtTime(it.at, lang, true)}</span>
-                    <span className={"text-sm font-medium " + (it.sev === "red" ? "text-red-200" : it.sev === "yellow" ? "text-amber-200" : "text-slate-100")}>
+                    <span className="w-[76px] shrink-0 whitespace-nowrap text-[12px] text-muted tnum" dir="ltr">{fmtTime(it.at, lang, true)}</span>
+                    <span className={"text-sm font-medium " + (it.sev === "red" ? "text-bad" : it.sev === "yellow" ? "text-warn" : "text-fg")}>
                       {localizeDigits(title, lang)}
                     </span>
-                    {it.ongoing && <span className="rounded-full bg-amber-400/15 px-1.5 text-[10px] text-amber-300">{t("tr.stillGoing")}</span>}
+                    {n > 1 && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpen((o) => {
+                            const x = new Set(o);
+                            if (x.has(key)) x.delete(key);
+                            else x.add(key);
+                            return x;
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            (e.currentTarget as HTMLElement).click();
+                          }
+                        }}
+                        className="chip chip-line cursor-pointer tnum"
+                        title={open.has(key) ? tx("Fold", "طيّ") : tx("Show each time", "عرض كل مرة")}
+                      >
+                        ×{localizeDigits(String(n), lang)}
+                      </span>
+                    )}
+                    {it.ongoing && <span className="chip chip-warn">{t("tr.stillGoing")}</span>}
                   </div>
-                  {!compact && text && <p className="mt-0.5 text-xs leading-relaxed text-slate-400">{localizeDigits(text, lang)}</p>}
+                  {!compact && text && <p className="mt-0.5 ps-[84px] text-[12.5px] leading-relaxed text-muted">{localizeDigits(text, lang)}</p>}
                   {!compact && it.end_at && !it.ongoing && (
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {t("tr.untilEnd")} <span dir="ltr" className="font-mono">{fmtTime(it.end_at, lang, true)}</span>
+                    <p className="mt-0.5 ps-[84px] text-[12px] text-muted">
+                      {t("tr.untilEnd")} <span dir="ltr" className="tnum">{fmtTime(it.end_at, lang, true)}</span>
                     </p>
                   )}
                 </button>

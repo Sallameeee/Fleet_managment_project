@@ -25,19 +25,19 @@ export function timeAgo(iso: string | null | undefined, lang: string): string {
 }
 
 const TONE: Record<string, string> = {
-  ready: "border-brand/30 bg-brand/10 text-brand-sage",
-  warnings: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  not_ready: "border-red-500/40 bg-red-500/10 text-red-300",
-  stale: "border-ink-700 bg-ink-800 text-slate-400",
-  never: "border-ink-700 bg-transparent text-slate-500",
+  ready: "border-accent-line bg-accent-soft text-accent",
+  warnings: "border-warn-line bg-warn-soft text-warn",
+  not_ready: "border-bad-line bg-bad-soft text-bad",
+  stale: "border-line-strong bg-hover text-muted",
+  never: "border-line-strong bg-transparent text-muted",
 };
 
 const DOT: Record<string, string> = {
-  ready: "bg-brand-sage",
-  warnings: "bg-amber-400",
-  not_ready: "bg-red-400",
-  stale: "bg-slate-500",
-  never: "bg-slate-600",
+  ready: "bg-accent",
+  warnings: "bg-warn-solid",
+  not_ready: "bg-bad-solid",
+  stale: "bg-faint",
+  never: "bg-faint",
 };
 
 /** Compact cell for the drivers list: state pill + app version under it. */
@@ -51,14 +51,14 @@ export function ReadinessCell({ summary, onOpen }: { summary?: ReadinessSummary;
       onClick={onOpen}
       title={t("ready.open")}
       aria-label={`${t("ready.open")}: ${label}`}
-      className="group flex flex-col items-start gap-1 rounded-lg text-start focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="group flex flex-col items-start gap-1 rounded-lg text-start focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-solid/40"
     >
-      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${TONE[s.state]}`}>
+      <span className={`inline-flex items-center gap-1.5 chip ${TONE[s.state]}`}>
         <span className={`h-1.5 w-1.5 rounded-full ${DOT[s.state]}`} />
         {label}
       </span>
       {s.app_version && (
-        <span className={`text-[11px] ${s.outdated ? "font-semibold text-amber-300" : "text-slate-500"} group-hover:text-slate-300`}>
+        <span className={`text-[12px] ${s.outdated ? "font-semibold text-warn" : "text-muted"} group-hover:text-fg`}>
           v{s.app_version}
         </span>
       )}
@@ -69,12 +69,12 @@ export function ReadinessCell({ summary, onOpen }: { summary?: ReadinessSummary;
 function StatusIcon({ item }: { item: ReadinessItem }) {
   const good = item.status === "ok" || item.status === "confirmed";
   const color = good
-    ? "text-brand-sage"
+    ? "text-accent"
     : item.blocking && item.status !== "unknown"
-      ? "text-red-400"
+      ? "text-bad"
       : item.status === "unknown"
-        ? "text-slate-500"
-        : "text-amber-400";
+        ? "text-muted"
+        : "text-warn";
   return (
     <span className={`mt-0.5 shrink-0 ${color}`} aria-hidden>
       {good ? (
@@ -120,59 +120,59 @@ export function ReadinessModal({ driverId, driverName, open, onClose }: { driver
 
   return (
     <Modal open={open} onClose={onClose} title={`${t("ready.title")}: ${driverName}`}>
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>}
-      {!error && !data && <p className="text-sm text-slate-400">{t("common.loading")}</p>}
-      {data && !r && <p className="text-sm leading-relaxed text-slate-400">{t("ready.none")}</p>}
+      {error && <div className="note note-bad">{error}</div>}
+      {!error && !data && <p className="text-sm text-muted">{t("common.loading")}</p>}
+      {data && !r && <p className="text-sm leading-relaxed text-muted">{t("ready.none")}</p>}
       {data && r && (
         <div className="space-y-5">
           <div className={`rounded-xl border px-4 py-3 ${TONE[state]}`}>
             <p className="text-sm font-semibold">
               {state === "warnings" ? fmt(t("ready.state.warnings"), { n: r.warning_count }) : t(`ready.state.${state}`)}
             </p>
-            <p className="mt-0.5 text-sm text-slate-300">
+            <p className="mt-0.5 text-sm text-body">
               {t(`ready.summary.${r.ready ? (r.warning_count > 0 ? "warnings" : "ready") : "not_ready"}`)}
             </p>
-            <p className="mt-2 text-xs text-slate-400">
+            <p className="mt-2 text-xs text-muted">
               {fmt(t("ready.lastCheck"), { t: timeAgo(r.checked_at, lang), ctx: t(`ready.ctx.${r.context}`) })}
             </p>
           </div>
 
           <dl className="grid grid-cols-3 gap-3 text-sm">
             <div className="min-w-0">
-              <dt className="text-xs text-slate-500">{t("ready.phone")}</dt>
-              <dd className="truncate font-medium text-white" dir="ltr" title={`${r.manufacturer ?? ""} ${r.phone_model ?? ""}`}>
+              <dt className="text-xs text-muted">{t("ready.phone")}</dt>
+              <dd className="truncate font-medium text-fg" dir="ltr" title={`${r.manufacturer ?? ""} ${r.phone_model ?? ""}`}>
                 {r.phone_model ?? "—"}
               </dd>
-              {r.manufacturer && <dd className="truncate text-xs capitalize text-slate-500" dir="ltr">{r.manufacturer}</dd>}
+              {r.manufacturer && <dd className="truncate text-xs capitalize text-muted" dir="ltr">{r.manufacturer}</dd>}
             </div>
             <div>
-              <dt className="text-xs text-slate-500">{t("ready.android")}</dt>
-              <dd className="font-medium text-white" dir="ltr">{r.android_version ?? "—"}</dd>
-              {r.sdk_int != null && <dd className="text-xs text-slate-500" dir="ltr">API {r.sdk_int}</dd>}
+              <dt className="text-xs text-muted">{t("ready.android")}</dt>
+              <dd className="font-medium text-fg" dir="ltr">{r.android_version ?? "—"}</dd>
+              {r.sdk_int != null && <dd className="text-xs text-muted" dir="ltr">API {r.sdk_int}</dd>}
             </div>
             <div>
-              <dt className="text-xs text-slate-500">{t("ready.app")}</dt>
-              <dd className="font-medium text-white" dir="ltr">{r.app_version ? `${r.app_version} (${r.app_build})` : "—"}</dd>
+              <dt className="text-xs text-muted">{t("ready.app")}</dt>
+              <dd className="font-medium text-fg" dir="ltr">{r.app_version ? `${r.app_version} (${r.app_build})` : "—"}</dd>
               {data.summary.outdated && data.latest_release && (
-                <dd className="text-xs font-semibold text-amber-300">{fmt(t("ready.outdated"), { v: data.latest_release.version })}</dd>
+                <dd className="text-xs font-semibold text-warn">{fmt(t("ready.outdated"), { v: data.latest_release.version })}</dd>
               )}
             </div>
           </dl>
 
-          <ul className="divide-y divide-ink-800 rounded-xl border border-ink-800">
+          <ul className="divide-y divide-line border-y border-line">
             {items.map((i) => {
               const d = detail(i);
               return (
                 <li key={i.key} className="flex items-start gap-3 px-4 py-2.5">
                   <StatusIcon item={i} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm text-white">{t(`ready.item.${i.key}`)}</p>
-                    {d && <p className="text-xs text-slate-500">{d}</p>}
+                    <p className="text-sm text-fg">{t(`ready.item.${i.key}`)}</p>
+                    {d && <p className="text-xs text-muted">{d}</p>}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <span className="text-xs text-slate-400">{t(`ready.st.${i.status}`)}</span>
+                    <span className="text-xs text-muted">{t(`ready.st.${i.status}`)}</span>
                     {i.blocking && i.status !== "ok" && i.status !== "confirmed" && (
-                      <span className="rounded-full bg-red-500/15 px-2 py-px text-[10px] font-semibold text-red-300">{t("ready.mustFix")}</span>
+                      <span className="rounded-full bg-bad-soft px-2 py-px text-[11.5px] font-semibold text-bad">{t("ready.mustFix")}</span>
                     )}
                   </div>
                 </li>

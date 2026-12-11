@@ -15,6 +15,7 @@ import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import Button from "@/components/Button";
 import MapView, { type MapboxMap } from "@/components/MapView";
+import { ask } from "@/lib/confirm";
 
 export default function CentersManager() {
   const { t } = useT();
@@ -177,7 +178,7 @@ export default function CentersManager() {
   }
 
   async function remove(c: OrgCenter) {
-    if (!window.confirm(t("centers.deleteConfirm"))) return;
+    if (!(await ask(t("centers.deleteConfirm")))) return;
     try {
       await deleteCenter(c.id);
       toast.success(t("toast.deleted"));
@@ -192,23 +193,23 @@ export default function CentersManager() {
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_360px]">
       {/* Map picker */}
       <div dir="ltr" className="relative">
-        <div className="h-[420px] overflow-hidden rounded-xl border border-ink-800">
+        <div className="h-[420px] overflow-hidden rounded-[6px] border border-line">
           <MapView className="h-full w-full" onReady={handleReady} />
         </div>
         {/* search */}
-        <div className="absolute left-3 top-3 z-10 w-72">
+        <div className="absolute start-3 top-3 z-10 w-72">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={hasGoogleKey() ? t("full.searchPlace") : t("routes.googleMissing")}
             disabled={!hasGoogleKey()}
-            className="w-full rounded-lg border border-ink-700 bg-ink-900/95 px-3 py-2 text-sm text-slate-100 shadow-lg backdrop-blur focus:border-brand focus:outline-none disabled:opacity-60"
+            className="field backdrop-blur disabled:opacity-60"
           />
           {suggestions.length > 0 && (
-            <ul className="mt-1 max-h-56 overflow-auto rounded-lg border border-ink-700 bg-ink-900 shadow-xl">
+            <ul className="mt-1 max-h-56 overflow-auto rounded-lg border border-line-strong bg-raised shadow-xl">
               {suggestions.map((s) => (
                 <li key={s.placeId}>
-                  <button onClick={() => pickSuggestion(s)} className="block w-full px-3 py-2 text-start text-xs text-slate-200 hover:bg-ink-800">{s.description}</button>
+                  <button onClick={() => pickSuggestion(s)} className="block w-full px-3 py-2 text-start text-xs text-fg hover:bg-hover">{s.description}</button>
                 </li>
               ))}
             </ul>
@@ -218,41 +219,41 @@ export default function CentersManager() {
 
       {/* Form + list */}
       <div className="space-y-3">
-        <div className="rounded-xl border border-ink-800 bg-ink-900/50 p-3">
-          <p className="mb-2 text-xs text-slate-500">{t("centers.searchHint")}</p>
-          {editingId && <div className="mb-2 text-xs text-brand-sage">{t("centers.editing")}</div>}
+        <div className="border-t border-line pt-4">
+          <p className="mb-2 text-xs text-muted">{t("centers.searchHint")}</p>
+          {editingId && <div className="mb-2 text-xs text-accent">{t("centers.editing")}</div>}
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={t("centers.namePh")}
-            className="mb-2 w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-sm text-slate-100 focus:border-brand focus:outline-none"
+            className="field mb-2"
           />
-          <div className="mb-2 text-xs text-slate-500">
+          <div className="mb-2 text-xs text-muted">
             {loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : "—"}
           </div>
-          <label className="mb-2 flex items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={isPrimary} onChange={(e) => setIsPrimary(e.target.checked)} className="h-4 w-4 accent-[#3AA76D]" />
+          <label className="mb-2 flex items-center gap-2 text-sm text-body">
+            <input type="checkbox" checked={isPrimary} onChange={(e) => setIsPrimary(e.target.checked)} className="h-4 w-4 " />
             {t("centers.primary")}
           </label>
           <div className="flex gap-2">
             <Button onClick={save} loading={saving} className="w-auto px-5">{editingId ? t("common.save") : t("centers.add")}</Button>
-            {editingId && <button onClick={resetForm} className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white">{t("common.cancel")}</button>}
+            {editingId && <button onClick={resetForm} className="btn btn-line">{t("common.cancel")}</button>}
           </div>
         </div>
 
-        <div className="rounded-xl border border-ink-800 bg-ink-900/50 p-2">
-          {centers.length === 0 && <div className="px-2 py-4 text-center text-xs text-slate-500">{t("centers.none")}</div>}
+        <div className="border-t border-line pt-4">
+          {centers.length === 0 && <div className="px-2 py-4 text-center text-xs text-muted">{t("centers.none")}</div>}
           <ul className="space-y-1">
             {centers.map((c) => (
-              <li key={c.id} className="flex items-center gap-2 rounded-lg border border-ink-800 px-2.5 py-2 text-sm">
-                <span className={c.is_primary ? "text-amber-400" : "text-brand-sage"}>{c.is_primary ? "★" : "●"}</span>
-                <button onClick={() => edit(c)} className="min-w-0 flex-1 truncate text-start text-slate-200 hover:text-white">{c.name}</button>
+              <li key={c.id} className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-sm">
+                <span className={c.is_primary ? "text-warn" : "text-accent"}>{c.is_primary ? "★" : "●"}</span>
+                <button onClick={() => edit(c)} className="min-w-0 flex-1 truncate text-start text-fg hover:text-fg">{c.name}</button>
                 {c.is_primary ? (
-                  <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-300">{t("centers.primary")}</span>
+                  <span className="shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[11.5px] text-warn">{t("centers.primary")}</span>
                 ) : (
-                  <button onClick={() => makePrimary(c)} className="shrink-0 text-[10px] text-slate-400 hover:text-brand-sage">{t("centers.makePrimary")}</button>
+                  <button onClick={() => makePrimary(c)} className="shrink-0 text-[11.5px] text-muted hover:text-accent">{t("centers.makePrimary")}</button>
                 )}
-                <button onClick={() => remove(c)} className="shrink-0 rounded-md border border-red-500/40 px-1.5 py-0.5 text-[10px] text-red-300 hover:bg-red-500/10">✕</button>
+                <button onClick={() => remove(c)} className="btn btn-danger-line btn-sm shrink-0">✕</button>
               </li>
             ))}
           </ul>

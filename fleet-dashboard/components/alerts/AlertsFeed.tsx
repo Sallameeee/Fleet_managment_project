@@ -18,6 +18,7 @@ import { listAlerts, getAlert, bulkAlerts, exportAlerts, type Alert, type AlertQ
 import { TripLink, dot, fmtDur, SeverityCounts } from "@/components/trips/ui";
 import { isNotificationSoundMuted, setNotificationSoundMuted, playNotificationSound } from "@/lib/notificationSound";
 import AlertDetail from "./AlertDetail";
+import { Bus, Dialog, Empty, ErrorNote, Field, Ic, Menu, Sk, cx } from "@/components/ui";
 import { fill, useNow, ago, lastedS, worstText, SEV_HEX, SevChip, LivePill, schoolT } from "./util";
 
 type Group = "none" | "trip" | "driver";
@@ -82,7 +83,7 @@ function sortRows(rows: Alert[], sort: AlertQuery["sort"]): Alert[] {
 }
 
 export default function AlertsFeed() {
-  const { t: t0, lang } = useT();
+  const { t: t0, tx, lang } = useT();
   const toast = useToast();
   const isSchool = useIsSchool();
   const t = useMemo(() => schoolT(t0, isSchool), [t0, isSchool]);
@@ -127,7 +128,8 @@ export default function AlertsFeed() {
   const [openId, setOpenId] = useState<string | null>(sp.get("alert"));
   const [opened, setOpened] = useState<Alert | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [viewName, setViewName] = useState("");
   const [muted, setMuted] = useState(false);
   const [lists, setLists] = useState<{ drivers: { id: string; name: string }[]; vehicles: { id: string; name: string }[]; routes: { id: string; name: string }[] }>({ drivers: [], vehicles: [], routes: [] });
   const lastSync = useRef<string>(new Date().toISOString());
@@ -312,9 +314,8 @@ export default function AlertsFeed() {
     if (v.group) setGroup(v.group);
   }
 
-  function saveView() {
-    const name = window.prompt(t("al.view.namePrompt"));
-    if (!name?.trim()) return;
+  function saveView(name: string) {
+    if (!name.trim()) return;
     const v: View = { id: `v${Date.now()}`, name: name.trim(), q: { ...q }, group };
     const next = [...saved, v];
     setSaved(next);
@@ -346,7 +347,7 @@ export default function AlertsFeed() {
     return [...m.values()];
   }, [sorted, group, t]);
 
-  const selectCls = "rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-slate-100 focus:border-brand focus:outline-none";
+  const selectCls = "field field-sm !w-auto";
   const anySelected = selected.size > 0;
 
   function toggle(id: string) {
@@ -374,38 +375,35 @@ export default function AlertsFeed() {
   );
 
   return (
-    <section className="space-y-4">
-      {/* happening now */}
+    <section>
+      {/* happening now: what is still going on, longest first */}
       {ongoing.length > 0 && (
-        <div className="rounded-xl border border-ink-800 bg-ink-900/50 p-3">
-          <div className="mb-2 flex items-center gap-2 px-1">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-50" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
-            </span>
-            <h2 className="text-[13px] font-semibold text-slate-200">{t("al.now")}</h2>
-            <span className="text-xs text-slate-500">{localizeDigits(String(ongoing.length), lang)}</span>
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="mb-6">
+          <h2 className="t-sec mb-2 flex items-center gap-2">
+            <span className="dot dot-bad live-dot" aria-hidden />
+            {t("al.now")}
+            <span className="text-[13px] font-normal text-muted tnum">{localizeDigits(String(ongoing.length), lang)}</span>
+          </h2>
+          <div className="grid grid-cols-1 border-t border-line sm:grid-cols-2 xl:grid-cols-3">
             {ongoing.map((a) => (
               <button
                 key={a.id}
                 onClick={() => open(a)}
-                className={
-                  "group relative w-64 shrink-0 overflow-hidden rounded-lg border bg-ink-950/60 px-3 py-2.5 text-start transition-colors hover:bg-ink-900 " +
-                  (a.severity === "red" ? "border-red-500/40" : "border-amber-400/30") +
-                  (openId === a.id ? " ring-1 ring-brand" : "")
-                }
+                className={cx(
+                  "group relative min-w-0 border-b border-line px-3 py-2.5 text-start transition-colors hover:bg-hover sm:[&:nth-child(2n)]:border-s xl:[&:nth-child(2n)]:border-s-0 xl:[&:not(:nth-child(3n+1))]:border-s",
+                  openId === a.id && "bg-hover",
+                )}
               >
-                <span className="absolute inset-y-0 start-0 w-1" style={{ background: SEV_HEX[a.severity] }} />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-white">{alertLabel(t, lang, a.type, { type_label: a.type_label, type_label_ar: a.type_label_ar })}</span>
-                  <span className={"shrink-0 text-sm font-semibold tabular-nums " + (a.severity === "red" ? "text-red-300" : "text-amber-300")}>{fmtDur(lastedS(a, now), lang)}</span>
-                </div>
-                <div className="mt-0.5 truncate text-xs text-slate-400">
-                  {[a.driver_name, a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : null, a.trip_code].filter(Boolean).join(dot(lang))}
-                </div>
-                {worstText(a, lang) && <div className="mt-1 text-xs text-slate-300">{t("al.d.worst")}: {worstText(a, lang)}</div>}
+                <span className={cx("absolute inset-y-2 start-0 w-[3px] rounded-full", a.severity === "red" ? "bg-bad-solid" : "bg-warn-solid")} aria-hidden />
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-[14px] font-medium text-fg">{alertLabel(t, lang, a.type, { type_label: a.type_label, type_label_ar: a.type_label_ar })}</span>
+                  <span className={cx("shrink-0 text-[13px] font-semibold tnum", a.severity === "red" ? "text-bad" : "text-warn")}>{fmtDur(lastedS(a, now), lang)}</span>
+                </span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
+                  {a.vehicle_bus_number && <Bus n={localizeDigits(a.vehicle_bus_number, lang)} />}
+                  <bdi className="truncate">{[a.driver_name, a.trip_code].filter(Boolean).join(dot(lang))}</bdi>
+                </span>
+                {worstText(a, lang) && <span className="mt-0.5 block truncate text-[12.5px] text-body">{t("al.d.worst")}: {worstText(a, lang)}</span>}
               </button>
             ))}
           </div>
@@ -413,35 +411,30 @@ export default function AlertsFeed() {
       )}
 
       {/* quick views + saved views */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {views.map((v) => (
-          <button
-            key={v.id}
-            onClick={() => applyView(v)}
-            className={
-              "rounded-full border px-3 py-1 text-[13px] transition-colors " +
-              (activeView === v.id ? "border-brand/60 bg-brand/15 text-white" : "border-ink-700 text-slate-400 hover:border-ink-600 hover:text-slate-200")
-            }
-          >
-            {t(`al.view.${v.id}`)}
-          </button>
-        ))}
-        {saved.map((v) => (
-          <span key={v.id} className={"inline-flex items-center rounded-full border text-[13px] " + (activeView === v.id ? "border-brand/60 bg-brand/15 text-white" : "border-ink-700 text-slate-400")}>
-            <button onClick={() => applyView(v)} className="py-1 ps-3 pe-1.5 hover:text-slate-200">{v.name}</button>
-            <button onClick={() => removeView(v.id)} aria-label={t("al.view.remove")} title={t("al.view.remove")} className="pe-2 text-slate-500 hover:text-red-300">×</button>
-          </span>
-        ))}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <div className="seg max-w-full overflow-x-auto" role="group" aria-label={tx("Views", "طرق العرض")}>
+          {views.map((v) => (
+            <button key={v.id} type="button" aria-pressed={activeView === v.id} onClick={() => applyView(v)}>
+              {t(`al.view.${v.id}`)}
+            </button>
+          ))}
+          {saved.map((v) => (
+            <span key={v.id} className="inline-flex items-center">
+              <button type="button" aria-pressed={activeView === v.id} onClick={() => applyView(v)}>{v.name}</button>
+              <button type="button" onClick={() => removeView(v.id)} aria-label={t("al.view.remove")} title={t("al.view.remove")} className="!px-1 text-faint hover:!text-bad">
+                <Ic n="close" size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
         {!activeView && (
-          <button onClick={saveView} className="rounded-full border border-dashed border-ink-600 px-3 py-1 text-[13px] text-slate-400 hover:border-brand hover:text-white">
-            + {t("al.view.save")}
+          <button onClick={() => { setViewName(""); setNaming(true); }} className="btn btn-quiet btn-sm">
+            <Ic n="plus" size={14} />
+            {t("al.view.save")}
           </button>
         )}
-        <div className="ms-auto flex items-center gap-2 text-xs text-slate-500" title={t("al.liveHint")}>
-          <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-brand" />
-          </span>
+        <div className="ms-auto flex items-center gap-2 text-[12.5px] text-muted" title={t("al.liveHint")}>
+          <span className="dot dot-good live-dot" aria-hidden />
           {t("al.live")}
           <button
             onClick={() => {
@@ -452,211 +445,214 @@ export default function AlertsFeed() {
             }}
             title={muted ? t("ev.soundOff") : t("ev.soundOn")}
             aria-label={muted ? t("ev.soundOff") : t("ev.soundOn")}
-            className={"rounded-md p-1 transition-colors hover:bg-ink-800 " + (muted ? "text-slate-600" : "text-brand-sage")}
+            className={cx("btn btn-quiet btn-icon btn-sm", muted ? "text-faint" : "text-accent")}
           >
-            {muted ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></svg>
-            ) : (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
-            )}
+            <Ic n={muted ? "mute" : "sound"} size={15} />
           </button>
         </div>
       </div>
 
       {/* filters */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            value={q.q ?? ""}
-            onChange={(e) => setFilter({ q: e.target.value })}
-            placeholder={t("al.f.search")}
-            dir="ltr"
-            className="w-32 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 font-mono text-sm text-slate-100 placeholder:font-sans placeholder:text-slate-500 focus:border-brand focus:outline-none"
-          />
-          <div className="inline-flex overflow-hidden rounded-lg border border-ink-700" role="group" aria-label={t("al.f.severity")}>
-            {(["red", "yellow", "green"] as Severity[]).map((s) => {
-              const on = sev.includes(s);
-              return (
-                <button
-                  key={s}
-                  onClick={() => setFilter({ severity: (on ? sev.filter((x) => x !== s) : [...sev, s]).join(",") })}
-                  className={"inline-flex items-center gap-1.5 border-e border-ink-700 px-2.5 py-1.5 text-[13px] last:border-e-0 transition-colors " + (on ? "bg-ink-800 text-white" : "text-slate-400 hover:text-slate-200")}
-                >
-                  <span className="h-2 w-2 rounded-full" style={{ background: SEV_HEX[s], opacity: on ? 1 : 0.5 }} />
-                  {t(`sev.${s}`)}
-                </button>
-              );
-            })}
-          </div>
-          <select value={q.type ?? ""} onChange={(e) => setFilter({ type: e.target.value })} className={selectCls}>
-            <option value="">{t("al.f.allTypes")}</option>
-            {ALL_ALERT_TYPES.map((ty) => (
-              <option key={ty} value={ty}>{alertLabel(t, lang, ty)}</option>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Ic n="search" size={14} className="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-faint" />
+          <input value={q.q ?? ""} onChange={(e) => setFilter({ q: e.target.value })} placeholder={t("al.f.search")} aria-label={t("al.f.search")} className="field field-sm !w-40 !ps-7 tnum" />
+        </div>
+        <div className="seg" role="group" aria-label={t("al.f.severity")}>
+          {(["red", "yellow", "green"] as Severity[]).map((s) => {
+            const on = sev.includes(s);
+            return (
+              <button key={s} type="button" aria-pressed={on} onClick={() => setFilter({ severity: (on ? sev.filter((x) => x !== s) : [...sev, s]).join(",") })}>
+                <span className={cx("dot", s === "red" ? "dot-bad" : s === "yellow" ? "dot-warn" : "dot-good")} aria-hidden />
+                {t(`sev.${s}`)}
+              </button>
+            );
+          })}
+        </div>
+        <select value={q.type ?? ""} onChange={(e) => setFilter({ type: e.target.value })} className={cx(selectCls, q.type && "is-set")} aria-label={t("al.f.allTypes")}>
+          <option value="">{t("al.f.allTypes")}</option>
+          {ALL_ALERT_TYPES.map((ty) => (
+            <option key={ty} value={ty}>{alertLabel(t, lang, ty)}</option>
+          ))}
+        </select>
+        <select value={q.status ?? ""} onChange={(e) => setFilter({ status: e.target.value as AlertQuery["status"] })} className={cx(selectCls, q.status && "is-set")} aria-label={t("al.f.anyStatus")}>
+          <option value="">{t("al.f.anyStatus")}</option>
+          <option value="ongoing">{t("al.f.ongoing")}</option>
+          <option value="ended">{t("al.f.ended")}</option>
+        </select>
+        <select value={q.resolution ?? ""} onChange={(e) => setFilter({ resolution: e.target.value as AlertQuery["resolution"] })} className={cx(selectCls, q.resolution && "is-set")} aria-label={t("al.f.anyOutcome")}>
+          <option value="">{t("al.f.anyOutcome")}</option>
+          <option value="open">{t("al.f.open")}</option>
+          <option value="handled">{t("al.f.handled")}</option>
+          <option value="false_alarm">{t("al.f.false_alarm")}</option>
+          <option value="test">{t("al.f.test")}</option>
+        </select>
+        <button onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} className="btn btn-quiet btn-sm">
+          <Ic n="filter" size={14} />
+          {t("al.f.more")}
+        </button>
+        {!sameQuery(q, {}) && (
+          <button onClick={() => setQ({ sort: q.sort })} className="link text-[13px]">
+            {t("al.f.clear")}
+          </button>
+        )}
+        <div className="ms-auto flex items-center gap-2">
+          <select value={q.sort ?? "newest"} onChange={(e) => setFilter({ sort: e.target.value === "newest" ? undefined : (e.target.value as AlertQuery["sort"]) })} className={selectCls} aria-label={tx("Sort", "الترتيب")}>
+            {(["newest", "oldest", "severity", "longest"] as const).map((s) => (
+              <option key={s} value={s}>{t(`al.sort.${s}`)}</option>
             ))}
           </select>
-          <select value={q.status ?? ""} onChange={(e) => setFilter({ status: e.target.value as AlertQuery["status"] })} className={selectCls}>
-            <option value="">{t("al.f.anyStatus")}</option>
-            <option value="ongoing">{t("al.f.ongoing")}</option>
-            <option value="ended">{t("al.f.ended")}</option>
+          <select value={group} onChange={(e) => setGroup(e.target.value as Group)} className={selectCls} aria-label={tx("Group", "التجميع")}>
+            {(["none", "trip", "driver"] as const).map((g) => (
+              <option key={g} value={g}>{t(`al.group.${g}`)}</option>
+            ))}
           </select>
-          <select value={q.resolution ?? ""} onChange={(e) => setFilter({ resolution: e.target.value as AlertQuery["resolution"] })} className={selectCls}>
-            <option value="">{t("al.f.anyOutcome")}</option>
-            <option value="open">{t("al.f.open")}</option>
-            <option value="handled">{t("al.f.handled")}</option>
-            <option value="false_alarm">{t("al.f.false_alarm")}</option>
-            <option value="test">{t("al.f.test")}</option>
-          </select>
-          <button onClick={() => setMoreOpen((o) => !o)} className={"rounded-lg border px-2.5 py-1.5 text-sm transition-colors " + (moreOpen ? "border-ink-600 text-white" : "border-ink-700 text-slate-400 hover:text-slate-200")}>
-            {t("al.f.more")} {moreOpen ? "▴" : "▾"}
-          </button>
-          {!sameQuery(q, {}) && (
-            <button onClick={() => setQ({ sort: q.sort })} className="text-sm text-slate-500 hover:text-white">
-              {t("al.f.clear")}
-            </button>
-          )}
-          <div className="ms-auto flex items-center gap-2">
-            <select value={q.sort ?? "newest"} onChange={(e) => setFilter({ sort: e.target.value === "newest" ? undefined : (e.target.value as AlertQuery["sort"]) })} className={selectCls}>
-              {(["newest", "oldest", "severity", "longest"] as const).map((s) => (
-                <option key={s} value={s}>{t(`al.sort.${s}`)}</option>
-              ))}
-            </select>
-            <select value={group} onChange={(e) => setGroup(e.target.value as Group)} className={selectCls}>
-              {(["none", "trip", "driver"] as const).map((g) => (
-                <option key={g} value={g}>{t(`al.group.${g}`)}</option>
-              ))}
-            </select>
-            <div className="relative">
-              <button onClick={() => setExportOpen((o) => !o)} className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white">
-                {t("al.export")} ▾
-              </button>
-              {exportOpen && (
-                <div className="absolute end-0 z-20 mt-1 w-56 overflow-hidden rounded-lg border border-ink-700 bg-ink-900 shadow-2xl">
-                  {(["xlsx", "csv"] as const).map((f) => (
-                    <button
-                      key={f}
-                      onClick={() => {
-                        setExportOpen(false);
-                        exportAlerts(q, f, lang).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
-                      }}
-                      className="block w-full px-3 py-2 text-start text-sm text-slate-200 hover:bg-ink-800"
-                    >
-                      {f === "xlsx" ? t("al.exportXlsx") : t("al.exportCsv")}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <Menu
+            label={t("al.export")}
+            button={<><Ic n="download" size={15} />{t("al.export")}</>}
+            items={(["xlsx", "csv"] as const).map((f) => ({
+              label: f === "xlsx" ? t("al.exportXlsx") : t("al.exportCsv"),
+              onClick: () => exportAlerts(q, f, lang).catch((e) => toast.error(e instanceof Error ? e.message : String(e))),
+            }))}
+          />
         </div>
-        {moreOpen && (
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={q.driver_id ?? ""} onChange={(e) => setFilter({ driver_id: e.target.value })} className={selectCls}>
-              <option value="">{t("al.f.allDrivers")}</option>
-              {lists.drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <select value={q.vehicle_id ?? ""} onChange={(e) => setFilter({ vehicle_id: e.target.value })} className={selectCls}>
-              <option value="">{t("al.f.allVehicles")}</option>
-              {lists.vehicles.map((d) => <option key={d.id} value={d.id}>{localizeDigits(d.name, lang)}</option>)}
-            </select>
-            <select value={q.route_id ?? ""} onChange={(e) => setFilter({ route_id: e.target.value })} className={selectCls}>
-              <option value="">{t("al.f.allRoutes")}</option>
-              {lists.routes.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <label className="flex items-center gap-1.5 text-sm text-slate-400">
-              {t("al.f.from")}
-              <input type="date" value={q.date_from ?? ""} onChange={(e) => setFilter({ date_from: e.target.value })} className={selectCls} />
-            </label>
-            <label className="flex items-center gap-1.5 text-sm text-slate-400">
-              {t("al.f.to")}
-              <input type="date" value={q.date_to ?? ""} onChange={(e) => setFilter({ date_to: e.target.value })} className={selectCls} />
-            </label>
-          </div>
-        )}
       </div>
+      {moreOpen && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select value={q.driver_id ?? ""} onChange={(e) => setFilter({ driver_id: e.target.value })} className={cx(selectCls, q.driver_id && "is-set")} aria-label={t("al.f.allDrivers")}>
+            <option value="">{t("al.f.allDrivers")}</option>
+            {lists.drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          <select value={q.vehicle_id ?? ""} onChange={(e) => setFilter({ vehicle_id: e.target.value })} className={cx(selectCls, q.vehicle_id && "is-set")} aria-label={t("al.f.allVehicles")}>
+            <option value="">{t("al.f.allVehicles")}</option>
+            {lists.vehicles.map((d) => <option key={d.id} value={d.id}>{localizeDigits(d.name, lang)}</option>)}
+          </select>
+          <select value={q.route_id ?? ""} onChange={(e) => setFilter({ route_id: e.target.value })} className={cx(selectCls, q.route_id && "is-set")} aria-label={t("al.f.allRoutes")}>
+            <option value="">{t("al.f.allRoutes")}</option>
+            {lists.routes.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          <label className="flex items-center gap-1.5 text-[13px] text-muted">
+            {t("al.f.from")}
+            <input type="date" value={q.date_from ?? ""} onChange={(e) => setFilter({ date_from: e.target.value })} className={selectCls} />
+          </label>
+          <label className="flex items-center gap-1.5 text-[13px] text-muted">
+            {t("al.f.to")}
+            <input type="date" value={q.date_to ?? ""} onChange={(e) => setFilter({ date_to: e.target.value })} className={selectCls} />
+          </label>
+        </div>
+      )}
 
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+      {error && <div className="mt-4"><ErrorNote onRetry={() => load()}>{error}</ErrorNote></div>}
 
       {/* the list */}
-      {canAct && sorted.length > 0 && (
-        <div className="flex items-center gap-3 px-1 text-xs text-slate-500">
+      <div className="mt-5 flex h-8 items-center gap-3 border-b border-line text-[12.5px] text-muted">
+        {canAct && sorted.length > 0 && (
           <label className="inline-flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
               checked={anySelected && selected.size === sorted.length}
               onChange={(e) => setSelected(e.target.checked ? new Set(sorted.map((x) => x.id)) : new Set())}
-              className="h-3.5 w-3.5 accent-[#3AA76D]"
             />
             {t("al.bulk.selectAll")}
           </label>
-          <span>{fill(t("al.shown"), { n: localizeDigits(String(sorted.length), lang) })}</span>
-        </div>
-      )}
+        )}
+        {sorted.length > 0 && <span className="tnum">{fill(t("al.shown"), { n: localizeDigits(String(sorted.length), lang) })}</span>}
+      </div>
       {loading && rows.length === 0 ? (
-        <div className="space-y-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-[84px] animate-pulse rounded-xl border border-ink-800 bg-ink-900/40" />
+        <ul aria-busy>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <li key={i} className="flex gap-4 border-b border-line px-4 py-3.5">
+              <div className="flex-1 space-y-2"><Sk w="30%" h={13} /><Sk w="70%" h={12} /><Sk w="40%" h={11} /></div>
+              <Sk w={56} h={12} />
+            </li>
           ))}
-        </div>
+        </ul>
       ) : sorted.length === 0 ? (
-        <div className="rounded-xl border border-ink-800 bg-ink-900/30 px-6 py-12 text-center text-sm text-slate-400">
-          {activeView === "attention" ? t("al.emptyAttention") : t("al.empty")}
-        </div>
+        <Empty
+          className="border-t-0"
+          title={activeView === "attention" ? t("al.emptyAttention") : t("al.empty")}
+          action={!sameQuery(q, {}) ? <button onClick={() => setQ({ sort: q.sort })} className="btn btn-line">{t("al.f.clear")}</button> : null}
+        />
       ) : groups ? (
-        <div className="space-y-5">
+        <div>
           {groups.map((g) => {
             const c = { red: 0, yellow: 0, green: 0 };
             g.rows.forEach((r) => (c[r.severity] += 1));
             return (
-              <div key={g.key}>
-                <div className="mb-2 flex flex-wrap items-center gap-3 px-1">
+              <div key={g.key} className="mt-5 first:mt-3">
+                <div className="flex flex-wrap items-center gap-3 border-b border-line pb-2">
                   {group === "trip" && g.trip?.trip_id && g.trip.trip_code ? (
                     <span onClick={(e) => e.stopPropagation()}>
                       <TripLink id={g.trip.trip_id} code={g.trip.trip_code} />
                     </span>
                   ) : (
-                    <span className="text-sm font-semibold text-slate-200">{g.title}</span>
+                    <bdi className="text-[14px] font-semibold text-fg">{g.title}</bdi>
                   )}
-                  {group === "trip" && g.trip && (
-                    <span className="text-xs text-slate-500">{[g.trip.driver_name, g.trip.route_name].filter(Boolean).join(dot(lang))}</span>
-                  )}
-                  <SeverityCounts c={c} />
+                  {group === "trip" && g.trip && <bdi className="text-[12.5px] text-muted">{[g.trip.driver_name, g.trip.route_name].filter(Boolean).join(dot(lang))}</bdi>}
+                  <span className="text-[12.5px]"><SeverityCounts c={c} /></span>
                 </div>
-                <ul className="space-y-1.5">{g.rows.map(renderRow)}</ul>
+                <ul>{g.rows.map(renderRow)}</ul>
               </div>
             );
           })}
         </div>
       ) : (
-        <ul className="space-y-1.5">{sorted.map(renderRow)}</ul>
+        <ul>{sorted.map(renderRow)}</ul>
       )}
       {hasMore && (
-        <div className="flex justify-center">
-          <button onClick={loadMore} className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white">
-            {t("al.more")}
-          </button>
+        <div className="mt-4 flex justify-center">
+          <button onClick={loadMore} className="btn btn-line">{t("al.more")}</button>
         </div>
       )}
 
       {/* bulk bar */}
       {anySelected && canAct && (
         <div className="fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-ink-700 bg-ink-900/95 px-3 py-2 shadow-2xl backdrop-blur">
-            <span className="px-1 text-sm text-slate-300">{fill(t("al.bulk.selected"), { n: localizeDigits(String(selected.size), lang) })}</span>
-            <button onClick={() => bulk("handled")} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-sage">{t("al.bulk.handled")}</button>
-            <button onClick={() => bulk("read")} className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white">{t("al.bulk.read")}</button>
-            <button onClick={() => bulk("false_alarm")} className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white">{t("al.a.false")}</button>
-            <button onClick={() => bulk("test")} className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white">{t("al.a.test")}</button>
-            <button onClick={() => bulk("reopen")} className="rounded-lg border border-ink-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white">{t("al.bulk.reopen")}</button>
-            <button onClick={() => setSelected(new Set())} className="px-2 text-sm text-slate-500 hover:text-white">{t("al.bulk.clear")}</button>
+          <div className="pop flex flex-wrap items-center gap-1.5 px-2 py-1.5">
+            <span className="px-2 text-[13px] font-medium text-fg tnum">{fill(t("al.bulk.selected"), { n: localizeDigits(String(selected.size), lang) })}</span>
+            <button onClick={() => bulk("handled")} className="btn btn-primary btn-sm">{t("al.bulk.handled")}</button>
+            <button onClick={() => bulk("read")} className="btn btn-line btn-sm">{t("al.bulk.read")}</button>
+            <button onClick={() => bulk("false_alarm")} className="btn btn-line btn-sm">{t("al.a.false")}</button>
+            <button onClick={() => bulk("test")} className="btn btn-line btn-sm">{t("al.a.test")}</button>
+            <button onClick={() => bulk("reopen")} className="btn btn-line btn-sm">{t("al.bulk.reopen")}</button>
+            <button onClick={() => setSelected(new Set())} className="btn btn-quiet btn-sm">{t("al.bulk.clear")}</button>
           </div>
         </div>
       )}
 
+      <Dialog
+        open={naming}
+        onClose={() => setNaming(false)}
+        size="sm"
+        title={t("al.view.save")}
+        footer={
+          <>
+            <button className="btn btn-quiet" onClick={() => setNaming(false)}>{tx("Cancel", "إلغاء")}</button>
+            <button className="btn btn-primary" disabled={!viewName.trim()} onClick={() => { saveView(viewName); setNaming(false); }}>{tx("Save", "حفظ")}</button>
+          </>
+        }
+      >
+        <Field label={t("al.view.namePrompt")}>
+          <input
+            autoFocus
+            value={viewName}
+            onChange={(e) => setViewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && viewName.trim()) {
+                saveView(viewName);
+                setNaming(false);
+              }
+            }}
+            className="field"
+          />
+        </Field>
+      </Dialog>
+
       {/* one alert, opened in place */}
       {openId && (
         <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true">
-          <button aria-label={t("al.d.close")} onClick={() => setOpenId(null)} className="absolute inset-0 bg-ink-950/60 backdrop-blur-[1px]" />
-          <div className="relative h-full w-full max-w-[860px] border-s border-ink-800 bg-ink-950 shadow-2xl">
+          <button aria-label={t("al.d.close")} onClick={() => setOpenId(null)} className="scrim absolute inset-0" />
+          <div className="drawer relative h-full w-full max-w-[860px] overflow-hidden border-s border-line bg-surface">
             {opened ? (
               <AlertDetail
                 alert={opened}
@@ -671,7 +667,7 @@ export default function AlertsFeed() {
                 isSchool={isSchool}
               />
             ) : (
-              <div className="p-6 text-sm text-slate-500">{t("common.loading")}</div>
+              <div className="space-y-3 p-6"><Sk w="40%" h={20} /><Sk w="70%" h={13} /><Sk h={280} /></div>
             )}
           </div>
         </div>
@@ -714,12 +710,15 @@ function AlertRow({
   return (
     <li
       onClick={onOpen}
-      className={
-        "group relative flex cursor-pointer gap-3 overflow-hidden rounded-xl border px-4 py-3 transition-colors duration-700 " +
-        (active ? "border-brand/50 bg-ink-900" : fresh ? "border-sky-500/40 bg-sky-500/[0.07]" : a.severity === "red" && !closed ? "border-red-500/25 bg-red-500/[0.04] hover:bg-red-500/[0.07]" : "border-ink-800 bg-ink-900/30 hover:bg-ink-900/70")
-      }
+      className={cx(
+        "group relative flex cursor-pointer gap-3 border-b border-line py-3 pe-2 ps-4 transition-colors duration-500",
+        active ? "bg-hover" : fresh ? "bg-info-soft" : "hover:bg-hover",
+      )}
     >
-      <span className="absolute inset-y-0 start-0 w-1" style={{ background: SEV_HEX[a.severity], opacity: quiet || closed ? 0.45 : 1 }} />
+      <span
+        className={cx("absolute inset-y-3 start-0 w-[3px] rounded-full", a.severity === "red" ? "bg-bad-solid" : a.severity === "yellow" ? "bg-warn-solid" : "bg-done", (quiet || closed) && "opacity-40")}
+        aria-hidden
+      />
       {canAct && (
         <input
           type="checkbox"
@@ -727,55 +726,56 @@ function AlertRow({
           onClick={(e) => e.stopPropagation()}
           onChange={onToggle}
           aria-label={t("al.bulk.select")}
-          className={"mt-1 h-3.5 w-3.5 shrink-0 accent-[#3AA76D] transition-opacity " + (selecting || checked ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100")}
+          className={"mt-[3px] shrink-0 transition-opacity " + (selecting || checked ? "opacity-100" : "opacity-0 focus:opacity-100 group-hover:opacity-100")}
         />
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          {!a.is_read && !closed && <span className="h-1.5 w-1.5 rounded-full bg-sky-400" title={t("al.row.unread")} />}
-          <span className={"text-sm font-semibold " + (quiet || closed ? "text-slate-300" : "text-white")}>{label}</span>
-          {!quiet && <SevChip s={a.severity} t={t} small />}
+          {!a.is_read && !closed && <span className="dot dot-info" title={t("al.row.unread")} />}
+          <span className={cx("text-[14px] font-semibold", quiet || closed ? "text-body" : "text-fg")}>{label}</span>
+          {!quiet && !closed && <SevChip s={a.severity} t={t} small />}
           {ongoing && <LivePill t={t} />}
-          {cause && <span className="rounded-full border border-ink-700 px-1.5 py-px text-[10px] text-slate-300">{cause}</span>}
+          {cause && <span className="chip chip-line">{cause}</span>}
         </div>
-        <p className={"mt-0.5 line-clamp-2 text-sm leading-snug " + (quiet || closed ? "text-slate-500" : "text-slate-300")}>{text}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-slate-500">
-          {[a.driver_name, a.vehicle_bus_number ? localizeDigits(a.vehicle_bus_number, lang) : null, a.route_name].filter(Boolean).join(dot(lang))}
+        <p className={cx("mt-0.5 line-clamp-2 text-[13.5px] leading-snug", quiet || closed ? "text-muted" : "text-body")}>{text}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+          {a.vehicle_bus_number && <Bus n={localizeDigits(a.vehicle_bus_number, lang)} />}
+          <bdi>{[a.driver_name, a.route_name].filter(Boolean).join(dot(lang))}</bdi>
           {a.trip_id && a.trip_code && (
-            <span onClick={(e) => e.stopPropagation()} className="ms-1.5">
+            <span onClick={(e) => e.stopPropagation()}>
               <TripLink id={a.trip_id} code={a.trip_code} event={a.id} />
             </span>
           )}
         </div>
         {sm && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
             {sm.red + sm.yellow === 0 ? (
-              <span className="text-brand-sage/80">{t("al.row.clean")}</span>
+              <span className="text-accent">{t("al.row.clean")}</span>
             ) : (
               <>
                 <SeverityCounts c={sm} showGreen={false} />
                 {sm.top[0] && (
-                  <span className="text-slate-500">
+                  <span className="text-muted">
                     {t("al.row.mostly")} {lang === "ar" ? sm.top[0].label_ar : sm.top[0].label.toLowerCase()} ({localizeDigits(String(sm.top[0].count), lang)})
                   </span>
                 )}
-                {sm.open > 0 && <span className="text-amber-300/80">{fill(t("al.row.openN"), { n: localizeDigits(String(sm.open), lang) })}</span>}
+                {sm.open > 0 && <span className="text-warn">{fill(t("al.row.openN"), { n: localizeDigits(String(sm.open), lang) })}</span>}
               </>
             )}
           </div>
         )}
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1 text-end">
-        <span className="text-sm tabular-nums text-slate-300">{a.started_at ? fmtTime(a.started_at, lang) : "—"}</span>
-        <span className="text-[11px] text-slate-500">{ago(a.started_at, lang, t, now)}</span>
+      <div className="flex w-[104px] shrink-0 flex-col items-end gap-0.5 text-end">
+        <span className="text-[13.5px] font-medium text-fg tnum">{a.started_at ? fmtTime(a.started_at, lang) : "–"}</span>
+        <span className="text-[12px] text-muted">{ago(a.started_at, lang, t, now)}</span>
         {a.kind === "episode" && (ongoing || a.duration_s) ? (
-          <span className={"text-[11px] tabular-nums " + (ongoing ? "text-sky-300" : "text-slate-500")}>
+          <span className={cx("text-[12px] tnum", ongoing ? "text-info" : "text-muted")}>
             {ongoing ? fill(t("al.nowFor"), { d: fmtDur(lastedS(a, now), lang) }) : fmtDur(a.duration_s, lang)}
             {worst && !ongoing ? `${dot(lang)}${worst}` : ""}
           </span>
         ) : null}
         {closed && (
-          <span className={"mt-0.5 rounded-full border px-1.5 py-px text-[10px] " + (a.resolution === "handled" ? "border-brand/40 text-brand-sage" : "border-slate-500/40 text-slate-400")}>
+          <span className={cx("chip mt-0.5", a.resolution === "handled" ? "chip-good" : "chip-line")}>
             {a.resolution === "handled" ? (a.resolved_by_name ? fill(t("al.row.handledBy"), { n: a.resolved_by_name }) : t("al.row.handled")) : t(`al.f.${a.resolution}`)}
           </span>
         )}

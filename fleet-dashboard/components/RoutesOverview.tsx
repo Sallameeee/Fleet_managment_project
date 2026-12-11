@@ -71,10 +71,10 @@ export default function RoutesOverview({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950">
-      <header className="flex items-center justify-between border-b border-ink-800 px-5 py-3">
-        <h2 className="text-lg font-semibold text-white">{t("routes.allRoutes")} ({routes.length})</h2>
-        <button onClick={onClose} className="text-slate-400 hover:text-white" aria-label="Close">✕</button>
+    <div className="fixed inset-0 z-50 flex flex-col bg-canvas">
+      <header className="flex items-center justify-between border-b border-line px-5 py-3">
+        <h2 className="t-sec">{t("routes.allRoutes")} ({routes.length})</h2>
+        <button onClick={onClose} className="text-muted hover:text-fg" aria-label="Close">✕</button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -84,9 +84,9 @@ export default function RoutesOverview({
         </div>
 
         {/* Legend */}
-        <aside className="w-72 shrink-0 overflow-y-auto border-s border-ink-800 bg-ink-900/50 p-3">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.allRoutes")}</h3>
-          {routes.length === 0 && <p className="text-xs text-slate-500">{t("common.none")}</p>}
+        <aside className="w-72 shrink-0 overflow-y-auto border-s border-line bg-transparent p-3">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("routes.allRoutes")}</h3>
+          {routes.length === 0 && <p className="text-xs text-muted">{t("common.none")}</p>}
           <ul className="space-y-1">
             {routes.map((r, i) => {
               const hasPath = routeCoords(r).length >= 2;
@@ -95,11 +95,11 @@ export default function RoutesOverview({
                   <button
                     onClick={() => focusRoute(r.id)}
                     disabled={!hasPath}
-                    className="flex w-full items-center gap-2 rounded-lg border border-ink-800 px-2.5 py-2 text-start text-sm hover:border-ink-700 disabled:opacity-50"
+                    className="flex w-full items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-start text-sm hover:border-faint disabled:opacity-50"
                   >
                     <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: routeColor(r.color, i) }} />
-                    <span className="min-w-0 flex-1 truncate text-slate-200">{r.name}</span>
-                    <span className="shrink-0 text-[11px] text-slate-500">
+                    <span className="min-w-0 flex-1 truncate text-fg">{r.name}</span>
+                    <span className="shrink-0 text-[12px] text-muted">
                       {hasPath ? (r.total_km != null ? `${r.total_km} km` : `${r.stops?.length ?? 0}`) : t("routes.noGeometry")}
                     </span>
                   </button>

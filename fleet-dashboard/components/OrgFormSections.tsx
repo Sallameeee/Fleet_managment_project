@@ -8,9 +8,9 @@ import Icon from "@/components/Icon";
 /** A titled card that visually separates one section of the org form. */
 export function FormSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-ink-800 bg-ink-900/40 p-4">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</h3>
-      {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
+    <section className="border-t border-line pt-4">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</h3>
+      {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
       <div className="mt-3 space-y-3">{children}</div>
     </section>
   );
@@ -43,7 +43,7 @@ export function ModuleFeaturesSection({
   const { t } = useT();
   const moduleChanged = originalModule != null && module !== originalModule;
   const selectCls =
-    "w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-slate-100 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/40";
+    "w-full rounded-[6px] bg-sunken px-3 py-2.5 text-fg focus:border-accent-solid focus:outline-none focus:ring-2 focus:ring-accent-solid/40";
 
   return (
     <>
@@ -61,11 +61,11 @@ export function ModuleFeaturesSection({
           </select>
         </label>
         {moduleChanged ? (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          <div className="note note-warn">
             <Icon name="warning" className="me-1" />{t("orgs.moduleChangedReset")}
           </div>
         ) : (
-          <p className="text-xs text-slate-500">{t("orgs.moduleResetHint")}</p>
+          <p className="text-xs text-muted">{t("orgs.moduleResetHint")}</p>
         )}
       </FormSection>
 

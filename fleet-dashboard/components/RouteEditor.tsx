@@ -23,6 +23,7 @@ import {
 import { useT } from "@/lib/i18n";
 import MapView, { type MapboxMap } from "@/components/MapView";
 import Button from "@/components/Button";
+import { Ic } from "@/components/ui";
 
 /** Feature flags (ON unless set to "0"). */
 const WAYPOINTS_ON = process.env.NEXT_PUBLIC_ROUTE_WAYPOINTS !== "0";
@@ -851,11 +852,11 @@ export default function RouteEditor({
   const menuIdx = menu ? points.findIndex((p) => p.id === menu.id) : -1;
 
   const circleBtn =
-    "flex h-11 w-11 items-center justify-center rounded-full border border-ink-700 bg-ink-900/95 text-white shadow-lg transition-colors hover:bg-ink-800 md:h-9 md:w-9";
+    "flex h-11 w-11 items-center justify-center rounded-full border border-line-strong bg-raised text-fg shadow-lg transition-colors hover:bg-hover md:h-9 md:w-9";
   const circleAdd =
-    "flex h-11 w-11 items-center justify-center rounded-full bg-brand text-xl font-bold leading-none text-white shadow-lg ring-2 ring-white transition hover:brightness-110 md:h-9 md:w-9 md:text-lg";
+    "flex h-11 w-11 items-center justify-center rounded-full bg-accent-solid text-xl font-bold leading-none text-on-accent shadow-lg ring-2 ring-white transition hover:brightness-110 md:h-9 md:w-9 md:text-lg";
   const pillBtn =
-    "flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-700 bg-ink-900/95 px-3 text-xs font-medium text-white shadow-lg transition-colors hover:border-brand hover:bg-ink-800 md:h-9";
+    "flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-raised px-3 text-xs font-medium text-fg shadow-lg transition-colors hover:border-accent-solid hover:bg-hover md:h-9";
 
   const topHint = pickMode
     ? t("routes.pickHint")
@@ -902,39 +903,39 @@ export default function RouteEditor({
         onDrop={() => onListDrop(i)}
         onClick={() => setSelectedId(p.id)}
         className={
-          "flex items-center gap-2 rounded-md border border-dashed px-2 py-1 text-[11px] transition-colors " +
-          (selected ? "border-brand/60 bg-brand/5" : "border-ink-800 hover:border-ink-700") +
+          "flex items-center gap-2 rounded-md border border-dashed px-2 py-1 text-[12px] transition-colors " +
+          (selected ? "border-accent-line bg-accent-soft" : "border-line hover:border-faint") +
           (nested ? " ms-3" : "")
         }
       >
         <span className="h-2.5 w-2.5 shrink-0 rounded-full border-2 bg-white" style={{ borderColor: color }} />
-        <span className="min-w-0 flex-1 truncate text-slate-500" title={t("routes.waypointHint")}>
+        <span className="min-w-0 flex-1 truncate text-muted" title={t("routes.waypointHint")}>
           {t("routes.kindWaypoint")}
-          {p.name ? <span className="text-slate-600"> · {p.name}</span> : null}
+          {p.name ? <span className="text-faint"> · {p.name}</span> : null}
         </span>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); toggleKind(p.id); }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-brand hover:text-white"
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong px-1.5 py-0.5 text-[11.5px] text-body hover:border-accent-solid hover:text-fg"
           title={t("routes.makeStop")}
         >
           {toggleIcon(true)} {t("routes.makeStopShort")}
         </button>
-        <button onClick={(e) => { e.stopPropagation(); removePoint(p.id); }} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-red-300" title={t("routes.remove")}>✕</button>
+        <button onClick={(e) => { e.stopPropagation(); removePoint(p.id); }} className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:text-bad" title={t("routes.remove")}>✕</button>
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950">
-      <header className="flex items-center justify-between border-b border-ink-800 px-5 py-3">
-        <h2 className="text-lg font-semibold text-white">{editing ? t("routes.editRoute") : t("routes.newRoute")}</h2>
-        <button onClick={onClose} className="text-slate-400 hover:text-white" aria-label="Close">✕</button>
+    <div className="fixed inset-0 z-50 flex flex-col bg-canvas">
+      <header className="flex items-center justify-between border-b border-line px-5 py-3">
+        <h2 className="t-sec">{editing ? t("routes.editRoute") : t("routes.newRoute")}</h2>
+        <button onClick={onClose} className="text-muted hover:text-fg" aria-label="Close">✕</button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex h-[42dvh] min-w-0 shrink-0 flex-col md:h-auto md:flex-1">
-          <div className="shrink-0 border-b border-ink-800 bg-ink-900/80 px-3 py-1.5 text-[11px] leading-snug text-slate-300 sm:text-xs">
+          <div className="shrink-0 border-b border-line bg-raised px-3 py-1.5 text-[12px] leading-snug text-body sm:text-xs">
             {topHint}
           </div>
           <div dir="ltr" className="relative min-h-0 flex-1">
@@ -943,7 +944,7 @@ export default function RouteEditor({
             {/* Point menu: the stop ⇄ pass-through switch is one tap, right on the point */}
             {menu && menuPos && menuPoint && (
               <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: menuPos.x, top: menuPos.y }}>
-                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
+                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-raised p-1.5 shadow-2xl ring-1 ring-line-strong backdrop-blur">
                   {WAYPOINTS_ON && (
                     <button
                       className={pillBtn + (isEnd(menuIdx) ? " opacity-50" : "")}
@@ -964,12 +965,12 @@ export default function RouteEditor({
                       </button>
                     </>
                   )}
-                  <button className={circleBtn + " hover:bg-red-500/20"} title={t("routes.remove")} aria-label={t("routes.remove")} onClick={(e) => { e.stopPropagation(); removeFromMenu(menu.id); }}>
+                  <button className={circleBtn + " hover:bg-bad-soft"} title={t("routes.remove")} aria-label={t("routes.remove")} onClick={(e) => { e.stopPropagation(); removeFromMenu(menu.id); }}>
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                   </button>
                 </div>
                 {endsHint && (
-                  <div className="mt-1.5 max-w-[220px] rounded-md bg-ink-900/95 px-2 py-1 text-center text-[11px] text-amber-200 shadow-lg ring-1 ring-amber-500/40">{t("routes.endsMustBeStops")}</div>
+                  <div className="mt-1.5 max-w-[220px] rounded-md bg-raised px-2 py-1 text-center text-[12px] text-warn shadow-lg ring-1 ring-warn-line">{t("routes.endsMustBeStops")}</div>
                 )}
               </div>
             )}
@@ -977,7 +978,7 @@ export default function RouteEditor({
             {/* Line click → add a stop or a pass-through point on this stretch */}
             {lineAdd && linePos && (
               <div data-tick={overlayTick} className="absolute z-20 -translate-x-1/2 -translate-y-1/2" style={{ left: linePos.x, top: linePos.y }}>
-                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-ink-900/95 p-1.5 shadow-2xl ring-1 ring-ink-700 backdrop-blur">
+                <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex items-center gap-2 rounded-full bg-raised p-1.5 shadow-2xl ring-1 ring-line-strong backdrop-blur">
                   <button className={circleAdd} title={t("routes.addStopHere")} aria-label={t("routes.addStopHere")} onClick={(e) => { e.stopPropagation(); confirmLineInsert("stop"); }}>+</button>
                   {WAYPOINTS_ON && (
                     <button className={pillBtn} title={t("routes.waypointHint")} onClick={(e) => { e.stopPropagation(); confirmLineInsert("waypoint"); }}>
@@ -1003,9 +1004,9 @@ export default function RouteEditor({
 
             {/* Legend: what the two kinds of point look like */}
             {WAYPOINTS_ON && points.some((p) => p.kind === "waypoint") && (
-              <div dir={lang === "ar" ? "rtl" : "ltr"} className="pointer-events-none absolute bottom-2 start-2 z-10 flex items-center gap-3 rounded-lg bg-ink-900/85 px-2.5 py-1.5 text-[11px] text-slate-300 shadow ring-1 ring-ink-700">
+              <div dir={lang === "ar" ? "rtl" : "ltr"} className="pointer-events-none absolute bottom-2 start-2 z-10 flex items-center gap-3 rounded-lg bg-raised px-2.5 py-1.5 text-[12px] text-body shadow ring-1 ring-line-strong">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white" style={{ background: color }}>{L("1")}</span>
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-fg" style={{ background: color }}>{L("1")}</span>
                   {t("routes.kindStop")}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -1018,27 +1019,27 @@ export default function RouteEditor({
         </div>
 
         {/* Side panel */}
-        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-ink-800 bg-ink-900/50 md:w-96 md:flex-none md:border-s md:border-t-0">
+        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-line bg-transparent md:w-96 md:flex-none md:border-s md:border-t-0">
           <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-4">
             <section className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.basics")}</h3>
+              <h3 className="text-[13px] font-semibold text-fg">{t("routes.basics")}</h3>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t("routes.routeNamePh")}
-                className="w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-sm text-slate-100 focus:border-brand focus:outline-none"
+                className="field"
               />
-              <label className="flex items-center justify-between gap-2 text-sm text-slate-300">
+              <label className="flex items-center justify-between gap-2 text-sm text-body">
                 <span>{t("routes.startTime")}</span>
                 <input
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="rounded-lg border border-ink-700 bg-ink-850 px-2 py-1.5 text-sm text-slate-100 focus:border-brand focus:outline-none"
+                  className="field field-sm"
                 />
               </label>
               <div className="space-y-1.5">
-                <span className="block text-sm text-slate-300">{t("routes.color")}</span>
+                <span className="block text-sm text-body">{t("routes.color")}</span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {ROUTE_PALETTE.map((c) => (
                     <button
@@ -1047,32 +1048,32 @@ export default function RouteEditor({
                       onClick={() => setColor(c)}
                       title={c}
                       aria-label={c}
-                      className={"h-6 w-6 rounded-full border transition " + (color.toLowerCase() === c.toLowerCase() ? "border-white ring-2 ring-white" : "border-ink-700 hover:scale-110")}
+                      className={"h-6 w-6 rounded-full border transition " + (color.toLowerCase() === c.toLowerCase() ? "border-white ring-2 ring-white" : "border-line-strong hover:scale-110")}
                       style={{ background: c }}
                     />
                   ))}
-                  <label className="relative h-6 w-6 cursor-pointer overflow-hidden rounded-full border border-ink-700" title={t("routes.customColor")}>
+                  <label className="relative h-6 w-6 cursor-pointer overflow-hidden rounded-full border border-line-strong" title={t("routes.customColor")}>
                     <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
-                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-white" style={{ background: color }}>✎</span>
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[12px] text-fg" style={{ background: color }}>✎</span>
                   </label>
                 </div>
               </div>
             </section>
 
             <section className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("routes.totals")}</h3>
+              <h3 className="text-[13px] font-semibold text-fg">{t("routes.totals")}</h3>
               <div className="flex gap-2 text-xs">
-                <div className="flex-1 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2">
-                  <div className="text-slate-500">{t("routes.totalKm")}</div>
-                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : dir ? L(String(dir.km)) : "—"}</div>
+                <div className="flex-1 border-s border-line ps-3 first:border-s-0 first:ps-0">
+                  <div className="text-muted">{t("routes.totalKm")}</div>
+                  <div className="text-sm font-semibold text-fg">{routing ? t("routes.routing") : dir ? L(String(dir.km)) : "—"}</div>
                 </div>
-                <div className="flex-1 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2">
-                  <div className="text-slate-500">{t("routes.totalTime")}</div>
-                  <div className="text-sm font-semibold text-white">{routing ? t("routes.routing") : routeLegsMinutes != null ? fmtDurL(routeLegsMinutes, lang) : "—"}</div>
+                <div className="flex-1 border-s border-line ps-3 first:border-s-0 first:ps-0">
+                  <div className="text-muted">{t("routes.totalTime")}</div>
+                  <div className="text-sm font-semibold text-fg">{routing ? t("routes.routing") : routeLegsMinutes != null ? fmtDurL(routeLegsMinutes, lang) : "—"}</div>
                 </div>
               </div>
               {!routing && dir?.spurs && dir.spurs.length > 0 && (
-                <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <div role="alert" className="note note-warn">
                   <div className="font-semibold">{t("routes.loopTitle")}</div>
                   <ul className="mt-1 list-disc space-y-0.5 ps-4">
                     {dir.spurs.map((sp, i) => {
@@ -1081,11 +1082,11 @@ export default function RouteEditor({
                       return <li key={i}>{L(t("routes.loopAt").replace("{stop}", label).replace("{km}", (sp.extra_m / 1000).toFixed(1)))}</li>;
                     })}
                   </ul>
-                  <div className="mt-1 text-amber-200/80">{t("routes.loopFix2")}</div>
+                  <div className="mt-1 text-warn">{t("routes.loopFix2")}</div>
                 </div>
               )}
               {!routing && dir?.detours && dir.detours.length > 0 && (
-                <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <div role="alert" className="note note-warn">
                   <div className="font-semibold">{t("routes.detourTitle")}</div>
                   <ul className="mt-1 list-disc space-y-0.5 ps-4">
                     {dir.detours.map((d, i) => {
@@ -1100,30 +1101,30 @@ export default function RouteEditor({
                       );
                     })}
                   </ul>
-                  <div className="mt-1 text-amber-200/80">{t("routes.detourFix")}</div>
+                  <div className="mt-1 text-warn">{t("routes.detourFix")}</div>
                 </div>
               )}
             </section>
 
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <h3 className="text-[13px] font-semibold text-fg">
                   {t("routes.stops")} ({L(String(stopCount))})
                 </h3>
                 <button
                   type="button"
                   onClick={() => { setAddOpen((o) => !o); setPickMode(false); }}
                   aria-expanded={addOpen}
-                  className={"rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors " + (addOpen ? "border-brand bg-brand/15 text-white" : "border-ink-700 text-slate-300 hover:border-brand hover:text-white")}
+                  className={"btn btn-sm " + (addOpen ? "btn-line !border-accent-solid !bg-accent-soft" : "btn-line")}
                 >
-                  + {t("routes.addStop")}
+                  <Ic n="plus" size={14} />{t("routes.addStop")}
                 </button>
               </div>
-              <p className="text-[10px] text-slate-600">{t("routes.scheduleHint")}</p>
+              <p className="text-[11.5px] text-faint">{t("routes.scheduleHint")}</p>
 
               {/* Where this schedule applies (runs at other times / a trip running now) */}
               {usage && (usage.upcoming_runs > 0 || usage.active_trips > 0) && (
-                <div className="space-y-1 rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 text-[11px] text-sky-200">
+                <div className="space-y-1 rounded-lg border border-info-line bg-info-soft px-2.5 py-1.5 text-[12px] text-info">
                   {usage.start_times.length > 0 && (
                     <div>{L(t("routes.usageNote").replace("{times}", usage.start_times.join(lang === "ar" ? "، " : ", ")))}</div>
                   )}
@@ -1139,16 +1140,16 @@ export default function RouteEditor({
                       type="button"
                       onClick={runAutofill}
                       disabled={autofill.status === "working"}
-                      className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 underline-offset-2 hover:text-white hover:underline disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 text-[12px] text-muted underline-offset-2 hover:text-fg hover:underline disabled:opacity-60"
                     >
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
                       {autofill.status === "working" ? t("routes.autofillWorking") : t("routes.autofill")}
                     </button>
                   )}
-                  {autofill.status === "needStart" && <p className="text-[11px] text-amber-300">{t("routes.autofillNeedStart")}</p>}
-                  {autofill.status === "error" && <p className="text-[11px] text-amber-300">{t("routes.autofillFailed")}</p>}
+                  {autofill.status === "needStart" && <p className="text-[12px] text-warn">{t("routes.autofillNeedStart")}</p>}
+                  {autofill.status === "error" && <p className="text-[12px] text-warn">{t("routes.autofillFailed")}</p>}
                   {autofill.status === "ready" && (
-                    <div className="space-y-1.5 rounded-lg border border-ink-700 bg-ink-900/70 px-2.5 py-2 text-[11px] text-slate-300">
+                    <div className="space-y-1.5 rounded-lg border border-line-strong bg-raised px-2.5 py-2 text-[12px] text-body">
                       <div>
                         {autofill.traffic
                           ? L(t("routes.autofillReady").replace("{time}", startTime))
@@ -1159,14 +1160,14 @@ export default function RouteEditor({
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {emptyWithSugg > 0 && (
-                          <button type="button" onClick={() => applySugg("empty")} className="rounded-md border border-brand/60 bg-brand/15 px-2 py-0.5 text-[11px] text-white hover:bg-brand/25">
+                          <button type="button" onClick={() => applySugg("empty")} className="rounded-md border border-accent-line bg-accent-soft px-2 py-0.5 text-[12px] text-fg hover:bg-accent-soft">
                             {L(t("routes.autofillFillEmpty").replace("{n}", String(emptyWithSugg)))}
                           </button>
                         )}
-                        <button type="button" onClick={() => applySugg("all")} className="rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-slate-200 hover:border-brand">
+                        <button type="button" onClick={() => applySugg("all")} className="btn btn-line btn-sm">
                           {t("routes.autofillReplaceAll")}
                         </button>
-                        <button type="button" onClick={() => { setSugg({}); setAutofill({ status: "idle" }); }} className="px-1 text-[11px] text-slate-500 hover:text-white">
+                        <button type="button" onClick={() => { setSugg({}); setAutofill({ status: "idle" }); }} className="px-1 text-[12px] text-muted hover:text-fg">
                           {t("routes.autofillDismiss")}
                         </button>
                       </div>
@@ -1176,7 +1177,7 @@ export default function RouteEditor({
               )}
 
               {addOpen && (
-                <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900/60 p-2">
+                <div className="space-y-2 rounded-[6px] bg-sunken p-2">
                   <div className="relative">
                     <input
                       value={query}
@@ -1184,25 +1185,25 @@ export default function RouteEditor({
                       placeholder={hasGoogleKey() ? t("routes.searchGoogle") : t("routes.googleMissing")}
                       disabled={!hasGoogleKey()}
                       autoFocus
-                      className="w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-sm text-slate-100 focus:border-brand focus:outline-none disabled:opacity-60"
+                      className="field disabled:opacity-60"
                     />
                     {suggestions.length > 0 && (
-                      <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-ink-700 bg-ink-900 shadow-xl">
+                      <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-line-strong bg-raised shadow-xl">
                         {suggestions.map((s) => (
                           <li key={s.placeId}>
-                            <button onClick={() => pickSuggestion(s)} className="block w-full px-3 py-2 text-start text-xs text-slate-200 hover:bg-ink-800">{s.description}</button>
+                            <button onClick={() => pickSuggestion(s)} className="block w-full px-3 py-2 text-start text-xs text-fg hover:bg-hover">{s.description}</button>
                           </li>
                         ))}
                       </ul>
                     )}
                   </div>
-                  {searchErr && <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">{searchErrMsg(searchErr)}</p>}
-                  {!searchErr && searching && query.trim() && <p className="px-1 text-[11px] text-slate-500">{t("common.loading")}</p>}
-                  {!searchErr && !searching && query.trim() && suggestions.length === 0 && <p className="px-1 text-[11px] text-slate-500">{t("routes.search.noResults")}</p>}
+                  {searchErr && <p className="rounded-md border border-warn-line bg-warn-soft px-2 py-1.5 text-[12px] text-warn">{searchErrMsg(searchErr)}</p>}
+                  {!searchErr && searching && query.trim() && <p className="px-1 text-[12px] text-muted">{t("common.loading")}</p>}
+                  {!searchErr && !searching && query.trim() && suggestions.length === 0 && <p className="px-1 text-[12px] text-muted">{t("routes.search.noResults")}</p>}
                   <button
                     type="button"
                     onClick={() => { setMenu(null); setLineAdd(null); setPendingAdd(null); setPickMode((p) => !p); }}
-                    className={"flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors " + (pickMode ? "border-amber-400 bg-amber-500/15 text-amber-200" : "border-ink-700 text-slate-200 hover:border-brand hover:text-white")}
+                    className={"flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors " + (pickMode ? "border-warn-solid bg-warn-soft text-warn" : "border-line-strong text-fg hover:border-accent-solid hover:text-fg")}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0Z" /><circle cx="12" cy="10" r="3" /></svg>
                     {pickMode ? t("routes.pickHint") : t("routes.pickOnMap")}
@@ -1211,7 +1212,7 @@ export default function RouteEditor({
               )}
 
               {points.length === 0 && (
-                <div className="rounded-lg border border-dashed border-ink-700 px-3 py-6 text-center text-xs text-slate-500">{t("routes.noStopsYet")}</div>
+                <div className="rounded-[6px] bg-sunken px-3 py-6 text-center text-xs text-muted">{t("routes.noStopsYet")}</div>
               )}
 
               <div className="space-y-0">
@@ -1226,7 +1227,7 @@ export default function RouteEditor({
                           <button
                             type="button"
                             onClick={() => setOpenGroups((g) => new Set(g).add(row.key))}
-                            className="flex w-full items-center gap-2 rounded-md border border-dashed border-ink-800 px-2 py-1 text-start text-[11px] text-slate-500 hover:border-ink-700 hover:text-slate-300"
+                            className="flex w-full items-center gap-2 rounded-md border border-dashed border-line px-2 py-1 text-start text-[12px] text-muted hover:border-faint hover:text-fg"
                           >
                             <span className="flex gap-0.5">{[0, 1, 2].map((k) => <span key={k} className="h-1.5 w-1.5 rounded-full border bg-white" style={{ borderColor: color }} />)}</span>
                             {L(t("routes.passesVia").replace("{n}", String(row.idxs.length)))}
@@ -1254,12 +1255,12 @@ export default function RouteEditor({
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={() => onListDrop(i)}
                         onClick={() => setSelectedId(s.id)}
-                        className={"rounded-lg border p-2 transition-colors " + (selected ? "border-brand bg-brand/10 ring-1 ring-brand/40" : "border-ink-800 hover:border-ink-700")}
+                        className={"rounded-lg border p-2 transition-colors " + (selected ? "border-accent-solid bg-accent-soft ring-1 ring-accent-solid/40" : "border-line hover:border-faint")}
                       >
                         <div className="flex items-center gap-2">
-                          <span className="flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: color }} title={t("routes.dragToReorder")}>{L(String(no))}</span>
+                          <span className="flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded-full text-[11.5px] font-bold text-fg" style={{ background: color }} title={t("routes.dragToReorder")}>{L(String(no))}</span>
                           {role && (
-                            <span className={"shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium " + (no === 1 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-rose-500/40 bg-rose-500/10 text-rose-300")}>
+                            <span className={"shrink-0 chip " + (no === 1 ? "border-accent-line bg-accent-soft text-accent" : "border-rose-500/40 bg-rose-500/10 text-rose-300")}>
                               {role}
                             </span>
                           )}
@@ -1267,23 +1268,23 @@ export default function RouteEditor({
                             value={s.name}
                             onChange={(e) => updatePoint(s.id, { name: e.target.value })}
                             placeholder={role ?? t("routes.stopNamePh")}
-                            className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-850 px-2 py-1 text-xs text-slate-100 focus:border-brand focus:outline-none"
+                            className="field field-sm min-w-0 flex-1"
                           />
                           <span className="flex shrink-0 flex-col">
-                            <button type="button" aria-label="Move up" disabled={i === 0} onClick={(e) => { e.stopPropagation(); movePoint(i, -1); }} className="min-h-[22px] min-w-[34px] rounded-t-md border border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▲</button>
-                            <button type="button" aria-label="Move down" disabled={i === points.length - 1} onClick={(e) => { e.stopPropagation(); movePoint(i, 1); }} className="min-h-[22px] min-w-[34px] rounded-b-md border border-t-0 border-ink-700 px-2 text-[13px] leading-none text-slate-300 hover:border-brand hover:text-white disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[11px]">▼</button>
+                            <button type="button" aria-label="Move up" disabled={i === 0} onClick={(e) => { e.stopPropagation(); movePoint(i, -1); }} className="min-h-[22px] min-w-[34px] rounded-t-md border border-line-strong px-2 text-[13px] leading-none text-body hover:border-accent-solid hover:text-fg disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[12px]">▲</button>
+                            <button type="button" aria-label="Move down" disabled={i === points.length - 1} onClick={(e) => { e.stopPropagation(); movePoint(i, 1); }} className="min-h-[22px] min-w-[34px] rounded-b-md border border-t-0 border-line-strong px-2 text-[13px] leading-none text-body hover:border-accent-solid hover:text-fg disabled:opacity-30 md:min-h-0 md:min-w-0 md:px-1.5 md:text-[12px]">▼</button>
                           </span>
-                          <button onClick={(e) => { e.stopPropagation(); removePoint(s.id); }} className="shrink-0 rounded-md border border-red-500/40 px-2.5 py-2 text-[12px] text-red-300 hover:bg-red-500/10 md:px-1.5 md:py-1 md:text-[10px]" title={t("routes.remove")}>✕</button>
+                          <button onClick={(e) => { e.stopPropagation(); removePoint(s.id); }} className="btn btn-danger-line shrink-0 md:px-1.5 md:py-1 md:text-[11.5px]" title={t("routes.remove")}>✕</button>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 ps-7 text-[11px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 ps-7 text-[12px] text-muted">
                           <label className="flex items-center gap-1">
                             {no === 1 ? t("routes.arrivalOptional") : t("routes.arrival")}
-                            <input type="time" value={s.arrival} onChange={(e) => updatePoint(s.id, { arrival: e.target.value, suggested: false })} className={"rounded-md border bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none " + (s.suggested ? "border-sky-500/60" : "border-ink-700")} />
+                            <input type="time" value={s.arrival} onChange={(e) => updatePoint(s.id, { arrival: e.target.value, suggested: false })} className={"rounded-md border bg-canvas px-1.5 py-0.5 text-[12px] text-fg focus:border-accent-solid focus:outline-none " + (s.suggested ? "border-info-line" : "border-line-strong")} />
                           </label>
-                          {s.suggested && <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-1.5 text-[10px] text-sky-300">{t("routes.suggested")}</span>}
+                          {s.suggested && <span className="rounded-full border border-info-line bg-info-soft px-1.5 text-[11.5px] text-info">{t("routes.suggested")}</span>}
                           <label className="flex items-center gap-1">
                             {t("routes.dwellMin")}
-                            <input type="number" min={0} value={s.dwell} onChange={(e) => updatePoint(s.id, { dwell: Number(e.target.value) || 0 })} className="w-14 rounded-md border border-ink-700 bg-ink-850 px-1.5 py-0.5 text-[11px] text-slate-100 focus:border-brand focus:outline-none" />
+                            <input type="number" min={0} value={s.dwell} onChange={(e) => updatePoint(s.id, { dwell: Number(e.target.value) || 0 })} className="w-14 rounded-md border border-line-strong bg-canvas px-1.5 py-0.5 text-[12px] text-fg focus:border-accent-solid focus:outline-none" />
                           </label>
                           {WAYPOINTS_ON && (
                             <button
@@ -1291,27 +1292,27 @@ export default function RouteEditor({
                               disabled={isEnd(i)}
                               onClick={(e) => { e.stopPropagation(); toggleKind(s.id); }}
                               title={isEnd(i) ? t("routes.endsMustBeStops") : t("routes.makeWaypoint")}
-                              className="ms-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[10px] text-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              className="ms-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               {toggleIcon(false)} {t("routes.makeWaypointShort")}
                             </button>
                           )}
                         </div>
                         {sg && sg.hm !== s.arrival && (
-                          <div className="mt-1 flex items-center gap-2 ps-7 text-[11px]">
-                            <button type="button" onClick={(e) => { e.stopPropagation(); applySugg(s.id); }} className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-sky-200 hover:bg-sky-500/20">
+                          <div className="mt-1 flex items-center gap-2 ps-7 text-[12px]">
+                            <button type="button" onClick={(e) => { e.stopPropagation(); applySugg(s.id); }} className="rounded-full border border-info-line bg-info-soft px-2 py-0.5 text-info hover:bg-info-soft">
                               {L(t("routes.useSuggestion").replace("{time}", sg.hm))}
                             </button>
-                            <span className="text-slate-600">{sg.source === "history" ? t("routes.fromHistory") : sg.source === "traffic" ? t("routes.fromTraffic") : t("routes.fromRoad")}</span>
+                            <span className="text-faint">{sg.source === "history" ? t("routes.fromHistory") : sg.source === "traffic" ? t("routes.fromTraffic") : t("routes.fromRoad")}</span>
                           </div>
                         )}
                       </div>
                       {gi && ri < rows.length - 1 && (
-                        <div className="flex items-center gap-2 py-1 ps-2.5 text-[10px]">
-                          <span className="text-slate-600">⋮</span>
-                          {gi.drive !== null && <span className="text-slate-500">{L(t("routes.drive").replace("{dur}", fmtDurL(gi.drive, lang)))}</span>}
+                        <div className="flex items-center gap-2 py-1 ps-2.5 text-[11.5px]">
+                          <span className="text-faint">⋮</span>
+                          {gi.drive !== null && <span className="text-muted">{L(t("routes.drive").replace("{dur}", fmtDurL(gi.drive, lang)))}</span>}
                           {gi.gap && (
-                            <span className={"rounded-full border px-2 py-0.5 " + (gi.gap.invalid ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-ink-700 text-slate-400")}>↓ {gi.gap.text}</span>
+                            <span className={"chip " + (gi.gap.invalid ? "border-bad-line bg-bad-soft text-bad" : "border-line-strong text-muted")}>↓ {gi.gap.text}</span>
                           )}
                         </div>
                       )}
@@ -1321,18 +1322,18 @@ export default function RouteEditor({
               </div>
 
               {undo && (
-                <div className="flex items-center justify-between rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-xs text-slate-300">
+                <div className="flex items-center justify-between rounded-lg border border-line-strong bg-raised px-3 py-2 text-xs text-body">
                   <span>{undo.point.kind === "stop" ? t("routes.removed") : t("routes.removedWaypoint")}</span>
-                  <button onClick={doUndo} className="font-medium text-brand-sage hover:underline">{t("routes.undo")}</button>
+                  <button onClick={doUndo} className="font-medium text-accent hover:underline">{t("routes.undo")}</button>
                 </div>
               )}
             </section>
           </div>
 
-          <div className="space-y-2 border-t border-ink-800 bg-ink-900 px-4 py-3 shadow-[0_-8px_20px_-8px_rgba(0,0,0,0.6)]">
-            {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>}
+          <div className="space-y-2 border-t border-line bg-raised px-4 py-3 shadow-[0_-8px_20px_-8px_rgba(0,0,0,0.6)]">
+            {error && <div className="note note-bad">{error}</div>}
             <div className="flex justify-end gap-2">
-              <button onClick={onClose} className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white">{t("common.cancel")}</button>
+              <button onClick={onClose} className="btn btn-line">{t("common.cancel")}</button>
               <Button onClick={save} loading={saving} className="w-auto px-6">{editing ? t("common.save") : t("common.create")}</Button>
             </div>
           </div>

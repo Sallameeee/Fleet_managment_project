@@ -20,7 +20,7 @@ export default function Stars({ value, size = 16, label }: { value: number | nul
               fill="none"
               stroke="currentColor"
               strokeWidth="1.4"
-              className="text-ink-700"
+              className="text-faint"
             />
             {fill > 0 && (
               <path
@@ -37,10 +37,10 @@ export default function Stars({ value, size = 16, label }: { value: number | nul
 }
 
 export function Trend({ trend, delta, lang }: { trend: string | null; delta: number | null; lang: string }) {
-  if (!trend) return <span className="text-slate-500">—</span>;
+  if (!trend) return <span className="text-muted">—</span>;
   if (trend === "steady")
     return (
-      <span className="inline-flex items-center text-slate-500" title={lang === "ar" ? "ثابت" : "Steady"}>
+      <span className="inline-flex items-center text-muted" title={lang === "ar" ? "ثابت" : "Steady"}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
           <path d="M6 12h12" />
         </svg>
@@ -48,7 +48,7 @@ export function Trend({ trend, delta, lang }: { trend: string | null; delta: num
       </span>
     );
   const f = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB", { maximumFractionDigits: 0, signDisplay: "exceptZero" });
-  const tone = trend === "up" ? "text-brand-sage" : trend === "down" ? "text-amber-500" : "text-slate-400";
+  const tone = trend === "up" ? "text-accent" : trend === "down" ? "text-warn" : "text-muted";
   const path = trend === "up" ? "M5 15l7-7 7 7" : trend === "down" ? "M5 9l7 7 7-7" : "M5 12h14";
   return (
     <span className={`inline-flex items-center gap-1 tabular-nums ${tone}`}>

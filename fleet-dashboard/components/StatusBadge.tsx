@@ -1,30 +1,19 @@
 "use client";
 
+import { Dot, type Tone } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 
-// Colored status pill: active=green, suspended=amber, expired=red.
-const STYLES: Record<string, string> = {
-  active: "bg-brand/15 text-brand-sage border-brand/30",
-  suspended: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  expired: "bg-red-500/15 text-red-300 border-red-500/30",
-};
+const TONE: Record<string, Tone> = { active: "good", suspended: "warn", expired: "bad" };
+const LABEL: Record<string, string> = { active: "common.active", inactive: "common.inactive", suspended: "common.suspended", expired: "common.expired" };
 
-const LABEL_KEY: Record<string, string> = {
-  active: "common.active",
-  inactive: "common.inactive",
-  suspended: "common.suspended",
-  expired: "common.expired",
-};
-
+/** An account or organisation state: a dot and the word. */
 export default function StatusBadge({ status }: { status: string }) {
   const { t } = useT();
-  const cls = STYLES[status] ?? "bg-ink-800 text-slate-300 border-ink-700";
-  const label = LABEL_KEY[status] ? t(LABEL_KEY[status]) : status;
+  const s = LABEL[status] ? t(LABEL[status]) : status;
   return (
-    <span
-      className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium ${cls}`}
-    >
-      {label}
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-body">
+      <Dot tone={TONE[status] ?? "none"} hollow={!TONE[status]} />
+      {s.charAt(0).toUpperCase() + s.slice(1)}
     </span>
   );
 }

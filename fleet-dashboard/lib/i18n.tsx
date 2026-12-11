@@ -10,6 +10,8 @@ interface I18nCtx {
   dir: Dir;
   setLang: (l: Lang) => void;
   t: (key: string) => string;
+  /** One-off wording written where it is used: tx("Next stop", "المحطة التالية"). */
+  tx: (en: string, ar: string) => string;
 }
 
 const Ctx = createContext<I18nCtx | null>(null);
@@ -46,7 +48,9 @@ export function LangProvider({ children }: { children: ReactNode }) {
   const dir: Dir = lang === "ar" ? "rtl" : "ltr";
   const t = (key: string) => dict[key]?.[lang] ?? dict[key]?.en ?? key;
 
-  return <Ctx.Provider value={{ lang, dir, setLang, t }}>{children}</Ctx.Provider>;
+  const tx = (en: string, ar: string) => (lang === "ar" ? ar : en);
+
+  return <Ctx.Provider value={{ lang, dir, setLang, t, tx }}>{children}</Ctx.Provider>;
 }
 
 export function useT(): I18nCtx {

@@ -9,7 +9,7 @@ export default function LanguageSwitcher() {
     <button
       onClick={() => setLang(lang === "ar" ? "en" : "ar")}
       title="Language / اللغة"
-      className="rounded-lg border border-ink-700 px-2.5 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white"
+      className="btn btn-line btn-sm"
     >
       {lang === "ar" ? "EN" : "ع"}
     </button>

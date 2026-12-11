@@ -44,10 +44,10 @@ export default function Sidebar({
   // stays the original always-visible static sidebar, unchanged.
   const controllable = !!onClose;
   const asideClass = controllable
-    ? "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-ink-800 bg-ink-900 p-4 " +
-      "fixed inset-y-0 left-0 z-40 transform transition-transform duration-200 md:static md:z-auto md:bg-ink-900/50 md:transform-none " +
+    ? "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-raised p-4 " +
+      "fixed inset-y-0 left-0 z-40 transform transition-transform duration-200 md:static md:z-auto md:bg-transparent md:transform-none " +
       (open ? "translate-x-0" : "-translate-x-full md:translate-x-0")
-    : "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-ink-800 bg-ink-900/50 p-4";
+    : "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-transparent p-4";
 
   return (
     <>
@@ -59,14 +59,14 @@ export default function Sidebar({
           <div className="mb-6 flex items-center gap-2.5 px-2">
             <OrgLogoBadge url={logoUrl} name={orgName ?? title} size={36} />
             <div className="min-w-0">
-              <div className="truncate font-semibold text-white" title={orgName ?? title}>{orgName ?? title}</div>
-              <div className="truncate text-xs text-slate-500">{title}</div>
+              <div className="truncate font-semibold text-fg" title={orgName ?? title}>{orgName ?? title}</div>
+              <div className="truncate text-xs text-muted">{title}</div>
             </div>
           </div>
         ) : (
           <div className="mb-6 flex items-center gap-2 px-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-bold text-white">F</div>
-            <span className="font-semibold text-white">{title}</span>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-solid text-sm font-bold text-on-accent">F</div>
+            <span className="font-semibold text-fg">{title}</span>
           </div>
         )}
 
@@ -78,7 +78,7 @@ export default function Sidebar({
             return (
               <div key={item.href}>
                 {showGroup && (
-                  <div className={"px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600 " + (i === 0 ? "" : "pt-4")}>
+                  <div className={"px-3 pb-1 text-[11.5px] font-semibold uppercase tracking-wider text-faint " + (i === 0 ? "" : "pt-4")}>
                     {item.group}
                   </div>
                 )}
@@ -87,12 +87,12 @@ export default function Sidebar({
                   onClick={onClose}
                   className={
                     "flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors " +
-                    (active ? "bg-brand/15 font-medium text-brand-sage" : "text-slate-300 hover:bg-ink-800 hover:text-white")
+                    (active ? "bg-accent-soft font-medium text-accent" : "text-body hover:bg-hover hover:text-fg")
                   }
                 >
                   <span>{item.label}</span>
                   {item.badge ? (
-                    <span className="ml-2 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-500 px-1.5 text-xs font-semibold text-white">
+                    <span className="ms-2 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-bad-solid px-1.5 text-xs font-semibold text-on-accent">
                       {item.badge > 99 ? "99+" : item.badge}
                     </span>
                   ) : null}

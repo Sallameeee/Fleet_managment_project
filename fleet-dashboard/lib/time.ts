@@ -67,3 +67,35 @@ export function localizeDigits(text: string | null | undefined, lang: string): s
   if (lang === "ar") return text.replace(/[0-9]/g, (c) => AR_DIGITS[Number(c)]);
   return text.replace(/[٠-٩]/g, (c) => String(AR_DIGITS.indexOf(c)));
 }
+
+const unit = (n: number, lang: string, en: string, ar: [string, string, string, string]) => {
+  const v = new Intl.NumberFormat(localeFor(lang)).format(n);
+  if (lang !== "ar") return `${v} ${en}`;
+  if (n === 1) return ar[0];
+  if (n === 2) return ar[1];
+  return `${v} ${n % 100 >= 3 && n % 100 <= 10 ? ar[2] : ar[3]}`;
+};
+
+/** A length of time in words: "40 s", "12 min", "1 h 5 min" / "٤٠ ثانية", "١٢ دقيقة". */
+export function fmtSpan(seconds: number | null | undefined, lang: string): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return "–";
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return unit(s, lang, "s", ["ثانية واحدة", "ثانيتان", "ثوانٍ", "ثانية"]);
+  const m = Math.round(s / 60);
+  if (m < 60) return unit(m, lang, "min", ["دقيقة واحدة", "دقيقتان", "دقائق", "دقيقة"]);
+  const h = Math.floor(m / 60);
+  if (h >= 48) return unit(Math.round(h / 24), lang, "days", ["يوم واحد", "يومان", "أيام", "يومًا"]);
+  const hh = unit(h, lang, "h", ["ساعة", "ساعتان", "ساعات", "ساعة"]);
+  return m % 60 ? `${hh}${lang === "ar" ? " و" : " "}${unit(m % 60, lang, "min", ["دقيقة", "دقيقتان", "دقائق", "دقيقة"])}` : hh;
+}
+
+/** "just now", "4 min ago" / "الآن", "منذ ٤ دقائق". */
+export function fmtAgo(iso: string | Date | null | undefined, lang: string): string {
+  const d = toDate(iso);
+  if (!d) return "–";
+  const s = (Date.now() - d.getTime()) / 1000;
+  if (s < 45) return lang === "ar" ? "الآن" : "just now";
+  const h = s / 3600;
+  const t = h >= 2 && h < 48 ? fmtSpan(Math.round(h) * 3600, lang) : fmtSpan(s, lang);
+  return lang === "ar" ? `منذ ${t.replace("دقيقتان", "دقيقتين").replace("ساعتان", "ساعتين").replace("يومان", "يومين")}` : `${t} ago`;
+}

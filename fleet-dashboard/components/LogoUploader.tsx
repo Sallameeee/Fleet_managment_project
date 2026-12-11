@@ -27,7 +27,7 @@ export function OrgLogoBadge({ url, name, size = 32 }: { url?: string | null; na
   }
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-brand font-bold text-white"
+      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-accent-solid font-bold text-on-accent"
       style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}
     >
       {orgInitials(name)}
@@ -136,25 +136,25 @@ export default function LogoUploader({
     <div className="flex flex-wrap items-center gap-4">
       <OrgLogoBadge url={url} name={orgName} size={64} />
       <div className="min-w-0 flex-1 space-y-2">
-        <p className="text-xs text-slate-400">{t("brand.help")}</p>
+        <p className="text-xs text-muted">{t("brand.help")}</p>
         <div className="flex flex-wrap gap-2">
           <input ref={input} type="file" accept={ACCEPT} className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
           <button
             type="button"
             disabled={busy}
             onClick={() => input.current?.click()}
-            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand/90 disabled:opacity-60"
+            className="btn btn-primary disabled:opacity-60"
           >
             {busy ? t("common.loading") : url ? t("brand.replace") : t("brand.upload")}
           </button>
           {url && (
-            <button type="button" disabled={busy} onClick={doRemove} className="rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:bg-ink-800 disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={doRemove} className="btn btn-line disabled:opacity-60">
               {t("brand.remove")}
             </button>
           )}
         </div>
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        {ok && <p className="text-sm text-brand-sage">{ok}</p>}
+        {error && <p className="text-sm text-bad">{error}</p>}
+        {ok && <p className="text-sm text-accent">{ok}</p>}
       </div>
     </div>
   );

@@ -65,7 +65,7 @@ export default function ReauthModal({ kind, open, identity, slug, expectedId, on
   return (
     <Modal open={open} onClose={onLater} title={t("session.reauthTitle")}>
       <form onSubmit={submit} className="space-y-4" data-testid="reauth-modal">
-        <p className="text-sm text-slate-400">{t("session.reauthBody")}</p>
+        <p className="text-muted">{t("session.reauthBody")}</p>
         <Input
           label={kind === "manager" ? t("common.username") : t("session.email")}
           value={who}
@@ -85,12 +85,12 @@ export default function ReauthModal({ kind, open, identity, slug, expectedId, on
           autoFocus
           required
         />
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-[13px] text-bad">{error}</p>}
         <div className="flex gap-3">
           <button
             type="button"
             onClick={onLater}
-            className="w-full rounded-lg border border-ink-700 px-4 py-2.5 text-slate-300 hover:border-brand hover:text-white"
+            className="btn btn-line !h-[38px] w-full"
           >
             {t("session.later")}
           </button>
@@ -119,17 +119,12 @@ export function SessionStrip({
     <div
       role="status"
       data-testid={offline ? "session-offline" : "session-reauth"}
-      className={
-        "flex items-center justify-between gap-3 border-b px-4 py-2 text-sm md:px-6 " +
-        (offline
-          ? "border-sky-500/40 bg-sky-500/10 text-sky-100"
-          : "border-amber-500/40 bg-amber-500/10 text-amber-100")
-      }
+      className={"flex items-center justify-between gap-3 px-5 py-2 text-[13px] lg:px-9 " + (offline ? "bg-info-soft text-info" : "bg-warn-soft text-warn")}
     >
       <span>{offline ? t("session.offline") : t("session.expiredStrip")}</span>
       <button
         onClick={offline ? onRetry : onSignIn}
-        className="shrink-0 rounded-md border border-current/40 px-3 py-1 font-medium hover:bg-white/10"
+        className="shrink-0 font-medium underline underline-offset-2"
       >
         {offline ? t("session.retryNow") : t("login.signIn")}
       </button>

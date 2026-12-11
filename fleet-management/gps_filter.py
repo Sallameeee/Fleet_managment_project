@@ -339,11 +339,12 @@ def clean_pings(rows: list) -> list:
     return annotate(accepted)
 
 
-def latest_position(supabase, trip_id: str, *, window: int = 40) -> Optional[dict]:
+def latest_position(supabase, trip_id: str, *, window: int = 40, motion: bool = False) -> Optional[dict]:
     """The most recent ACCEPTED fix of a trip (for live / public / parent maps),
     i.e. never a spike that jumped away and came back. Looks at the last
     `window` stored fixes only — cheap, and enough to judge the newest one.
-    Tolerant of migration 041 not being applied (no is_outlier column)."""
+    Tolerant of migration 041 not being applied (no is_outlier column).
+    `motion` adds speed_kmh and heading (admin live map only)."""
     rows = select_pings_tolerant(
         lambda cols: supabase.table("location_pings")
         .select(cols)
@@ -357,7 +358,12 @@ def latest_position(supabase, trip_id: str, *, window: int = 40) -> Optional[dic
     if not clean:
         return None
     p = clean[-1]
-    return {"lat": p["lat"], "lng": p["lng"], "recorded_at": p["recorded_at"]}
+    out = {"lat": p["lat"], "lng": p["lng"], "recorded_at": p["recorded_at"]}
+    if motion:
+        v, h = _num(p.get("speed")), _num(p.get("heading"))
+        out["speed_kmh"] = None if v is None or v < 0 else round(v * 3.6)
+        out["heading"] = None if h is None or h < 0 else round(h) % 360
+    return out
 
 
 def clean_grouped(rows: list) -> list:

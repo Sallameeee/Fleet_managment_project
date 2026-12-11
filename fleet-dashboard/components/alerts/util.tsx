@@ -83,7 +83,7 @@ export function limitText(a: Alert, lang: string, t: (k: string) => string): str
   return src && !src.startsWith("al.src.") ? `${v}${ar ? "، " : ", "}${src}` : v;
 }
 
-export const SEV_HEX: Record<Severity, string> = { red: "#ef4444", yellow: "#f59e0b", green: "#3AA76D" };
+export const SEV_HEX: Record<Severity, string> = { red: "#cb3a2d", yellow: "#d68e1b", green: "#3aa76d" };
 
 /** Arabic counted nouns used on this page. */
 export function countWord(n: number, lang: string, en: [string, string], ar: [string, string, string, string]): string {
@@ -97,27 +97,13 @@ export const driversWord = (n: number, lang: string) =>
   countWord(n, lang, ["driver", "drivers"], ["سائق واحد", "سائقان", "سائقين", "سائقًا"]);
 
 export function SevChip({ s, t, small = false }: { s: Severity; t: (k: string) => string; small?: boolean }) {
-  const cls =
-    s === "red"
-      ? "bg-red-500/15 text-red-300 ring-red-500/40"
-      : s === "yellow"
-        ? "bg-amber-400/10 text-amber-300 ring-amber-400/40"
-        : "bg-emerald-500/10 text-emerald-300/90 ring-emerald-500/25";
-  return (
-    <span className={"inline-flex items-center gap-1.5 whitespace-nowrap rounded-full ring-1 " + cls + (small ? " px-1.5 py-px text-[10px]" : " px-2 py-0.5 text-[11px] font-medium")}>
-      <span className={"h-1.5 w-1.5 rounded-full " + (s === "red" ? "bg-red-400" : s === "yellow" ? "bg-amber-400" : "bg-emerald-400")} />
-      {t("sev." + s)}
-    </span>
-  );
+  return <span className={"chip " + (s === "red" ? "chip-bad" : s === "yellow" ? "chip-warn" : "chip-good") + (small ? "" : " font-medium")}>{t("sev." + s)}</span>;
 }
 
 export function LivePill({ t }: { t: (k: string) => string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300">
-      <span className="relative flex h-1.5 w-1.5">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-60" />
-        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-sky-400" />
-      </span>
+    <span className="chip chip-info">
+      <span className="dot dot-info live-dot" aria-hidden />
       {t("ev.ongoing")}
     </span>
   );

@@ -166,14 +166,14 @@ export default function AccountAccess({ accountId, scope = "manager", name }: { 
   if (result) return <CredentialsCard r={result} lang={lang} tx={tx} onClose={() => setResult(null)} />;
 
   return (
-    <section className="rounded-xl border border-ink-800 bg-ink-950/40 p-4" aria-label={tx("title")}>
-      <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-        <Icon name="lock" className="text-brand-sage" />
+    <section className="border-t border-line pt-4" aria-label={tx("title")}>
+      <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-fg">
+        <Icon name="lock" className="text-accent" />
         {tx("title")}
       </div>
 
-      {loadError && <p className="text-sm text-red-300">{tx("loadFailed")}</p>}
-      {!details && !loadError && <div className="h-16 animate-pulse rounded-lg bg-ink-800/60" />}
+      {loadError && <p className="text-sm text-bad">{tx("loadFailed")}</p>}
+      {!details && !loadError && <div className="h-16 animate-pulse rounded-lg bg-hover" />}
 
       {details && (
         <>
@@ -188,7 +188,7 @@ export default function AccountAccess({ accountId, scope = "manager", name }: { 
               </>
             )}
           </dl>
-          <p className="mt-2 text-xs text-slate-500">{tx("hidden")}</p>
+          <p className="mt-2 text-xs text-muted">{tx("hidden")}</p>
 
           {details.can_reset === false ? null : !confirming ? (
             <button
@@ -197,21 +197,21 @@ export default function AccountAccess({ accountId, scope = "manager", name }: { 
                 setConfirming(true);
                 setError(null);
               }}
-              className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-200 transition-colors hover:bg-amber-500/20"
+              className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-warn-line bg-warn-soft px-4 py-2 text-sm font-medium text-warn transition-colors hover:bg-warn-soft"
             >
               <Icon name="lock" />
               {tx("reset")}
             </button>
           ) : (
-            <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" role="alertdialog" aria-label={tx("confirmTitle")}>
-              <div className="text-sm font-semibold text-amber-200">{tx("confirmTitle")}</div>
-              <p className="mt-1 text-sm text-slate-300">{tx("confirmBody").replace("{name}", who)}</p>
+            <div className="note note-warn mt-3" role="alertdialog" aria-label={tx("confirmTitle")}>
+              <div className="text-sm font-semibold text-warn">{tx("confirmTitle")}</div>
+              <p className="mt-1 text-sm text-body">{tx("confirmBody").replace("{name}", who)}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={doReset}
                   disabled={busy}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-dark disabled:opacity-60"
+                  className="btn btn-primary inline-flex min-h-[40px] items-center gap-2 disabled:opacity-60"
                 >
                   {busy && <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
                   {tx("confirm")}
@@ -220,14 +220,14 @@ export default function AccountAccess({ accountId, scope = "manager", name }: { 
                   type="button"
                   onClick={() => setConfirming(false)}
                   disabled={busy}
-                  className="min-h-[40px] rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white"
+                  className="btn btn-line min-h-[40px]"
                 >
                   {tx("cancel")}
                 </button>
               </div>
             </div>
           )}
-          {error && <div className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>}
+          {error && <div className="note note-bad mt-3">{error}</div>}
         </>
       )}
     </section>
@@ -237,10 +237,10 @@ export default function AccountAccess({ accountId, scope = "manager", name }: { 
 function Field({ label, value, copyLabel, copiedLabel, mono, big }: { label: string; value: string | null | undefined; copyLabel?: string; copiedLabel?: string; mono?: boolean; big?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-ink-800 bg-ink-900 px-3 py-2">
+    <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-line bg-raised px-3 py-2">
       <div className="min-w-0">
-        <dt className="text-xs text-slate-400">{label}</dt>
-        <dd dir="auto" className={`truncate ${mono ? "font-mono" : ""} ${big ? "text-lg font-semibold tracking-wider" : "text-sm"} text-white`}>
+        <dt className="text-xs text-muted">{label}</dt>
+        <dd dir="auto" className={`truncate ${mono ? "tnum" : ""} ${big ? "text-lg font-semibold tracking-wider" : "text-sm"} text-fg`}>
           {value || "—"}
         </dd>
       </div>
@@ -255,7 +255,7 @@ function Field({ label, value, copyLabel, copiedLabel, mono, big }: { label: str
           }}
           aria-label={`${copyLabel} ${label}`}
           title={copyLabel}
-          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${copied ? "border-brand/40 text-brand-sage" : "border-ink-700 text-slate-300 hover:border-brand hover:text-white"}`}
+          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${copied ? "border-accent-line text-accent" : "border-line-strong text-body hover:border-accent-solid hover:text-fg"}`}
         >
           <Icon name={copied ? "check" : "copy"} />
           {copied ? copiedLabel : copyLabel}
@@ -273,12 +273,12 @@ function CredentialsCard({ r, lang, tx, onClose }: { r: ResetResult; lang: Lang;
   const c = { copyLabel: tx("copy"), copiedLabel: tx("copied") };
 
   return (
-    <section className="rounded-xl border border-brand/40 bg-brand/10 p-4" aria-live="polite">
+    <section className="rounded-[6px] border border-accent-line bg-accent-soft p-4" aria-live="polite">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white"><Icon name="check" size={14} /></span>
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-solid text-on-accent"><Icon name="check" size={14} /></span>
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-white">{tx("ready")}</div>
-          <p className="text-xs text-slate-300">{r.signed_out ? tx("signedOut") : tx("notSignedOut")}</p>
+          <div className="text-sm font-semibold text-fg">{tx("ready")}</div>
+          <p className="text-xs text-body">{r.signed_out ? tx("signedOut") : tx("notSignedOut")}</p>
         </div>
       </div>
 
@@ -295,7 +295,7 @@ function CredentialsCard({ r, lang, tx, onClose }: { r: ResetResult; lang: Lang;
         <Field label={tx("password")} value={r.password} mono big {...c} />
       </dl>
 
-      <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      <div className="note note-warn mt-3 flex items-start gap-2">
         <Icon name="warning" className="mt-0.5" />
         <span>{tx("once")}</span>
       </div>
@@ -309,7 +309,7 @@ function CredentialsCard({ r, lang, tx, onClose }: { r: ResetResult; lang: Lang;
               window.setTimeout(() => setAllCopied(false), 1500);
             }
           }}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-dark"
+          className="btn btn-primary inline-flex min-h-[44px] items-center justify-center gap-2"
         >
           <Icon name={allCopied ? "check" : "copy"} />
           {allCopied ? tx("copied") : tx("copyAll")}
@@ -318,16 +318,16 @@ function CredentialsCard({ r, lang, tx, onClose }: { r: ResetResult; lang: Lang;
           href={waUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-brand/40 px-4 py-2 text-sm font-medium text-brand-sage transition-colors hover:bg-brand/10"
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-accent-line px-4 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent-soft"
         >
           <Icon name="chat" />
           {tx("whatsapp")}
         </a>
       </div>
-      {!wa && <p className="mt-2 text-xs text-slate-400">{tx("noPhone")}</p>}
+      {!wa && <p className="mt-2 text-xs text-muted">{tx("noPhone")}</p>}
 
       <div className="mt-3 flex justify-end">
-        <button type="button" onClick={onClose} className="min-h-[40px] rounded-lg border border-ink-700 px-4 py-2 text-sm text-slate-300 hover:border-brand hover:text-white">
+        <button type="button" onClick={onClose} className="btn btn-line min-h-[40px]">
           {tx("close")}
         </button>
       </div>

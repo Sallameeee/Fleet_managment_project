@@ -29,7 +29,7 @@ export default function ThemeToggle() {
     <button
       onClick={toggle}
       title={t("theme.toggle")}
-      className="rounded-lg border border-ink-700 px-2.5 py-1.5 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white"
+      className="btn btn-line btn-sm"
     >
       <span className="inline-flex items-center gap-1.5"><Icon name={light ? "sun" : "moon"} />{t(light ? "theme.light" : "theme.dark")}</span>
     </button>

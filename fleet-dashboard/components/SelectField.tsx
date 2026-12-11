@@ -126,7 +126,7 @@ export default function SelectField({
 
   return (
     <div className="block">
-      <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-medium text-slate-300">
+      <span className="lbl !flex items-center justify-between gap-2">
         <label htmlFor={id}>{label}</label>
         {action}
       </span>
@@ -141,12 +141,12 @@ export default function SelectField({
         disabled={disabled}
         onClick={() => toggle()}
         onKeyDown={onKey}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-start text-slate-100 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/40 disabled:opacity-60"
+        className="field flex items-center justify-between gap-2 text-start"
       >
-        <span className={"min-w-0 flex-1 truncate " + (selected ? "" : "text-slate-500")} title={selected?.label}>
+        <span className={"min-w-0 flex-1 truncate " + (selected ? "" : "text-faint")} title={selected?.label}>
           {selected ? selected.label : placeholder}
         </span>
-        <svg className={"h-4 w-4 shrink-0 text-slate-400 transition-transform " + (open ? "rotate-180" : "")} viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+        <svg className={"h-4 w-4 shrink-0 text-muted transition-transform " + (open ? "rotate-180" : "")} viewBox="0 0 20 20" fill="currentColor" aria-hidden>
           <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
         </svg>
       </button>
@@ -157,7 +157,7 @@ export default function SelectField({
           role="listbox"
           onKeyDown={onKey}
           style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxH }}
-          className="z-[60] overflow-y-auto overscroll-contain rounded-lg border border-ink-700 bg-ink-900 py-1 shadow-2xl"
+          className="pop z-[85] overflow-y-auto overscroll-contain py-1.5"
         >
           {rows.map((o, i) => {
             const isSel = o.value === value;
@@ -172,7 +172,7 @@ export default function SelectField({
                 title={o.label}
                 className={
                   "cursor-pointer truncate px-3 py-2 text-sm " +
-                  (i === active ? "bg-brand/20 text-white" : isSel ? "text-brand-sage" : o.value ? "text-slate-200" : "text-slate-500")
+                  (i === active ? "bg-hover text-fg" : isSel ? "font-medium text-accent" : o.value ? "text-body" : "text-muted")
                 }
               >
                 {o.label}

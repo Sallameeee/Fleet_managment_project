@@ -1,7 +1,6 @@
 "use client";
 
-import DemoConsole from "@/components/demo/DemoConsole";
+import View from "@/views/manager/demo";
+import { withClassic } from "@/lib/design";
 
-export default function ManagerDemoPage() {
-  return <DemoConsole caller="manager" />;
-}
+export default withClassic(View, () => import("@/classic/manager/demo"));

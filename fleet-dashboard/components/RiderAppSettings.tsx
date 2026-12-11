@@ -43,8 +43,8 @@ export default function RiderAppSettings() {
 
   if (!view || !form) {
     return error
-      ? <div className="max-w-2xl rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>
-      : <div className="text-slate-500">{t("common.loading")}</div>;
+      ? <div className="note note-bad max-w-2xl">{error}</div>
+      : <div className="text-muted">{t("common.loading")}</div>;
   }
 
   const school = view.module === "school";
@@ -72,44 +72,44 @@ export default function RiderAppSettings() {
     }
   }
 
-  const recommended = <span className="ms-2 rounded border border-brand/40 px-1.5 py-px text-[11px] font-medium text-brand-sage">{t("rs.recommended")}</span>;
+  const recommended = <span className="ms-2 rounded border border-accent-line px-1.5 py-px text-[12px] font-medium text-accent">{t("rs.recommended")}</span>;
 
   const radio = <V extends string>(name: string, value: V, current: V, onPick: (v: V) => void, label: string, help: string | null, isDefault: boolean) => (
     <label
       key={value}
       className={"flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 text-sm transition-colors " +
-        (current === value ? "border-brand/60 bg-brand/5" : "border-ink-800 hover:border-ink-700")}
+        (current === value ? "border-accent-line bg-accent-soft" : "border-line hover:border-faint")}
     >
-      <input type="radio" name={name} checked={current === value} onChange={() => onPick(value)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#3AA76D]" />
+      <input type="radio" name={name} checked={current === value} onChange={() => onPick(value)} className="mt-0.5 h-4 w-4 shrink-0 " />
       <span>
-        <span className="font-medium text-slate-100">{label}</span>
+        <span className="font-medium text-fg">{label}</span>
         {isDefault && recommended}
-        {help && <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{help}</span>}
+        {help && <span className="mt-0.5 block text-xs leading-relaxed text-muted">{help}</span>}
       </span>
     </label>
   );
 
   const toggle = (checked: boolean, onChange: (v: boolean) => void, label: string, help: string) => (
-    <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-200">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#3AA76D]" />
+    <label className="flex cursor-pointer items-start gap-3 text-sm text-fg">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 " />
       <span>
         <span className="font-medium">{label}</span>
-        <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{help}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-muted">{help}</span>
       </span>
     </label>
   );
 
   const section = (title: string, help: string | null, children: React.ReactNode) => (
-    <section className="space-y-3 border-t border-ink-800 pt-5 first:border-t-0 first:pt-0">
+    <section className="space-y-3 border-t border-line pt-5 first:border-t-0 first:pt-0">
       <div>
-        <h3 className="text-base font-semibold text-white">{title}</h3>
-        {help && <p className="mt-1 text-sm leading-relaxed text-slate-400">{help}</p>}
+        <h3 className="t-sec">{title}</h3>
+        {help && <p className="mt-1 text-sm leading-relaxed text-muted">{help}</p>}
       </div>
       {children}
     </section>
   );
 
-  const note = (text: string) => <p className="rounded-lg bg-ink-850 px-3 py-2 text-xs leading-relaxed text-slate-400">{text}</p>;
+  const note = (text: string) => <p className="rounded-lg bg-canvas px-3 py-2 text-xs leading-relaxed text-muted">{text}</p>;
 
   const visHelp: Record<RiderVisibility, string> = {
     own: t("rs.vis.ownHelp"),
@@ -125,12 +125,12 @@ export default function RiderAppSettings() {
   const when = view.updated_at ? new Date(view.updated_at).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : null;
 
   return (
-    <form onSubmit={handleSave} className="max-w-2xl space-y-5 rounded-xl border border-ink-800 bg-ink-900/50 p-5">
+    <form onSubmit={handleSave} className="border-t border-line pt-4 max-w-2xl space-y-5">
       <div>
-        <h2 className="text-lg font-semibold text-white">{t(`settings.tabRiders.${m}`)}</h2>
-        <p className="mt-1 text-sm text-slate-400">{t(`rs.intro.${m}`)}</p>
+        <h2 className="t-sec">{t(`settings.tabRiders.${m}`)}</h2>
+        <p className="mt-1 text-sm text-muted">{t(`rs.intro.${m}`)}</p>
       </div>
-      {!view.ready && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">{t("rs.notReady")}</div>}
+      {!view.ready && <div className="note note-warn">{t("rs.notReady")}</div>}
 
       <div className="space-y-5">
         {section(t("rs.vis.title"), t(`rs.vis.help.${m}`), (
@@ -183,20 +183,20 @@ export default function RiderAppSettings() {
         ))}
       </div>
 
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>}
-      {saved && <div className="rounded-lg border border-brand/30 bg-brand/10 px-3 py-2 text-sm text-brand-sage">{t("settings.saved")}</div>}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-800 pt-4">
+      {error && <div className="note note-bad">{error}</div>}
+      {saved && <div className="rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-sm text-accent">{t("settings.saved")}</div>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
         <Button type="submit" loading={saving} disabled={!dirty || !view.ready} className="!w-auto px-6">{t("common.save")}</Button>
         <button
           type="button"
           disabled={atDefaults}
           onClick={() => set({ ...view.defaults, notify: { ...view.defaults.notify } })}
-          className="text-sm text-slate-400 underline-offset-4 hover:text-white hover:underline disabled:cursor-default disabled:opacity-40 disabled:hover:no-underline"
+          className="text-sm text-muted underline-offset-4 hover:text-fg hover:underline disabled:cursor-default disabled:opacity-40 disabled:hover:no-underline"
         >
           {t("rs.reset")}
         </button>
         {when && view.updated_by_name && (
-          <span className="ms-auto text-xs text-slate-500">{fmt(t("rs.updated"), { when, who: view.updated_by_name })}</span>
+          <span className="ms-auto text-xs text-muted">{fmt(t("rs.updated"), { when, who: view.updated_by_name })}</span>
         )}
       </div>
     </form>

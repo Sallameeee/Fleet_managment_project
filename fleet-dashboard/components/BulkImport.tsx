@@ -117,7 +117,7 @@ export default function BulkImport({
     if (fileRef.current) fileRef.current.value = ""; // allow re-uploading the same file
   }
 
-  const btn = "rounded-lg border border-ink-700 px-3 py-2 text-sm text-slate-300 transition-colors hover:border-brand hover:text-white disabled:opacity-60";
+  const btn = "btn btn-line";
 
   return (
     <>

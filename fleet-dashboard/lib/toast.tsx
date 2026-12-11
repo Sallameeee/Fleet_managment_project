@@ -1,5 +1,7 @@
 "use client";
 
+import { useDesign } from "@/lib/design";
+
 // App-wide toast/pop-up notifications.
 //
 // Usage:
@@ -81,6 +83,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 }
 
 function ToastCard({ toast, onClose }: { toast: ToastItemData; onClose: () => void }) {
+  const design = useDesign();
+  if (design === "new") {
+    // One dark slip in both themes, a coloured mark for what happened.
+    const mark: Record<Variant, string> = { success: "bg-[#3AA76D]", error: "bg-[#DE5448]", info: "bg-[#5C92C4]" };
+    return (
+      <div role="status" className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-[8px] bg-[#16201A] px-4 py-3 text-[13.5px] text-[#EAF0EC] shadow-[0_12px_32px_-8px_rgb(0_0_0/0.45)] animate-[toastIn_.18s_ease-out]">
+        <span className={"h-2 w-2 shrink-0 rounded-full " + mark[toast.variant]} aria-hidden />
+        <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+        <button onClick={onClose} className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-[#92A097] hover:bg-white/10 hover:text-white" aria-label="Dismiss">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M2.5 2.5l7 7m0-7l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+        </button>
+      </div>
+    );
+  }
+  return <ClassicToastCard toast={toast} onClose={onClose} />;
+}
+
+function ClassicToastCard({ toast, onClose }: { toast: ToastItemData; onClose: () => void }) {
   const styles: Record<Variant, string> = {
     success: "border-brand/50 bg-brand/15 text-brand-sage",
     error: "border-red-500/50 bg-red-500/15 text-red-300",

@@ -30,10 +30,11 @@ export interface MapStop {
   tone: "served" | "missed" | "pending" | "removed";
 }
 
-const PATH = "#3AA76D";
-const OVER = "#ef4444";
-const PLAN = "#60a5fa";
-const LAYERS = ["rp-plan", "rp-path", "rp-over", "rp-gap", "rp-weak"];
+export const PATH = "#257c50";
+export const OVER = "#cb3a2d";
+export const PLAN = "#4a7eb0";
+export const GAP = "#8a968f";
+const LAYERS = ["rp-hl", "rp-hl-case", "rp-plan", "rp-path", "rp-over", "rp-gap", "rp-weak"];
 
 /** Position of the bus at `ms`: interpolated between fixes, held at the last fix inside a gap. */
 export function positionAt(track: TripTrack, ms: number): { lng: number; lat: number; i: number } | null {
@@ -65,6 +66,7 @@ export default function ReplayMap({
   className = "h-[460px]",
   interactive = true,
   fitTo,
+  highlight,
 }: {
   track: TripTrack | null;
   geometry?: { coordinates: [number, number][] } | null;
@@ -79,6 +81,8 @@ export default function ReplayMap({
   interactive?: boolean;
   /** frame these points instead of the whole trip (the Alerts page frames one event) */
   fitTo?: [number, number][] | null;
+  /** One stretch of the drive (an event's start to end): drawn strong, the rest faded. */
+  highlight?: { from: number; to: number } | null;
 }) {
   const mapRef = useRef<MapboxMap | null>(null);
   const [ready, setReady] = useState(false);
@@ -135,7 +139,7 @@ export default function ReplayMap({
       }
       if (seg.length > 1) segs.push(seg);
       map.addSource("rp-gap", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: gaps } } });
-      map.addLayer({ id: "rp-gap", type: "line", source: "rp-gap", layout: { "line-cap": "round" }, paint: { "line-color": "#94a3b8", "line-width": 2.5, "line-dasharray": [0.2, 2] } });
+      map.addLayer({ id: "rp-gap", type: "line", source: "rp-gap", layout: { "line-cap": "round" }, paint: { "line-color": GAP, "line-width": 2.5, "line-dasharray": [0.2, 2] } });
       map.addSource("rp-weak", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: weak } } });
       map.addLayer({ id: "rp-weak", type: "line", source: "rp-weak", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": PATH, "line-width": 3, "line-opacity": 0.3 } });
       map.addSource("rp-path", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: segs } } });
@@ -148,8 +152,9 @@ export default function ReplayMap({
     for (const s of stops) {
       if (s.lat == null || s.lng == null) continue;
       const el = document.createElement("div");
-      const bg = s.tone === "served" ? PATH : s.tone === "missed" ? "#f59e0b" : s.tone === "removed" ? "#64748b" : "#1e293b";
-      el.style.cssText = `min-width:22px;height:22px;padding:0 5px;border-radius:9999px;background:${bg};border:2px solid #fff;color:#fff;font:600 11px/18px system-ui;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.45)`;
+      const bg = s.tone === "served" ? PATH : s.tone === "missed" ? "#d68e1b" : s.tone === "removed" ? GAP : "#ffffff";
+      const fg = s.tone === "pending" ? "#13251d" : "#fff";
+      el.style.cssText = `min-width:20px;height:20px;padding:0 4px;border-radius:99px;background:${bg};border:2px solid #fff;color:${fg};font:600 11px/16px var(--font-ui),sans-serif;text-align:center;box-shadow:0 0 0 1px rgba(19,30,24,.25),0 1px 3px rgba(10,18,14,.3);font-variant-numeric:tabular-nums`;
       el.textContent = s.order != null ? String(s.order) : "•";
       el.title = s.name ?? "";
       markersRef.current.push(new mapboxgl.Marker({ element: el }).setLngLat([s.lng, s.lat]).setPopup(new mapboxgl.Popup({ offset: 12, closeButton: false }).setText(s.name ?? "")).addTo(map));
@@ -161,8 +166,8 @@ export default function ReplayMap({
       const el = document.createElement("button");
       el.type = "button";
       el.style.cssText = p.minor
-        ? `width:8px;height:8px;border-radius:9999px;background:${p.color};border:1.5px solid #0f172a;opacity:.85;cursor:pointer`
-        : `width:14px;height:14px;border-radius:9999px;background:${p.color};border:2px solid #fff;box-shadow:0 0 0 2px ${p.color}55,0 1px 3px rgba(0,0,0,.5);cursor:pointer`;
+        ? `width:8px;height:8px;border-radius:99px;background:${p.color};border:1.5px solid #fff;opacity:.9;cursor:pointer`
+        : `width:14px;height:14px;border-radius:4px;transform:rotate(45deg);background:${p.color};border:2px solid #fff;box-shadow:0 0 0 1px rgba(19,30,24,.25),0 1px 4px rgba(10,18,14,.35);cursor:pointer`;
       el.title = p.title;
       el.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -173,7 +178,7 @@ export default function ReplayMap({
 
     if (!busRef.current) {
       const el = document.createElement("div");
-      el.style.cssText = "width:18px;height:18px;border-radius:9999px;background:#0f172a;border:3px solid #62C492;box-shadow:0 0 0 4px rgba(98,196,146,.25),0 2px 6px rgba(0,0,0,.5)";
+      el.style.cssText = "width:18px;height:18px;border-radius:99px;background:#13251d;border:3px solid #fff;box-shadow:0 0 0 1px rgba(19,30,24,.3),0 0 0 6px rgba(37,124,80,.22),0 2px 6px rgba(10,18,14,.4)";
       busRef.current = new mapboxgl.Marker({ element: el });
     }
     if (track && track.t.length) {
@@ -194,6 +199,34 @@ export default function ReplayMap({
     const map = mapRef.current;
     if (map && ready) draw(map);
   }, [ready, track, geometry, stops, pins, draw]);
+
+  // one stretch strong, the rest of the drive faded
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const fade = (on: boolean) => {
+      for (const [l, v] of [["rp-path", 0.95], ["rp-over", 1], ["rp-weak", 0.3], ["rp-plan", 0.55]] as const)
+        if (map.getLayer(l)) map.setPaintProperty(l, "line-opacity", on ? v * 0.3 : v);
+    };
+    for (const id of ["rp-hl", "rp-hl-case"]) if (map.getLayer(id)) map.removeLayer(id);
+    if (map.getSource("rp-hl")) map.removeSource("rp-hl");
+    const tr = data.current.track;
+    if (!highlight || !tr || tr.t.length < 2) {
+      fade(false);
+      return;
+    }
+    const pts: [number, number][] = [];
+    for (let i = 0; i < tr.t.length; i++) if (tr.t[i] >= highlight.from - 5000 && tr.t[i] <= highlight.to + 5000) pts.push([tr.lng[i], tr.lat[i]]);
+    if (pts.length < 2) {
+      fade(false);
+      return;
+    }
+    fade(true);
+    map.addSource("rp-hl", { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pts } } });
+    map.addLayer({ id: "rp-hl-case", type: "line", source: "rp-hl", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#ffffff", "line-width": 10 } });
+    map.addLayer({ id: "rp-hl", type: "line", source: "rp-hl", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": OVER, "line-width": 6 } });
+    map.fitBounds(pts.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds()), { padding: 90, maxZoom: 16, duration: 600 });
+  }, [highlight, ready, track]);
 
   // path click → seek to the nearest fix
   useEffect(() => {
@@ -240,8 +273,9 @@ export default function ReplayMap({
   // fly to a focused place (an event or a stop picked elsewhere)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !focus) return;
+    if (!map || !ready || !focus || highlight) return;
     map.flyTo({ center: [focus.lng, focus.lat], zoom: Math.max(map.getZoom(), 14), duration: 700 });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, ready]);
 
   return (

@@ -13,6 +13,7 @@ import {
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
+import { Confirm, Dialog, Dot, Field, Ic, Menu, cx, num } from "@/components/ui";
 
 type Drag = { kind: "driver" | "group"; id: string; fromGroupId: string | null } | null;
 
@@ -44,11 +45,14 @@ export default function DriverGroupsPanel({
   onFocus: (id: string) => void;
   onReload: () => void;
 }) {
-  const { t } = useT();
+  const { t, tx, lang } = useT();
   const toast = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dragOver, setDragOver] = useState<string | null>(null);
   const dragRef = useRef<Drag>(null);
+  const [naming, setNaming] = useState<{ group?: DriverGroup; parentId: string | null } | null>(null);
+  const [name, setName] = useState("");
+  const [removing, setRemoving] = useState<DriverGroup | null>(null);
 
   // driver_id -> its current group id (for drag-out / row source)
   const driverGroupId: Record<string, string> = {};
@@ -69,30 +73,29 @@ export default function DriverGroupsPanel({
     });
   }
 
-  async function newGroup(parentId: string | null) {
-    const name = window.prompt(t("full.groupNamePrompt"));
-    if (!name?.trim()) return;
+  const askName = (group: DriverGroup | undefined, parentId: string | null) => {
+    setName(group?.name ?? "");
+    setNaming({ group, parentId });
+  };
+  async function saveName() {
+    const n = name.trim();
+    const x = naming;
+    if (!n || !x) return;
+    setNaming(null);
+    if (x.group && n === x.group.name) return;
     try {
-      await createDriverGroup(name.trim(), parentId);
-      toast.success(t("toast.created"));
+      if (x.group) await updateDriverGroup(x.group.id, { name: n });
+      else await createDriverGroup(n, x.parentId);
+      toast.success(t(x.group ? "toast.saved" : "toast.created"));
       onReload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("common.failed"));
     }
   }
-  async function rename(g: DriverGroup) {
-    const name = window.prompt(t("full.groupNamePrompt"), g.name);
-    if (!name?.trim() || name.trim() === g.name) return;
-    try {
-      await updateDriverGroup(g.id, { name: name.trim() });
-      toast.success(t("toast.saved"));
-      onReload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("common.failed"));
-    }
-  }
-  async function del(g: DriverGroup) {
-    if (!window.confirm(`${t("full.deleteGroup")} "${g.name}"?`)) return;
+  async function del() {
+    const g = removing;
+    if (!g) return;
+    setRemoving(null);
     try {
       await deleteDriverGroup(g.id);
       toast.success(t("toast.deleted"));
@@ -126,39 +129,35 @@ export default function DriverGroupsPanel({
     }
   }
 
-  function DriverRow({ d, fromGroupId, depth }: { d: { driver_id: string; name: string | null }; fromGroupId: string | null; depth: number }) {
-    const online = posById[d.driver_id]?.online ?? false;
-    const isFocused = d.driver_id === focusedId;
-    const isSelected = selectedIds.includes(d.driver_id);
+  // Plain render helpers (not components): the list must not remount mid-drag.
+  const driverRow = (d: { driver_id: string; name: string | null }, fromGroupId: string | null, depth: number) => {
+    const p = posById[d.driver_id];
+    const on = selectedIds.includes(d.driver_id);
     return (
       <div
+        key={d.driver_id}
         draggable
         onDragStart={(e) => {
           dragRef.current = { kind: "driver", id: d.driver_id, fromGroupId };
           e.dataTransfer.setData("text/plain", d.driver_id);
           e.dataTransfer.effectAllowed = "move";
         }}
-        style={{ paddingInlineStart: 8 + depth * 14 }}
-        className={
-          "flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm " +
-          (isFocused ? "border-brand bg-brand/10" : isSelected ? "border-brand/40 bg-brand/5" : "border-transparent hover:bg-ink-800/60")
-        }
+        style={{ paddingInlineStart: 16 + depth * 16 }}
+        className={cx("flex h-9 cursor-grab items-center gap-2.5 pe-4 text-[13.5px] active:cursor-grabbing", d.driver_id === focusedId ? "bg-accent-soft" : "hover:bg-sunken")}
       >
-        <span className="cursor-grab text-slate-600" title="⋮⋮">⠿</span>
-        <input type="checkbox" checked={isSelected} onChange={() => onToggleSelect(d.driver_id)} className="h-3.5 w-3.5 accent-[#3AA76D]" />
-        <span className={"h-2 w-2 shrink-0 rounded-full " + (online ? "bg-green-500" : "bg-slate-500")} />
-        <button onClick={() => onFocus(d.driver_id)} className="min-w-0 flex-1 truncate text-start text-slate-200">{d.name ?? "—"}</button>
+        <input type="checkbox" checked={on} onChange={() => onToggleSelect(d.driver_id)} aria-label={d.name ?? ""} />
+        <Dot tone={p?.online ? "good" : "none"} hollow={!p} />
+        <button onClick={() => onFocus(d.driver_id)} disabled={!p} className="min-w-0 flex-1 truncate text-start text-fg disabled:text-muted"><bdi>{d.name ?? "–"}</bdi></button>
       </div>
     );
-  }
+  };
 
-  function GroupNode({ g, depth }: { g: DriverGroup; depth: number }) {
+  const groupNode = (g: DriverGroup, depth: number): React.ReactNode => {
     const open = !collapsed.has(g.id);
     const ids = collectDriverIds(g);
     const allSelected = ids.length > 0 && ids.every((id) => selectedIds.includes(id));
-    const isOver = dragOver === g.id;
     return (
-      <li>
+      <li key={g.id}>
         <div
           draggable
           onDragStart={(e) => {
@@ -169,76 +168,65 @@ export default function DriverGroupsPanel({
           onDragOver={(e) => { e.preventDefault(); setDragOver(g.id); }}
           onDragLeave={() => setDragOver((o) => (o === g.id ? null : o))}
           onDrop={(e) => { e.preventDefault(); handleDrop("group", g.id); }}
-          style={{ paddingInlineStart: 4 + depth * 14 }}
-          className={"flex items-center gap-1.5 rounded-md border px-2 py-1.5 " + (isOver ? "border-brand bg-brand/15 ring-1 ring-brand" : "border-ink-800 bg-ink-900/60")}
+          style={{ paddingInlineStart: 12 + depth * 16 }}
+          className={cx("flex h-10 items-center gap-2 border-t border-line pe-2", dragOver === g.id ? "bg-accent-soft shadow-[inset_0_0_0_1.5px_rgb(var(--accent-solid))]" : "bg-sunken")}
         >
-          <button onClick={() => toggleCollapse(g.id)} className="text-slate-400 hover:text-white" aria-label="toggle">
-            {open ? "▾" : "▸"}
+          <button onClick={() => toggleCollapse(g.id)} className="text-muted hover:text-fg" aria-expanded={open} aria-label={g.name}>
+            <Ic n="chevron" size={15} className={open ? "" : "-rotate-90 rtl:rotate-90"} />
           </button>
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={() => onSelectMany(ids, !allSelected)}
-            className="h-3.5 w-3.5 accent-[#3AA76D]"
-            title={t("full.selectGroup")}
+          <input type="checkbox" checked={allSelected} onChange={() => onSelectMany(ids, !allSelected)} title={t("full.selectGroup")} aria-label={t("full.selectGroup")} />
+          <span className="min-w-0 flex-1 truncate font-medium text-fg"><bdi>{g.name}</bdi> <span className="ms-1 font-normal text-muted tnum">{num(countDrivers(g), lang)}</span></span>
+          <Menu
+            label={tx("Group options", "خيارات المجموعة")}
+            items={[
+              { label: t("full.newSubgroup"), icon: "plus", onClick: () => askName(undefined, g.id) },
+              { label: t("full.rename"), icon: "edit", onClick: () => askName(g, null) },
+              "line",
+              { label: t("full.deleteGroup"), icon: "trash", danger: true, onClick: () => setRemoving(g) },
+            ]}
           />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{g.name}</span>
-          <span className="shrink-0 text-[11px] text-slate-500">{countDrivers(g)}</span>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button onClick={() => newGroup(g.id)} title={t("full.newSubgroup")} className="rounded p-1 text-slate-400 hover:text-white">＋</button>
-            <button onClick={() => rename(g)} title={t("full.rename")} className="rounded p-1 text-slate-400 hover:text-white">✎</button>
-            <button onClick={() => del(g)} title={t("full.deleteGroup")} className="rounded p-1 text-red-300 hover:bg-red-500/10">✕</button>
-          </div>
         </div>
-
         {open && (
-          <div className="mt-0.5 space-y-0.5">
-            {g.drivers.length === 0 && g.children.length === 0 && (
-              <div style={{ paddingInlineStart: 8 + (depth + 1) * 14 }} className="py-1 text-[11px] italic text-slate-600">{t("full.emptyGroup")}</div>
-            )}
-            {g.drivers.map((d) => (
-              <DriverRow key={d.driver_id} d={d} fromGroupId={g.id} depth={depth + 1} />
-            ))}
-            <ul className="space-y-0.5">
-              {g.children.map((c) => (
-                <GroupNode key={c.id} g={c} depth={depth + 1} />
-              ))}
-            </ul>
-          </div>
+          <>
+            {!g.drivers.length && !g.children.length && <p style={{ paddingInlineStart: 16 + (depth + 1) * 16 }} className="py-2 pe-4 text-[12.5px] text-muted">{t("full.emptyGroup")}</p>}
+            {g.drivers.map((d) => driverRow(d, g.id, depth + 1))}
+            <ul>{g.children.map((c) => groupNode(c, depth + 1))}</ul>
+          </>
         )}
       </li>
     );
-  }
+  };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-slate-500">{t("full.dragHint")}</p>
-        <button onClick={() => newGroup(null)} className="rounded-lg border border-ink-700 px-2.5 py-1 text-xs text-slate-200 hover:border-brand hover:text-white">+ {t("full.newGroup")}</button>
+    <div className="pb-4">
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+        <p className="text-[12.5px] text-muted">{groups.length ? t("full.dragHint") : t("full.noGroups")}</p>
+        <button onClick={() => askName(undefined, null)} className="btn btn-line btn-sm shrink-0"><Ic n="plus" size={14} />{t("full.newGroup")}</button>
       </div>
-
-      {groups.length === 0 &&<div className="rounded-lg border border-dashed border-ink-700 px-3 py-4 text-center text-xs text-slate-500">{t("full.noGroups")}</div>}
-
-      <ul className="max-h-[420px] space-y-1 overflow-y-auto">
-        {groups.map((g) => (
-          <GroupNode key={g.id} g={g} depth={0} />
-        ))}
-      </ul>
-
-      {/* Ungrouped — droppable target to remove a driver from a group */}
+      <ul>{groups.map((g) => groupNode(g, 0))}</ul>
+      {/* Dropping here takes a driver out of their group. */}
       <div
         onDragOver={(e) => { e.preventDefault(); setDragOver("ungrouped"); }}
         onDragLeave={() => setDragOver((o) => (o === "ungrouped" ? null : o))}
         onDrop={(e) => { e.preventDefault(); handleDrop("ungrouped", null); }}
-        className={"rounded-lg border p-2 " + (dragOver === "ungrouped" ? "border-brand bg-brand/15 ring-1 ring-brand" : "border-ink-800")}
+        className={cx("border-t border-line", dragOver === "ungrouped" && "bg-accent-soft shadow-[inset_0_0_0_1.5px_rgb(var(--accent-solid))]")}
       >
-        <div className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("full.ungrouped")} ({ungrouped.length})</div>
-        <div className="max-h-40 space-y-0.5 overflow-y-auto">
-          {ungrouped.map((d) => (
-            <DriverRow key={d.id} d={{ driver_id: d.id, name: d.name }} fromGroupId={null} depth={0} />
-          ))}
-        </div>
+        <p className="px-4 pb-1 pt-3 text-[12.5px] text-muted">{t("full.ungrouped")} <span className="tnum">{num(ungrouped.length, lang)}</span></p>
+        {ungrouped.map((d) => driverRow({ driver_id: d.id, name: d.name }, null, 0))}
       </div>
+
+      <Dialog
+        open={!!naming}
+        onClose={() => setNaming(null)}
+        size="sm"
+        title={naming?.group ? t("full.rename") : naming?.parentId ? t("full.newSubgroup") : t("full.newGroup")}
+        footer={<div className="flex justify-end gap-2"><button className="btn btn-line" onClick={() => setNaming(null)}>{t("common.cancel")}</button><button className="btn btn-primary" disabled={!name.trim()} onClick={saveName}>{t("common.save")}</button></div>}
+      >
+        <Field label={tx("Group name", "اسم المجموعة")}><input className="field" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && saveName()} /></Field>
+      </Dialog>
+      <Confirm open={!!removing} onClose={() => setRemoving(null)} onConfirm={del} title={t("full.deleteGroup")} action={t("full.deleteGroup")}>
+        <p>{tx("The group goes away; its drivers stay and become ungrouped.", "تُحذف المجموعة فقط، ويبقى سائقوها بدون مجموعة.")} <bdi className="font-medium text-fg">{removing?.name}</bdi></p>
+      </Confirm>
     </div>
   );
 }

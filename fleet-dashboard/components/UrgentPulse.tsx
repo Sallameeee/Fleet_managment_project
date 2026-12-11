@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { getEventPulse, type PulseItem } from "@/lib/manager";
 import { TRIPS_ON } from "@/lib/managerNav";
 import { tripHref } from "@/lib/trips";
+import { Ic } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { localizeDigits } from "@/lib/time";
 import { playNotificationSound } from "@/lib/notificationSound";
@@ -75,29 +76,27 @@ export default function UrgentPulse({ onUnread }: { onUnread?: (n: number) => vo
 
   if (!cards.length) return null;
   return (
-    <div className="pointer-events-none fixed end-4 top-16 z-[90] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-2">
+    <div className="pointer-events-none fixed end-4 top-4 z-[60] flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2 max-lg:top-16 print:hidden">
       {cards.map((c) => {
         const text = (lang === "ar" ? c.message_ar : c.message_en) || c.message_en || "";
+        const close = () => setCards((cs) => cs.filter((x) => x.id !== c.id));
         return (
-          <div key={c.id} role="alert" className="pointer-events-auto rounded-xl border border-red-500/60 bg-ink-900 p-3 shadow-xl">
-            <div className="flex items-center gap-2 text-sm font-semibold text-red-300">
-              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" />
-              {t("pulse.urgent")} · {lang === "ar" ? c.type_label_ar : c.type_label}
-              {TRIPS_ON && c.trip_code && <span dir="ltr" className="font-mono text-[11px] font-semibold text-red-200/80">{c.trip_code}</span>}
-              {c.status === "ongoing" && <span className="ms-auto rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-200">{t("ev.ongoing")}</span>}
+          <div key={c.id} role="alert" className="pop pointer-events-auto overflow-hidden">
+            <div className="flex items-center gap-2 bg-bad-solid px-3.5 py-2 text-[13px] font-medium text-fg-fixed">
+              <Ic n="warn" size={16} />
+              <span className="min-w-0 flex-1 truncate">{lang === "ar" ? c.type_label_ar : c.type_label}</span>
+              {TRIPS_ON && c.trip_code && <span dir="ltr" className="tnum opacity-90">{c.trip_code}</span>}
+              <button onClick={close} aria-label={t("pulse.dismiss")} className="-me-1 rounded p-0.5 hover:bg-black/15"><Ic n="close" size={15} /></button>
             </div>
-            <p className="mt-1 text-sm text-slate-200">{localizeDigits(text, lang)}</p>
-            {!c.sound && <p className="mt-1 text-[11px] text-slate-500">{t("pulse.again")}</p>}
-            <div className="mt-2 flex justify-end gap-2">
-              <button onClick={() => setCards((cs) => cs.filter((x) => x.id !== c.id))} className="rounded-md px-2.5 py-1 text-xs text-slate-400 hover:text-white">
-                {t("pulse.dismiss")}
-              </button>
+            <div className="px-3.5 py-3">
+              <p className="text-[14px] text-fg">{localizeDigits(text, lang)}</p>
+              {!c.sound && <p className="mt-1 text-[12.5px] text-muted">{t("pulse.again")}</p>}
               <button
                 onClick={() => {
-                  setCards((cs) => cs.filter((x) => x.id !== c.id));
+                  close();
                   router.push(ALERTS_V2 ? `/manager/alerts?alert=${encodeURIComponent(c.id)}` : TRIPS_ON && c.trip_id ? tripHref(c.trip_id, c.id) : "/manager/alerts");
                 }}
-                className="rounded-md border border-red-500/50 px-2.5 py-1 text-xs text-red-200 hover:bg-red-500/10"
+                className="btn btn-line btn-sm mt-3"
               >
                 {t("pulse.view")}
               </button>

@@ -42,8 +42,8 @@ export default function TripSearch() {
         aria-label={t("tr.searchGlobal")}
         dir="ltr"
         className={
-          "w-40 rounded-lg border bg-ink-850 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder:font-sans focus:w-52 focus:border-brand focus:outline-none " +
-          (miss ? "border-red-500/60 placeholder:text-red-300" : "border-ink-700 placeholder:text-slate-500")
+          "w-40 rounded-lg border bg-canvas px-3 py-1.5 tnum text-xs text-fg placeholder:font-sans focus:w-52 focus:border-accent-solid focus:outline-none " +
+          (miss ? "border-bad-line placeholder:text-bad" : "border-line-strong placeholder:text-muted")
         }
       />
     </form>

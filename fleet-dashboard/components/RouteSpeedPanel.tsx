@@ -17,6 +17,7 @@ import { localizeDigits } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import type { MapboxMap } from "@/components/MapView";
 import { ROAD_SPEED_LIMITS_UI } from "@/components/SpeedLimitSettings";
+import { Ic } from "@/components/ui";
 
 const SRC = "speed-limits";
 const SEL_SRC = "speed-sel";
@@ -352,7 +353,7 @@ export default function RouteSpeedPanel({ routeId, map, styleTick }: { routeId: 
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-2 text-start text-sm text-slate-200 transition-colors hover:border-brand hover:text-white"
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-transparent px-3 py-2 text-start text-sm text-fg transition-colors hover:border-accent-solid hover:text-fg"
       >
         <span>{t("speed.route.button")}</span>
         <span className="flex gap-0.5" aria-hidden>
@@ -364,60 +365,60 @@ export default function RouteSpeedPanel({ routeId, map, styleTick }: { routeId: 
 
   const cov = data?.coverage ?? {};
   const covParts: { k: string; pct: number; cls: string }[] = [
-    { k: "tagged", pct: cov.tagged_pct ?? 0, cls: "bg-emerald-500" },
+    { k: "tagged", pct: cov.tagged_pct ?? 0, cls: "bg-accent-solid" },
     { k: "continued", pct: cov.continued_pct ?? 0, cls: "bg-teal-300" },
-    { k: "inferred", pct: cov.inferred_pct ?? 0, cls: "bg-amber-400" },
-    { k: "admin", pct: cov.admin_pct ?? 0, cls: "bg-sky-400" },
-    { k: "none", pct: cov.none_pct ?? 0, cls: "bg-slate-600" },
+    { k: "inferred", pct: cov.inferred_pct ?? 0, cls: "bg-warn-solid" },
+    { k: "admin", pct: cov.admin_pct ?? 0, cls: "bg-info-solid" },
+    { k: "none", pct: cov.none_pct ?? 0, cls: "bg-faint" },
   ];
   const zonesHere = (data?.zones ?? []).filter((z) => z.route_id === routeId || z.on_this_route);
   const selPiece = sel != null ? data?.segments[sel] : null;
-  const inputCls = "w-20 rounded-lg border border-ink-700 bg-ink-850 px-2 py-1 text-sm text-slate-100 focus:border-brand focus:outline-none";
+  const inputCls = "w-20 rounded-[6px] bg-sunken px-2 py-1 text-sm text-fg focus:border-accent-solid focus:outline-none";
 
   return (
-    <section className="space-y-3 rounded-lg border border-ink-800 bg-ink-900/40 px-3 py-3">
+    <section className="space-y-3 rounded-lg border border-line bg-transparent px-3 py-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("speed.route.button")}</h3>
-        <button type="button" onClick={() => { setOpen(false); setPick(null); setSel(null); }} className="text-xs text-slate-500 hover:text-white">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{t("speed.route.button")}</h3>
+        <button type="button" onClick={() => { setOpen(false); setPick(null); setSel(null); }} className="text-xs text-muted hover:text-fg">
           {t("speed.route.hide")}
         </button>
       </div>
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>}
-      {!data && !error && <p className="text-xs text-slate-500">{t("common.loading")}</p>}
+      {error && <div className="note note-bad">{error}</div>}
+      {!data && !error && <p className="text-xs text-muted">{t("common.loading")}</p>}
       {data && (
         <>
           {/* legend */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
             {STEPS.map(([k, c]) => (
               <span key={k} className="inline-flex items-center gap-1">
                 <span className="h-2 w-4 rounded-sm" style={{ background: c }} />
                 {L(String(k))}
               </span>
             ))}
-            <span className="text-slate-500">{t("speed.kmh")}</span>
+            <span className="text-muted">{t("speed.kmh")}</span>
           </div>
-          <p className="text-[11px] text-slate-500">{t("speed.route.dashed")}</p>
+          <p className="text-[12px] text-muted">{t("speed.route.dashed")}</p>
 
-          {data.profile.status === "no_line" && <p className="text-xs text-amber-300">{t("speed.route.noLine")}</p>}
-          {building && <p className="text-xs text-sky-300">{t("speed.route.building")}</p>}
-          {!data.profile.usable && data.profile.status === "failed" && <p className="text-xs text-amber-300">{t("speed.route.failed")}</p>}
-          {!data.in_force && <p className="text-xs text-amber-300">{t("speed.route.off")}</p>}
+          {data.profile.status === "no_line" && <p className="text-xs text-warn">{t("speed.route.noLine")}</p>}
+          {building && <p className="text-xs text-info">{t("speed.route.building")}</p>}
+          {!data.profile.usable && data.profile.status === "failed" && <p className="text-xs text-warn">{t("speed.route.failed")}</p>}
+          {!data.in_force && <p className="text-xs text-warn">{t("speed.route.off")}</p>}
 
           {/* coverage */}
           {data.profile.usable && (
             <div>
-              <div className="text-[11px] text-slate-500">{t("speed.route.coverage")}</div>
-              <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-ink-800">
+              <div className="text-[12px] text-muted">{t("speed.route.coverage")}</div>
+              <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-hover">
                 {covParts.filter((p) => p.pct > 0).map((p) => (
                   <span key={p.k} className={p.cls} style={{ width: `${p.pct}%` }} />
                 ))}
               </div>
-              <ul className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
+              <ul className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12px] text-muted">
                 {covParts.map((p) => (
                   <li key={p.k} className="flex items-center gap-1.5">
                     <span className={"h-2 w-2 shrink-0 rounded-full " + p.cls} />
                     <span className="min-w-0 flex-1 truncate">{t(`speed.cov.${p.k}`)}</span>
-                    <span className="text-slate-300">{L(`${Math.round(p.pct)}%`)}</span>
+                    <span className="text-body">{L(`${Math.round(p.pct)}%`)}</span>
                   </li>
                 ))}
               </ul>
@@ -426,97 +427,97 @@ export default function RouteSpeedPanel({ routeId, map, styleTick }: { routeId: 
 
           {/* selected point */}
           {selPiece && !pick && (
-            <div className="rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-xs">
-              <div className="font-semibold text-white">{selPiece.kmh != null ? L(`${selPiece.kmh} ${t("speed.kmh")}`) : "—"}</div>
-              <p className="mt-0.5 text-slate-300">{lang === "ar" ? selPiece.explain_ar : selPiece.explain_en}</p>
+            <div className="rounded-[6px] bg-sunken px-3 py-2 text-xs">
+              <div className="font-semibold text-fg">{selPiece.kmh != null ? L(`${selPiece.kmh} ${t("speed.kmh")}`) : "—"}</div>
+              <p className="mt-0.5 text-body">{lang === "ar" ? selPiece.explain_ar : selPiece.explain_en}</p>
               <button
                 type="button"
                 onClick={() => { setPick({ step: "form", a: selPiece.a, b: selPiece.b }); setForm((f) => ({ ...f, limit: selPiece.road_kmh != null ? String(selPiece.road_kmh) : "" })); }}
-                className="mt-1.5 text-brand-sage hover:underline"
+                className="mt-1.5 text-accent hover:underline"
               >
                 {t("speed.zone.useThis")}
               </button>
             </div>
           )}
-          {!selPiece && !pick && <p className="text-[11px] text-slate-500">{t("speed.route.tapHint")}</p>}
+          {!selPiece && !pick && <p className="text-[12px] text-muted">{t("speed.route.tapHint")}</p>}
 
           {/* route limit */}
           {data.route_limit_supported && (
             <div>
-              <div className="text-xs text-slate-300">{t("speed.route.limit")}</div>
+              <div className="text-xs text-body">{t("speed.route.limit")}</div>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <input type="number" min={10} max={160} value={routeLimit} placeholder={t("speed.route.none")}
                   onChange={(e) => setRouteLimit(e.target.value)} className={inputCls} />
-                <span className="text-xs text-slate-400">{t("speed.kmh")}</span>
+                <span className="text-xs text-muted">{t("speed.kmh")}</span>
                 <button type="button" disabled={busy || routeLimit.trim() === ""} onClick={() => saveRouteLimit(Math.round(Number(routeLimit)))}
-                  className="rounded-lg bg-brand px-3 py-1 text-xs font-medium text-white hover:bg-brand-sage disabled:opacity-50">
+                  className="btn btn-primary btn-sm disabled:opacity-50">
                   {t("common.save")}
                 </button>
                 {data.route_limit_kmh != null && (
-                  <button type="button" disabled={busy} onClick={() => saveRouteLimit(null)} className="text-xs text-slate-500 hover:text-white">
+                  <button type="button" disabled={busy} onClick={() => saveRouteLimit(null)} className="text-xs text-muted hover:text-fg">
                     {t("speed.route.clear")}
                   </button>
                 )}
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-500">{t("speed.route.limitHelp")}</p>
+              <p className="mt-0.5 text-[12px] text-muted">{t("speed.route.limitHelp")}</p>
             </div>
           )}
 
           {/* stretches */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-slate-300">{t("speed.zone.title")}</div>
+              <div className="text-xs text-body">{t("speed.zone.title")}</div>
               {!pick && data.segments.length > 0 && (
                 <button type="button" onClick={() => { setSel(null); popupRef.current?.remove(); setPick({ step: "start" }); }}
-                  className="text-xs text-brand-sage hover:underline">
-                  + {t("speed.zone.add")}
+                  className="text-xs text-accent hover:underline">
+                  <Ic n="plus" size={15} />{t("speed.zone.add")}
                 </button>
               )}
             </div>
             {pick && pick.step !== "form" && (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-info-line bg-info-soft px-3 py-2 text-xs text-info">
                 <span>{t(pick.step === "start" ? "speed.zone.pickStart" : "speed.zone.pickEnd")}</span>
-                <button type="button" onClick={() => setPick(null)} className="text-slate-400 hover:text-white">{t("common.cancel")}</button>
+                <button type="button" onClick={() => setPick(null)} className="text-muted hover:text-fg">{t("common.cancel")}</button>
               </div>
             )}
             {pick?.step === "form" && pick.a != null && pick.b != null && (
-              <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2 text-xs">
-                <p className="text-slate-400">{L(`${Math.round(pick.b - pick.a)} m`)}</p>
+              <div className="space-y-2 rounded-[6px] bg-sunken px-3 py-2 text-xs">
+                <p className="text-muted">{L(`${Math.round(pick.b - pick.a)} m`)}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-300">{t("speed.zone.limit")}</span>
+                  <span className="text-body">{t("speed.zone.limit")}</span>
                   <input type="number" min={10} max={160} value={form.limit} onChange={(e) => setForm((f) => ({ ...f, limit: e.target.value }))} className={inputCls} autoFocus />
                 </div>
                 <input type="text" value={form.name} maxLength={120} placeholder={t("speed.zone.name")}
                   onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  className="w-full rounded-lg border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-slate-100 focus:border-brand focus:outline-none" />
-                <label className="flex items-center gap-2 text-slate-300">
+                  className="field field-sm" />
+                <label className="flex items-center gap-2 text-body">
                   <input type="checkbox" checked={form.all} onChange={(e) => setForm((f) => ({ ...f, all: e.target.checked }))} />
                   {t("speed.zone.allRoutes")}
                 </label>
-                <p className="text-[11px] text-slate-500">{t("speed.zone.help")}</p>
+                <p className="text-[12px] text-muted">{t("speed.zone.help")}</p>
                 <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setPick(null)} className="rounded-lg border border-ink-700 px-3 py-1 text-slate-300 hover:text-white">{t("common.cancel")}</button>
-                  <button type="button" disabled={busy} onClick={saveZone} className="rounded-lg bg-brand px-3 py-1 font-medium text-white hover:bg-brand-sage disabled:opacity-50">{t("common.save")}</button>
+                  <button type="button" onClick={() => setPick(null)} className="btn btn-line btn-sm">{t("common.cancel")}</button>
+                  <button type="button" disabled={busy} onClick={saveZone} className="btn btn-primary btn-sm disabled:opacity-50">{t("common.save")}</button>
                 </div>
               </div>
             )}
-            {zonesHere.length === 0 && !pick && <p className="text-[11px] text-slate-500">{t("speed.zone.empty")}</p>}
+            {zonesHere.length === 0 && !pick && <p className="text-[12px] text-muted">{t("speed.zone.empty")}</p>}
             <ul className="space-y-1">
               {zonesHere.map((z) => (
-                <li key={z.id} className={"flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-ink-800 px-2 py-1.5 text-[11px] " + (z.is_active ? "" : "opacity-60")}>
-                  <span className="font-semibold text-white">{L(`${z.limit_kmh} ${t("speed.kmh")}`)}</span>
-                  <span className="min-w-0 flex-1 truncate text-slate-300">{z.name || "—"}</span>
-                  {z.length_m != null && <span className="text-slate-500">{L(`${Math.round(z.length_m)} m`)}</span>}
+                <li key={z.id} className={"flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-line px-2 py-1.5 text-[12px] " + (z.is_active ? "" : "opacity-60")}>
+                  <span className="font-semibold text-fg">{L(`${z.limit_kmh} ${t("speed.kmh")}`)}</span>
+                  <span className="min-w-0 flex-1 truncate text-body">{z.name || "—"}</span>
+                  {z.length_m != null && <span className="text-muted">{L(`${Math.round(z.length_m)} m`)}</span>}
                   {z.map_kmh != null && z.map_kmh !== z.limit_kmh && (
-                    <span className="text-slate-500">{L(t("speed.zone.mapSaid").replace("{kmh}", String(z.map_kmh)))}</span>
+                    <span className="text-muted">{L(t("speed.zone.mapSaid").replace("{kmh}", String(z.map_kmh)))}</span>
                   )}
-                  {z.route_id == null && <span className="rounded-full border border-ink-700 px-1.5 text-slate-400">{t("speed.zone.allBadge")}</span>}
-                  {!z.is_active && <span className="text-amber-300">{t("speed.zone.paused")}</span>}
+                  {z.route_id == null && <span className="rounded-full border border-line-strong px-1.5 text-muted">{t("speed.zone.allBadge")}</span>}
+                  {!z.is_active && <span className="text-warn">{t("speed.zone.paused")}</span>}
                   <span className="flex gap-2">
-                    <button type="button" disabled={busy} onClick={() => zoneAction(z.id, z.is_active ? "pause" : "resume")} className="text-slate-400 hover:text-white">
+                    <button type="button" disabled={busy} onClick={() => zoneAction(z.id, z.is_active ? "pause" : "resume")} className="text-muted hover:text-fg">
                       {t(z.is_active ? "speed.zone.pause" : "speed.zone.resume")}
                     </button>
-                    <button type="button" disabled={busy} onClick={() => zoneAction(z.id, "remove")} className="text-red-300 hover:text-red-200">
+                    <button type="button" disabled={busy} onClick={() => zoneAction(z.id, "remove")} className="text-bad hover:text-bad">
                       {t("speed.zone.remove")}
                     </button>
                   </span>
@@ -526,13 +527,13 @@ export default function RouteSpeedPanel({ routeId, map, styleTick }: { routeId: 
           </div>
 
           {/* map data status */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-800 pt-2 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[12px] text-muted">
             <span>
               {data.profile.built_at
                 ? L(t("speed.route.builtAt").replace("{date}", new Date(data.profile.built_at).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB")))
                 : ""}
             </span>
-            <button type="button" disabled={busy} onClick={rebuild} className="text-slate-400 hover:text-white disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={rebuild} className="text-muted hover:text-fg disabled:opacity-50">
               {t("speed.route.refresh")}
             </button>
           </div>

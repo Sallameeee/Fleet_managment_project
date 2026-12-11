@@ -1227,6 +1227,10 @@ export interface DriverPosition {
   last_battery?: number | null;
   last_net_state?: string | null;
   end_reason?: string | null;
+  // Motion and the trip behind the position (absent on an older backend).
+  trip_id?: string | null;
+  speed_kmh?: number | null;
+  heading?: number | null;
 }
 
 export async function getDriverPositions(): Promise<DriverPosition[]> {

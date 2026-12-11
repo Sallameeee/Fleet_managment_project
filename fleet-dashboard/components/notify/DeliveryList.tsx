@@ -34,7 +34,7 @@ export function deliveryStatus(d: Delivery, t: (k: string) => string, lang: stri
   return { text: parts.join(lang === "ar" ? "، " : ", "), tone: "ok" };
 }
 
-const TONE = { ok: "text-emerald-300", wait: "text-amber-300", bad: "text-red-300", muted: "text-slate-400" };
+const TONE = { ok: "text-accent", wait: "text-warn", bad: "text-bad", muted: "text-muted" };
 
 export default function DeliveryList({ rows, showKind = true, showWhen = false }: { rows: Delivery[]; showKind?: boolean; showWhen?: boolean }) {
   const { t, lang } = useT();
@@ -52,18 +52,18 @@ export default function DeliveryList({ rows, showKind = true, showWhen = false }
         const kind = first.kind !== "alert" && showKind ? t(`nt.kind.${first.kind}`) : null;
         return (
           <li key={first.id} className="flex items-start gap-3 text-sm">
-            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-faint" />
             <div className="min-w-0">
               <div>
                 {first.user_id ? (
-                  <span className="font-medium text-slate-200">{first.recipient_name ?? "—"}</span>
+                  <span className="font-medium text-fg">{first.recipient_name ?? "—"}</span>
                 ) : null}
-                {role && first.user_id && <span className="text-slate-500"> · {t(role)}</span>}
-                {kind && <span className="ms-1.5 rounded-full bg-ink-800 px-1.5 py-px text-[11px] text-slate-300">{kind}</span>}
-                {showWhen && <span className="text-slate-500"> · {fmtDateTime(first.created_at, lang, { alwaysDate: true })}</span>}
-                {showWhen && first.trip_code && <span dir="ltr" className="ms-1.5 font-mono text-[11px] text-slate-500">{first.trip_code}</span>}
+                {role && first.user_id && <span className="text-muted"> · {t(role)}</span>}
+                {kind && <span className="ms-1.5 rounded-full bg-hover px-1.5 py-px text-[12px] text-body">{kind}</span>}
+                {showWhen && <span className="text-muted"> · {fmtDateTime(first.created_at, lang, { alwaysDate: true })}</span>}
+                {showWhen && first.trip_code && <span dir="ltr" className="ms-1.5 tnum text-[12px] text-muted">{first.trip_code}</span>}
               </div>
-              {showWhen && first.title && <div className="text-slate-400">{localizeDigits(first.title, lang)}</div>}
+              {showWhen && first.title && <div className="text-muted">{localizeDigits(first.title, lang)}</div>}
               <ul className="mt-0.5 space-y-0.5">
                 {g.map((d) => {
                   const st = deliveryStatus(d, t, lang);
@@ -71,7 +71,7 @@ export default function DeliveryList({ rows, showKind = true, showWhen = false }
                   return (
                     <li key={d.id} className="text-xs">
                       {via && (
-                        <span className="text-slate-400">
+                        <span className="text-muted">
                           {via}
                           {d.target_label && d.channel !== "email" ? ` (${d.target_label})` : ""}
                           {": "}

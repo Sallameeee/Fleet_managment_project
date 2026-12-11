@@ -97,69 +97,69 @@ export default function SeveritySettings() {
 
   if (!data && !error) return null;
   const inputCls =
-    "w-20 rounded-lg border border-ink-700 bg-ink-850 px-2 py-1 text-sm text-slate-100 focus:border-brand focus:outline-none";
+    "w-20 rounded-[6px] bg-sunken px-2 py-1 text-sm text-fg focus:border-accent-solid focus:outline-none";
 
   return (
     <section className="mt-8 space-y-3">
       <div>
-        <h2 className="text-lg font-semibold text-white">{t("sevset.title")}</h2>
-        <p className="mt-1 max-w-3xl text-sm text-slate-400">{t("sevset.intro")}</p>
+        <h2 className="t-sec">{t("sevset.title")}</h2>
+        <p className="mt-1 max-w-3xl text-sm text-muted">{t("sevset.intro")}</p>
         <div className="mt-2 flex flex-wrap gap-3 text-xs">
-          <span className="inline-flex items-center gap-1.5 text-emerald-300"><span className="h-2 w-2 rounded-full bg-emerald-500" />{t("sev.green")}</span>
-          <span className="inline-flex items-center gap-1.5 text-amber-300"><span className="h-2 w-2 rounded-full bg-amber-400" />{t("sev.yellow")}</span>
-          <span className="inline-flex items-center gap-1.5 text-red-300"><span className="h-2 w-2 rounded-full bg-red-500" />{t("sev.red")}</span>
+          <span className="inline-flex items-center gap-1.5 text-accent"><span className="h-2 w-2 rounded-full bg-accent-solid" />{t("sev.green")}</span>
+          <span className="inline-flex items-center gap-1.5 text-warn"><span className="h-2 w-2 rounded-full bg-warn-solid" />{t("sev.yellow")}</span>
+          <span className="inline-flex items-center gap-1.5 text-bad"><span className="h-2 w-2 rounded-full bg-bad-solid" />{t("sev.red")}</span>
         </div>
       </div>
       {data && !data.policy_enabled && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">{t("sevset.policyOff")}</div>
+        <div className="note note-warn">{t("sevset.policyOff")}</div>
       )}
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+      {error && <div className="note note-bad">{error}</div>}
       {data?.schedule && (
-        <div className="rounded-xl border border-ink-800 px-4 py-3">
+        <div className="border-t border-line pt-4 px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="font-medium text-white">{t("sevset.window.title")}</div>
+            <div className="font-medium text-fg">{t("sevset.window.title")}</div>
             <button
               type="button"
               onClick={() => data.schedule && setWin({ early: String(data.schedule.default_early_min), late: String(data.schedule.default_late_min) })}
-              className="text-xs text-slate-500 hover:text-white"
+              className="text-xs text-muted hover:text-fg"
             >
               {t("sevset.reset")}
             </button>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-300">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-body">
             <span>{t("sevset.window.line")}</span>
             <input type="number" min={0} max={30} value={win.early} onChange={(e) => setWin((w) => ({ ...w, early: e.target.value }))} className={inputCls} />
-            <span className="text-slate-400">{t("sevset.window.early")}</span>
+            <span className="text-muted">{t("sevset.window.early")}</span>
             <input type="number" min={1} max={60} value={win.late} onChange={(e) => setWin((w) => ({ ...w, late: e.target.value }))} className={inputCls} />
-            <span className="text-slate-400">{t("sevset.window.late")}</span>
+            <span className="text-muted">{t("sevset.window.late")}</span>
           </div>
-          <p className="mt-1 text-xs text-slate-500">{t("sevset.window.note")}</p>
+          <p className="mt-1 text-xs text-muted">{t("sevset.window.note")}</p>
         </div>
       )}
       {data && (
-        <div className="divide-y divide-ink-800 rounded-xl border border-ink-800">
+        <div className="divide-y divide-line border-y border-line">
           {data.types.map((ty) => {
             const d = draft[ty.type];
             if (!d) return null;
             return (
               <div key={ty.type} className="px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="font-medium text-white">{lang === "ar" ? ty.label_ar : ty.label}</div>
-                  <button type="button" onClick={() => defaults(ty)} className="text-xs text-slate-500 hover:text-white">{t("sevset.reset")}</button>
+                  <div className="font-medium text-fg">{lang === "ar" ? ty.label_ar : ty.label}</div>
+                  <button type="button" onClick={() => defaults(ty)} className="text-xs text-muted hover:text-fg">{t("sevset.reset")}</button>
                 </div>
-                {ty.type === "speeding" && <p className="mt-0.5 text-xs text-slate-500">{t(ty.graded ? "sevset.speedNote2" : "sevset.speedNote")}</p>}
-                {ty.type === "off_route" && ty.graded && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.offRouteNote")}</p>}
-                {ty.type === "running_late" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.scheduleNote")}</p>}
-                {ty.type === "stop_departure" && <p className="mt-0.5 text-xs text-slate-500">{t("sevset.departNote")}</p>}
+                {ty.type === "speeding" && <p className="mt-0.5 text-xs text-muted">{t(ty.graded ? "sevset.speedNote2" : "sevset.speedNote")}</p>}
+                {ty.type === "off_route" && ty.graded && <p className="mt-0.5 text-xs text-muted">{t("sevset.offRouteNote")}</p>}
+                {ty.type === "running_late" && <p className="mt-0.5 text-xs text-muted">{t("sevset.scheduleNote")}</p>}
+                {ty.type === "stop_departure" && <p className="mt-0.5 text-xs text-muted">{t("sevset.departNote")}</p>}
                 {(["yellow", "red"] as const).map((level) => (
-                  <div key={level} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-300">
-                    <span className={"inline-flex w-full items-center gap-1.5 sm:w-auto " + (level === "red" ? "text-red-300" : "text-amber-300")}>
-                      <span className={"h-2 w-2 rounded-full " + (level === "red" ? "bg-red-500" : "bg-amber-400")} />
+                  <div key={level} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-body">
+                    <span className={"inline-flex w-full items-center gap-1.5 sm:w-auto " + (level === "red" ? "text-bad" : "text-warn")}>
+                      <span className={"h-2 w-2 rounded-full " + (level === "red" ? "bg-bad-solid" : "bg-warn-solid")} />
                       {t(level === "red" ? "sevset.redWhen" : "sevset.yellowWhen")}
                     </span>
                     {ty.measures.map((m, i) => (
                       <span key={m.key} className="inline-flex items-center gap-1.5">
-                        {i > 0 && <span className="text-slate-500">{t("sevset.or")}</span>}
+                        {i > 0 && <span className="text-muted">{t("sevset.or")}</span>}
                         <input
                           type="number"
                           min={m.min}
@@ -170,7 +170,7 @@ export default function SeveritySettings() {
                           onChange={(e) => set(ty.type, level, m.key, e.target.value)}
                           className={inputCls}
                         />
-                        <span className="text-slate-400">{localizeDigits(lang === "ar" ? m.label_ar : m.label, lang)}</span>
+                        <span className="text-muted">{localizeDigits(lang === "ar" ? m.label_ar : m.label, lang)}</span>
                       </span>
                     ))}
                   </div>
@@ -178,7 +178,7 @@ export default function SeveritySettings() {
                 {(ty.extra ?? []).length > 0 && (
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {(ty.extra ?? []).map((x) => (
-                      <label key={x.key} className="flex items-center gap-2 text-sm text-slate-300">
+                      <label key={x.key} className="flex items-center gap-2 text-sm text-body">
                         <input
                           type="number"
                           min={x.min}
@@ -187,7 +187,7 @@ export default function SeveritySettings() {
                           onChange={(e) => set(ty.type, "extra", x.key, e.target.value)}
                           className={inputCls}
                         />
-                        <span className="text-slate-400">{localizeDigits(lang === "ar" ? x.label_ar : x.label, lang)}</span>
+                        <span className="text-muted">{localizeDigits(lang === "ar" ? x.label_ar : x.label, lang)}</span>
                       </label>
                     ))}
                   </div>
