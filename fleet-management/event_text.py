@@ -98,8 +98,8 @@ def speeding_road(ep: dict, d: dict, ongoing: bool) -> tuple[str, str]:
     if src in ("bus_law", "org", "rule", "route", "vehicle", "driver") and road_k is not None and road_k > lim:
         kind_en = "road sign" if at.get("road_src") == "road" else "road limit"
         kind_ar = "لافتة الطريق" if at.get("road_src") == "road" else "حد الطريق"
-        lim_en = f"{kind_en} {road_k} km/h; {l_en} {lim} km/h applied"
-        lim_ar = f"{kind_ar} {ar_num(road_k)} كم/س، والمطبَّق {l_ar} {ar_num(lim)} كم/س"
+        lim_en = f"{kind_en} {road_k} km/h; applied {lim} km/h: {l_en}"
+        lim_ar = f"{kind_ar} {ar_num(road_k)} كم/س، والمطبَّق {ar_num(lim)} كم/س: {l_ar}"
     en = f"Speeding up to {peak} km/h{on_en} ({lim_en}) for {en_duration(dur)}{so_en}"
     ar = f"تجاوز السرعة حتى {ar_num(peak)} كم/س{on_ar} ({lim_ar}) لمدة {ar_duration(dur)}{so_ar}"
     fleet = d.get("fleet")
