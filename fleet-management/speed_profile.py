@@ -305,9 +305,10 @@ def build(route_id: str, reason: str = "", fetch_osm_fn=None, fetch_mapbox_fn=No
         retry = now + (timedelta(days=REFRESH_DAYS) if st == "ready"
                        else timedelta(minutes=RETRY_MIN[min(attempts, len(RETRY_MIN)) - 1]))
         if old and old.get("line_hash") == h and old.get("status") in ("ready", "partial") and \
-                rules_v(old) >= SL.RULES_V and \
                 (st == "failed" or (st == "partial" and old.get("status") == "ready")):
-            # a worse refresh never replaces a good profile of the same line
+            # a worse refresh never replaces a good profile of the same line,
+            # also one built by older rules (still read through segments_of)
+            # when the map servers are busy: it is tried again later
             _db().table(TABLE).update({"next_refresh_at": retry.isoformat(), "attempts": attempts,
                                        "last_error": json.dumps(sources)[:500], "updated_at": now.isoformat()}).eq("route_id", route_id).execute()
             _forget(route_id)
@@ -455,9 +456,12 @@ def needs_build(row: Optional[dict], h: str) -> bool:
         if row and row.get("status") == "building":
             return False
         return True
-    if rules_v(row) < SL.RULES_V and row.get("status") != "building":
-        return True  # built by older rules (e.g. the sign turned into a 'bus limit')
     nxt = row.get("next_refresh_at")
+    if rules_v(row) < SL.RULES_V and row.get("status") != "building":
+        # built by older rules (e.g. the sign turned into a 'bus limit'): now,
+        # or after the retry wait when a rebuild already failed
+        if not row.get("attempts"):
+            return True
     try:
         return bool(nxt) and datetime.fromisoformat(str(nxt).replace("Z", "+00:00")) <= _now()
     except ValueError:
@@ -503,7 +507,7 @@ def maintenance_tick(max_builds: int = 2) -> dict:
         # light scan first (no geometry): only routes with no profile, edited
         # since their profile, or due for a refresh have their line read
         routes = (_db().table("routes").select("id, is_active, updated_at").execute().data) or []
-        profs = {r["route_id"]: r for r in (_db().table(TABLE).select("route_id, line_hash, status, next_refresh_at, updated_at, sources")
+        profs = {r["route_id"]: r for r in (_db().table(TABLE).select("route_id, line_hash, status, next_refresh_at, updated_at, sources, attempts")
                                             .execute().data or [])}
         from gps_filter import route_line_coords
         now = _now()
@@ -522,7 +526,10 @@ def maintenance_tick(max_builds: int = 2) -> dict:
             if p is not None:
                 due = _ts(p.get("next_refresh_at"))
                 edited = _ts(r.get("updated_at")) and _ts(p.get("updated_at")) and _ts(r.get("updated_at")) > _ts(p.get("updated_at"))
-                if not edited and (due is None or due > now):
+                # built by older rules: rebuilt now, or after the retry wait when a rebuild failed
+                stale_rules = rules_v(p) < SL.RULES_V and p.get("status") != "building" and \
+                    (not p.get("attempts") or due is None or due <= now)
+                if not edited and not stale_rules and (due is None or due > now):
                     continue
             rr = _db().table("routes").select("geometry").eq("id", r["id"]).limit(1).execute().data
             coords = route_line_coords(rr[0].get("geometry")) if rr else None
