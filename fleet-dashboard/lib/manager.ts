@@ -2005,17 +2005,22 @@ export interface SpeedPolicy {
   road_limits: boolean;
   driver_display: boolean;
   grace: boolean;
+  /** Article 49 bus limit by road type; off = the posted road limit applies */
+  bus_law?: boolean;
 }
 
 export interface SpeedSettings {
   policy: SpeedPolicy;
   engine: { enabled: boolean; mapbox: boolean };
-  fleet: { enabled: boolean; kmh: number | null; source: string | null; explicit: boolean };
+  fleet: { enabled: boolean; kmh: number | null; source: string | null; explicit: boolean; fallback_only?: boolean };
   law: {
     ref_en: string;
     ref_ar: string;
     table: { road_en: string; road_ar: string; bus: number; car: number }[];
-    posted_to_bus: { posted: number; bus: number }[];
+    posted_to_bus?: { posted: number; bus: number }[];
+    bus_law?: Record<string, number>;
+    sources?: string[];
+    posted_limits?: boolean;
   };
   combine: { en: string; ar: string }[];
 }

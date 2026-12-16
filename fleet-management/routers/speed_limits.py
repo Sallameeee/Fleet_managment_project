@@ -43,16 +43,18 @@ router = APIRouter(prefix="/speed-limits", tags=["speed-limits"])
 MIN_KMH, MAX_KMH = 10, 160
 
 COMBINE = [
-    ("The limit at any point is the LOWER of: the road's limit there, and your fleet maximum (and this route's, bus's or driver's limit when you set one).",
-     "الحد في أي نقطة هو الأقل من: حد الطريق في تلك النقطة، والحد الأقصى للأسطول (وحد المسار أو الحافلة أو السائق إذا حددته)."),
-    ("The road's limit comes from, in order: a limit you set for that stretch; then the speed signs in the map data (turned into the bus limit by Egyptian law); then the legal limit for buses on that type of road.",
-     "حد الطريق يُؤخذ بهذا الترتيب: الحد الذي تحدده أنت لهذا الجزء من الطريق، ثم لافتات السرعة في بيانات الخرائط (محوَّلة إلى حد الحافلات حسب القانون المصري)، ثم الحد القانوني للحافلات على هذا النوع من الطرق."),
-    ("The fleet maximum always holds: no road, route or bus limit can raise it. Speeding above it is always logged.",
-     "الحد الأقصى للأسطول ثابت دائمًا: لا يرفعه أي حد لطريق أو مسار أو حافلة، وتجاوزه يُسجَّل دائمًا."),
+    ("The road's limit is the speed sign on that road, exactly as the map data gives it (OpenStreetMap, confirmed by Mapbox). A limit you set for a stretch replaces it. Where no sign is known, the legal limit for that kind of road applies (Article 49).",
+     "حد الطريق هو لافتة السرعة على هذا الطريق كما هي في بيانات الخرائط (OpenStreetMap، ويؤكدها Mapbox). والحد الذي تحدده أنت لجزء من الطريق يحل محلها. وحيث لا توجد لافتة معروفة يُطبَّق الحد القانوني لهذا النوع من الطرق (المادة ٤٩)."),
+    ("The bus rule (off unless you switch it on): the legal limit for buses by Article 49 (as amended by Decree 1437/2021) is applied where it is lower than the sign, e.g. 80 on a highway signed 120. Every alert then shows both: the road sign and the bus limit.",
+     "قاعدة الحافلات (متوقفة ما لم تفعّلها): يُطبَّق الحد القانوني للحافلات حسب المادة ٤٩ (المعدّلة بالقرار ١٤٣٧ لسنة ٢٠٢١) حيث يكون أقل من اللافتة، مثل ٨٠ على طريق سريع لافتته ١٢٠. وعندها يذكر كل تنبيه الاثنين: لافتة الطريق وحد الحافلات."),
+    ("A fleet maximum you set is a cap: the limit is never above it, and every alert names it when it is the limit used. This route's, bus's or driver's limit works the same way.",
+     "الحد الأقصى للأسطول الذي تحدده يعمل كسقف: لا يزيد الحد عنه أبدًا، وكل تنبيه يذكره عندما يكون هو الحد المطبَّق. وكذلك حد المسار أو الحافلة أو السائق."),
+    ("Until you set a fleet maximum, the default 80 km/h applies only where no road limit is known at all. It never lowers a known road limit.",
+     "ما لم تحدد حدًا أقصى للأسطول، يُطبَّق الحد الافتراضي ٨٠ كم/س فقط حيث لا يُعرف أي حد للطريق، ولا يخفض أبدًا حد طريق معروفًا."),
     ("When the limit drops, the driver gets a short distance to slow down gently before it counts.",
      "عندما ينخفض الحد، تُعطى للسائق مسافة قصيرة ليخفف سرعته بهدوء قبل أن يُحتسب التجاوز."),
-    ("With road limits switched off, only the fleet maximum (and route, bus or driver limits) apply.",
-     "إذا أُوقفت حدود الطرق، يُطبَّق الحد الأقصى للأسطول فقط (مع حدود المسار أو الحافلة أو السائق)."),
+    ("With road limits switched off, only the fleet maximum (or the default) and route, bus or driver limits apply.",
+     "إذا أُوقفت حدود الطرق، يُطبَّق الحد الأقصى للأسطول (أو الافتراضي) فقط مع حدود المسار أو الحافلة أو السائق."),
 ]
 
 
@@ -76,8 +78,10 @@ def _route(route_id: str, org_id: str) -> dict:
 
 def _fleet_view(cap: Optional[dict], eff: dict) -> dict:
     s = eff.get("speeding") or {}
-    return {"enabled": cap is not None, "kmh": (cap or {}).get("fleet"), "source": (cap or {}).get("fleet_src"),
-            "explicit": bool(s.get("explicit"))}
+    c = cap or {}
+    return {"enabled": cap is not None, "kmh": c.get("fleet") if c.get("fleet") is not None else c.get("fallback"),
+            "source": c.get("fleet_src"), "explicit": bool(s.get("explicit")),
+            "fallback_only": c.get("fleet") is None and c.get("fallback") is not None}
 
 
 def _round_coords(coords: list) -> list:
@@ -87,7 +91,8 @@ def _round_coords(coords: list) -> list:
 def _piece_out(s: dict, line: "SL.Line", tol_m: float = 2.0) -> dict:
     en, ar = SL.explain(s)
     keep = ("a", "b", "kmh", "src", "road_kmh", "road_src", "conf", "det", "name", "name_en", "cls", "posted",
-            "osm", "mb", "map_kmh", "zone_id", "zone_name", "struct", "note", "area", "cap", "cap_src", "grace", "grace_to")
+            "osm", "mb", "map_kmh", "zone_id", "zone_name", "struct", "note", "area", "cap", "cap_src", "grace", "grace_to",
+            "cat", "bus_kmh")
     out = {k: s.get(k) for k in keep}
     out["a"], out["b"] = round(s["a"], 1), round(s["b"], 1)
     out["explain_en"], out["explain_ar"] = en, ar
@@ -125,6 +130,7 @@ class PolicyPatch(BaseModel):
     road_limits: Optional[bool] = None
     driver_display: Optional[bool] = None
     grace: Optional[bool] = None
+    bus_law: Optional[bool] = None
 
 
 @router.get("/settings")
@@ -137,7 +143,7 @@ def get_settings(current_user: dict = Depends(require_permission("manage_setting
         "engine": {"enabled": SP.enabled(), "mapbox": bool(_mapbox_on())},
         "fleet": _fleet_view(cap, eff),
         "law": {"ref_en": SL.LAW_REF_EN, "ref_ar": SL.LAW_REF_AR, "table": SL.LAW_TABLE,
-                "posted_to_bus": [{"posted": a, "bus": b} for a, b in SL.POSTED_TO_BUS]},
+                "bus_law": SL.BUS_LAW, "sources": SL.LAW_SOURCES, "posted_limits": SL.posted_limits_on()},
         "combine": [{"en": en, "ar": ar} for en, ar in COMBINE],
     }
 
@@ -397,7 +403,8 @@ def driver_profile(trip_id: str, current_user: dict = Depends(require_role("driv
         cap = SL.caps_for(trip, _rules(org_id), eff_settings, route_cap)
     if cap is None:
         return {**base, "display": False, "cap": None, "segments": []}
-    base["cap"] = {"kmh": cap.get("kmh"), "src": cap.get("src"), "fleet": cap.get("fleet")}
+    base["cap"] = {"kmh": cap.get("kmh") if cap.get("kmh") is not None else cap.get("fallback"),
+                   "src": cap.get("src") or ("default" if cap.get("fallback") is not None else None), "fleet": cap.get("fleet")}
     if not coords or len(coords) < 2:
         return {**base, "segments": []}
     if not (pol["road_limits"] and SP.enabled()):
@@ -412,4 +419,4 @@ def driver_profile(trip_id: str, current_user: dict = Depends(require_role("driv
                      "label_ar": ar, "label_en": en, "road_ar": s.get("name") or "", "road_en": s.get("name_en") or "",
                      "grace": bool(s.get("grace")), "coords": _round_coords(SL.simplify(line.slice(s["a"], s["b"]), 3.0))})
     return {**base, "length_m": round(line.length, 1), "segments": segs,
-            "text_ar": f"حد السرعة {ar_num(int(cap['kmh']))} كم/س" if cap.get("kmh") else ""}
+            "text_ar": f"حد السرعة {ar_num(int(base['cap']['kmh']))} كم/س" if base["cap"].get("kmh") else ""}

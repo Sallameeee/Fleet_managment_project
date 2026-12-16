@@ -227,7 +227,15 @@ def _progress(trip: dict, stops: list, decisions: list, eta: Optional[dict]) -> 
         return
     now = _now()
     st = rt.settings(org_id)
-    arrived = {d.get("stop_id") for d in decisions if d.get("type") == "stop_arrived"}
+    stale_s = float(os.getenv("RIDER_STALE_S", "600"))
+    if stale_s > 0 and trip.get("status") not in (None, "active"):
+        return  # a closed trip's late backlog tells riders nothing new
+    def _fresh(d: dict) -> bool:
+        # A decision made from points that reached the server late (12 Dec 2026:
+        # 'arrived 9:53 PM' decided at 11:57 PM) is history, not news.
+        at = rl.parse_dt(d.get("at"))
+        return stale_s <= 0 or at is None or (now - at).total_seconds() <= stale_s
+    arrived = {d.get("stop_id") for d in decisions if d.get("type") == "stop_arrived" and _fresh(d)}
     rows_by_stop = {r["stop_id"]: r for r in ((eta or {}).get("stops") or [])} if (eta or {}).get("fresh") else {}
     if not arrived and not rows_by_stop:
         return

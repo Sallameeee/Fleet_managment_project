@@ -17,6 +17,7 @@ import {
 } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import LogoUploader from "@/classic/components/LogoUploader";
+import { ClassicAppearance } from "@/components/DesignReturn";
 import { managerMe, removeMyLogo, uploadMyLogo, type ManagerProfile } from "@/lib/manager";
 import { useIsSchool } from "@/lib/module";
 import { getAutoTrip, saveAutoTrip, type AutoTripView } from "@/lib/manager";
@@ -70,6 +71,7 @@ export default function ManagerSettingsPage() {
       </div>
 
       <BrandingSection />
+      <ClassicAppearance />
 
       <div className="flex gap-1 border-b border-ink-800">
         {tabs.map((key) => (

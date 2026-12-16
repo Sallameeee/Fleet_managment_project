@@ -129,10 +129,12 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-xs text-slate-500">
-                {t("speed.postedToBus")}:{" "}
-                {L(data.law.posted_to_bus.map((p) => `${p.posted}${lang === "ar" ? "←" : "→"}${p.bus}`).join(" · "))}
-              </p>
+              {!!data.law.posted_to_bus?.length && (
+                <p className="mt-2 text-xs text-slate-500">
+                  {t("speed.postedToBus")}:{" "}
+                  {L(data.law.posted_to_bus.map((p) => `${p.posted}${lang === "ar" ? "←" : "→"}${p.bus}`).join(" · "))}
+                </p>
+              )}
               <p className="mt-1 text-[11px] text-slate-600">{lang === "ar" ? data.law.ref_ar : data.law.ref_en}</p>
             </div>
           </div>

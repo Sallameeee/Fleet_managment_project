@@ -702,8 +702,8 @@ export const dict: Record<string, { en: string; ar: string }> = {
   // Road speed limits (alerts Task 4)
   "speed.title": { en: "Road speed limits", ar: "حدود السرعة على الطرق" },
   "speed.intro": {
-    en: "Speeding is judged against the real limit of each road on the route, and never above your fleet maximum.",
-    ar: "يُحسب تجاوز السرعة على الحد الفعلي لكل طريق في المسار، ولا يزيد أبدًا عن الحد الأقصى للأسطول.",
+    en: "Speeding is judged against the posted limit of each road on the route, as the map gives it. A fleet maximum you set caps it.",
+    ar: "يُحسب تجاوز السرعة على الحد المكتوب على لافتة كل طريق في المسار كما تعطيه الخريطة، والحد الأقصى للأسطول إن ضبطته يقيّده.",
   },
   "speed.roadLimits": { en: "Use road limits", ar: "استخدام حدود الطرق" },
   "speed.roadLimitsHelp": {
@@ -722,9 +722,19 @@ export const dict: Record<string, { en: string; ar: string }> = {
   },
   "speed.fleetMax": { en: "Fleet maximum", ar: "الحد الأقصى للأسطول" },
   "speed.fleetMaxHelp": {
-    en: "Set it in the Speeding row above. It always applies, on every road, and speeding above it is always logged.",
-    ar: "يُضبط من سطر «تجاوز السرعة» أعلاه، ويُطبَّق دائمًا على كل الطرق، وتجاوزه يُسجَّل دائمًا.",
+    en: "Set it in the Speeding row above. Once set, it caps every road, and speeding above it is always logged.",
+    ar: "يُضبط من سطر «تجاوز السرعة» أعلاه. بعد ضبطه يقيّد كل الطرق، وتجاوزه يُسجَّل دائمًا.",
   },
+  "speed.fleetFallback": {
+    en: "Not set. This value is used only where no road limit is known; it never lowers a posted road limit.",
+    ar: "غير مضبوط. تُستخدم هذه القيمة فقط حيث لا يُعرف حد للطريق، ولا تخفض أبدًا حد لافتة الطريق.",
+  },
+  "speed.busLaw": { en: "Apply the bus legal limit (Article 49)", ar: "تطبيق الحد القانوني للحافلات (المادة ٤٩)" },
+  "speed.busLawHelp": {
+    en: "Off: the posted road limit applies. On: where the law sets a lower limit for buses on that type of road (for example 80 on a highway signed 120), the lower one applies, and every alert shows both: the road sign and the limit applied.",
+    ar: "عند الإيقاف: يُطبَّق حد لافتة الطريق. عند التشغيل: حيث يحدد القانون حدًا أقل للحافلات على هذا النوع من الطرق (مثل ٨٠ على طريق لافتته ١٢٠) يُطبَّق الأقل، ويعرض كل تنبيه القيمتين: لافتة الطريق والحد المطبَّق.",
+  },
+  "speed.lawSources": { en: "Sources", ar: "المصادر" },
   "speed.fleetOff": { en: "Speeding is not logged (switched off above).", ar: "تجاوز السرعة لا يُسجَّل (متوقف أعلاه)." },
   "speed.howCombine": { en: "How the limits combine", ar: "كيف تُجمع الحدود" },
   "speed.law": { en: "Legal limits for buses in Egypt", ar: "الحدود القانونية للحافلات في مصر" },

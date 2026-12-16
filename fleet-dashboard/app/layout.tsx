@@ -5,6 +5,7 @@ import "../styles/v3.css";
 import { LangProvider } from "@/lib/i18n";
 import { DEFAULT_DESIGN } from "@/lib/design-default";
 import { ToastProvider } from "@/lib/toast";
+import { ClassicReturnPill } from "@/components/DesignReturn";
 
 // One family for both scripts: Arabic and Latin drawn together, so a bus number or
 // an English name inside an Arabic sentence keeps the same weight and colour.
@@ -51,13 +52,16 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{var e=document.documentElement,q=new URLSearchParams(location.search).get('design');if(q==='new'||q==='classic')localStorage.setItem('fleet_design',q);if((localStorage.getItem('fleet_design')||" + JSON.stringify(DEFAULT_DESIGN) + ")!=='classic')e.classList.add('v3');}catch(e){}try{var e=document.documentElement,th=localStorage.getItem('fleet_theme');if(e.classList.contains('v3')?th!=='dark':th==='light')e.classList.add('light');var l=localStorage.getItem('fleet_lang');if(l==='ar'){e.lang='ar';e.dir='rtl';}}catch(e){}",
+              "try{var e=document.documentElement,q=new URLSearchParams(location.search).get('design');if(localStorage.getItem('fleet_design_v')!=='2'){localStorage.removeItem('fleet_design');localStorage.setItem('fleet_design_v','2');}if(q==='new'||q==='classic')localStorage.setItem('fleet_design',q);if((localStorage.getItem('fleet_design')||" + JSON.stringify(DEFAULT_DESIGN) + ")!=='classic')e.classList.add('v3');}catch(e){}try{var e=document.documentElement,th=localStorage.getItem('fleet_theme');if(e.classList.contains('v3')?th!=='dark':th==='light')e.classList.add('light');var l=localStorage.getItem('fleet_lang');if(l==='ar'){e.lang='ar';e.dir='rtl';}}catch(e){}",
           }}
         />
       </head>
       <body className="min-h-screen bg-ink-950 text-slate-100 antialiased">
         <LangProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>
+            {children}
+            <ClassicReturnPill />
+          </ToastProvider>
         </LangProvider>
       </body>
     </html>

@@ -19,6 +19,7 @@ import { useT } from "@/lib/i18n";
 import { ModuleProvider } from "@/lib/module";
 import Sidebar, { type NavItem } from "@/classic/components/Sidebar";
 import ThemeToggle from "@/classic/components/ThemeToggle";
+import { NewLookButton } from "@/components/DesignReturn";
 import LanguageSwitcher from "@/classic/components/LanguageSwitcher";
 import NotificationBell from "@/classic/components/NotificationBell";
 import UrgentPulse from "@/classic/components/UrgentPulse";
@@ -285,6 +286,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
             <UrgentPulse onUnread={onUnread} />
             <LanguageSwitcher />
             <ThemeToggle />
+            <NewLookButton />
             <span className="hidden text-slate-400 sm:inline">
               {t("header.signedInAs")} <span className="text-white">{profile.name}</span>
               {slug ? (

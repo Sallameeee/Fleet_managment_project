@@ -102,6 +102,9 @@ export const alertsDict: Record<string, { en: string; ar: string }> = {
   "al.d.lg.gap": { en: "No signal", ar: "بلا إشارة" },
   "al.d.noPath": { en: "No locations were recorded during this alert, so the map shows where it started and ended.", ar: "لم تُسجَّل مواقع أثناء هذا التنبيه، لذلك تعرض الخريطة مكان بدايته ونهايته فقط." },
   "al.d.speed": { en: "Speed against the limit", ar: "السرعة مقابل الحد" },
+  "al.d.offDist": { en: "Distance from the planned route", ar: "البعد عن المسار المخطط" },
+  "al.d.offPeak": { en: "Farthest from the route:", ar: "أبعد مسافة عن المسار:" },
+  "al.d.offAllowed": { en: "allowed before an alert:", ar: "المسموح قبل التنبيه:" },
   "al.d.steps": { en: "Step by step", ar: "خطوة بخطوة" },
   "al.d.tl.start": { en: "Started", ar: "بدأ" },
   "al.d.tl.yellow": { en: "Became needs attention", ar: "أصبح يحتاج انتباهًا" },
@@ -208,7 +211,8 @@ export const alertsDict: Record<string, { en: string; ar: string }> = {
   "al.s.drivers.school": { en: "Supervisors to talk to", ar: "مشرفون يستحقون حديثًا" },
 
   // where a speed limit comes from
-  "al.src.default": { en: "default limit", ar: "الحد الافتراضي" },
+  "al.src.default": { en: "default limit, no road limit known here", ar: "الحد الافتراضي، لا يُعرف حد لهذا الطريق" },
+  "al.src.bus_law": { en: "bus legal limit (Article 49)", ar: "الحد القانوني للحافلات (المادة ٤٩)" },
   "al.src.org": { en: "fleet limit", ar: "حد الأسطول" },
   "al.src.rule": { en: "alert rule", ar: "قاعدة تنبيه" },
   "al.src.road": { en: "posted road limit", ar: "حد الطريق" },

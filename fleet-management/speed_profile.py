@@ -34,6 +34,7 @@ import math
 import os
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -50,7 +51,8 @@ OVERPASS_URLS = [u.strip() for u in os.getenv(
     "OVERPASS_URLS",
     "https://overpass-api.de/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,"
     "https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter").split(",") if u.strip()]
-OVERPASS_TIMEOUT_S = 90   # per request; a piece that times out is split
+OVERPASS_TIMEOUT_S = int(os.getenv("OVERPASS_TIMEOUT_S", "90"))   # per request; a piece that times out is split
+OVERPASS_429_RETRIES = int(os.getenv("OVERPASS_429_RETRIES", "3"))  # rate-limited: wait and ask the same mirror again
 NEAR_R, WIDE_R = 45, 250
 HW_ALL = ("motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|road|"
           "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link")
@@ -109,7 +111,30 @@ def policy(settings: Optional[dict]) -> dict:
     """The org's speed policy (organizations.log_settings.speed_policy), with defaults."""
     p = (settings or {}).get("_speed_policy") or {}
     return {"road_limits": bool(p.get("road_limits", True)), "driver_display": bool(p.get("driver_display", True)),
-            "grace": bool(p.get("grace", True))}
+            "grace": bool(p.get("grace", True)), "bus_law": bool(p.get("bus_law", False))}
+
+
+def rules_v(row: Optional[dict]) -> int:
+    src = (row or {}).get("sources") or {}
+    try:
+        return int(src.get("rules_v") or 1) if isinstance(src, dict) else 1
+    except (TypeError, ValueError):
+        return 1
+
+
+def segments_of(row: dict) -> list:
+    """The road limits of a stored profile in today's terms. A rules-1 profile
+    stored the sign already turned into a 'bus limit' (120 -> 100); until it is
+    rebuilt, its signed pieces go back to the posted sign."""
+    segs = row.get("segments") or []
+    if rules_v(row) >= SL.RULES_V:
+        return segs
+    out = []
+    for x in segs:
+        if x.get("src") == "road" and x.get("posted"):
+            x = {**x, "kmh": int(x["posted"])}
+        out.append(x)
+    return out
 
 
 def driver_display(settings: Optional[dict]) -> bool:
@@ -139,22 +164,39 @@ def _overpass(query: str) -> dict:
     last = None
     urls = sorted(OVERPASS_URLS, key=lambda u: 0 if u == _good_mirror["url"] else 1)
     for url in urls:
-        req = urllib.request.Request(url, data=urllib.parse.urlencode({"data": query}).encode(),
-                                     headers={"User-Agent": UA})
-        try:
-            with urllib.request.urlopen(req, timeout=OVERPASS_TIMEOUT_S) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            if "elements" in data and not str(data.get("remark") or "").lower().startswith("runtime error"):
-                _good_mirror["url"] = url
-                return data
-            last = RuntimeError(f"{url}: {str(data.get('remark'))[:80]}")
-        except Exception as exc:  # next mirror
-            last = exc
-            log.info("overpass %s failed: %s", url, str(exc)[:120])
+        for attempt in range(OVERPASS_429_RETRIES + 1):
+            req = urllib.request.Request(url, data=urllib.parse.urlencode({"data": query}).encode(),
+                                         headers={"User-Agent": UA})
+            try:
+                with urllib.request.urlopen(req, timeout=OVERPASS_TIMEOUT_S) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                if "elements" in data and not str(data.get("remark") or "").lower().startswith("runtime error"):
+                    _good_mirror["url"] = url
+                    return data
+                last = RuntimeError(f"{url}: {str(data.get('remark'))[:80]}")
+                break
+            except urllib.error.HTTPError as exc:
+                last = exc
+                # 429 = "you asked too often": waiting is the answer, not more
+                # (smaller) queries elsewhere. Honour Retry-After when given.
+                # A 502/503/504 is the same server busy for a moment.
+                if exc.code in (429, 502, 503, 504) and attempt < OVERPASS_429_RETRIES:
+                    try:
+                        wait = float(exc.headers.get("Retry-After") or 0)
+                    except (TypeError, ValueError):
+                        wait = 0.0
+                    time.sleep(min(120.0, wait or 20.0 * (attempt + 1)))
+                    continue
+                log.info("overpass %s failed: %s", url, str(exc)[:120])
+                break
+            except Exception as exc:  # next mirror
+                last = exc
+                log.info("overpass %s failed: %s", url, str(exc)[:120])
+                break
     raise RuntimeError(f"all Overpass mirrors failed: {str(last)[:160]}")
 
 
-def fetch_osm(coords: list, deadline_s: float = 1200.0) -> dict:
+def fetch_osm(coords: list, deadline_s: float = float(os.getenv("OVERPASS_DEADLINE_S", "1200"))) -> dict:
     """{way_id: element} for the roads along a route line. A piece that every
     mirror refuses (504 / timeout in a dense city) is split in half and asked
     again, down to a few hundred metres, so one heavy stretch never sinks the
@@ -263,6 +305,7 @@ def build(route_id: str, reason: str = "", fetch_osm_fn=None, fetch_mapbox_fn=No
         retry = now + (timedelta(days=REFRESH_DAYS) if st == "ready"
                        else timedelta(minutes=RETRY_MIN[min(attempts, len(RETRY_MIN)) - 1]))
         if old and old.get("line_hash") == h and old.get("status") in ("ready", "partial") and \
+                rules_v(old) >= SL.RULES_V and \
                 (st == "failed" or (st == "partial" and old.get("status") == "ready")):
             # a worse refresh never replaces a good profile of the same line
             _db().table(TABLE).update({"next_refresh_at": retry.isoformat(), "attempts": attempts,
@@ -271,6 +314,7 @@ def build(route_id: str, reason: str = "", fetch_osm_fn=None, fetch_mapbox_fn=No
             return {"route_id": route_id, "status": old.get("status"), "kept_previous": True, "sources": sources}
         prof = SL.build_profile(coords, ways, matchings)
         sources["seconds"] = round(time.time() - t0, 1)
+        sources["rules_v"] = SL.RULES_V
         row = {**base, "status": st, "line_hash": h, "segments": prof["segments"], "corridor": prof["corridor"],
                "coverage": prof["coverage"], "sources": sources, "built_at": now.isoformat(),
                "next_refresh_at": retry.isoformat(), "attempts": attempts,
@@ -398,7 +442,7 @@ def effective(row: dict, coords: list, zones: list, cap: Optional[dict], grace: 
     if eff is None:
         if len(_eff_cache) > 256:
             _eff_cache.clear()
-        eff = _eff_cache[key] = SL.compose(row.get("segments") or [], line.length, iv, cap, grace=grace)
+        eff = _eff_cache[key] = SL.compose(segments_of(row), line.length, iv, cap, grace=grace)
     return line, eff, corr
 
 
@@ -411,6 +455,8 @@ def needs_build(row: Optional[dict], h: str) -> bool:
         if row and row.get("status") == "building":
             return False
         return True
+    if rules_v(row) < SL.RULES_V and row.get("status") != "building":
+        return True  # built by older rules (e.g. the sign turned into a 'bus limit')
     nxt = row.get("next_refresh_at")
     try:
         return bool(nxt) and datetime.fromisoformat(str(nxt).replace("Z", "+00:00")) <= _now()
@@ -457,7 +503,7 @@ def maintenance_tick(max_builds: int = 2) -> dict:
         # light scan first (no geometry): only routes with no profile, edited
         # since their profile, or due for a refresh have their line read
         routes = (_db().table("routes").select("id, is_active, updated_at").execute().data) or []
-        profs = {r["route_id"]: r for r in (_db().table(TABLE).select("route_id, line_hash, status, next_refresh_at, updated_at")
+        profs = {r["route_id"]: r for r in (_db().table(TABLE).select("route_id, line_hash, status, next_refresh_at, updated_at, sources")
                                             .execute().data or [])}
         from gps_filter import route_line_coords
         now = _now()

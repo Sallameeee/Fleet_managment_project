@@ -89,8 +89,19 @@ def speeding_road(ep: dict, d: dict, ongoing: bool) -> tuple[str, str]:
     on_en = f" on {road_en}" if road_en else ""
     on_ar = f" على {road_ar.translate(_AR_DIGITS)}" if road_ar else ""
     so_en, so_ar = (" so far", " حتى الآن") if ongoing else ("", "")
-    en = f"Speeding up to {peak} km/h{on_en} ({l_en} {lim} km/h) for {en_duration(dur)}{so_en}"
-    ar = f"تجاوز السرعة حتى {ar_num(peak)} كم/س{on_ar} ({l_ar} {ar_num(lim)} كم/س) لمدة {ar_duration(dur)}{so_ar}"
+    # The posted road limit is ALWAYS shown next to a lower limit applied by a
+    # rule (bus law, fleet maximum, route / bus / driver limit): never silent.
+    at = ((d.get("metrics") or {}).get("limit_at_peak") or {})
+    road_k = at.get("road_kmh")
+    road_k = int(round(float(road_k))) if road_k is not None else None
+    lim_en, lim_ar = f"{l_en} {lim} km/h", f"{l_ar} {ar_num(lim)} كم/س"
+    if src in ("bus_law", "org", "rule", "route", "vehicle", "driver") and road_k is not None and road_k > lim:
+        kind_en = "road sign" if at.get("road_src") == "road" else "road limit"
+        kind_ar = "لافتة الطريق" if at.get("road_src") == "road" else "حد الطريق"
+        lim_en = f"{kind_en} {road_k} km/h; {l_en} {lim} km/h applied"
+        lim_ar = f"{kind_ar} {ar_num(road_k)} كم/س، والمطبَّق {l_ar} {ar_num(lim)} كم/س"
+    en = f"Speeding up to {peak} km/h{on_en} ({lim_en}) for {en_duration(dur)}{so_en}"
+    ar = f"تجاوز السرعة حتى {ar_num(peak)} كم/س{on_ar} ({lim_ar}) لمدة {ar_duration(dur)}{so_ar}"
     fleet = d.get("fleet")
     top = d.get("top")
     # only when a LOWER limit was in force (road 80 = fleet 80 says nothing new),
@@ -99,7 +110,7 @@ def speeding_road(ep: dict, d: dict, ongoing: bool) -> tuple[str, str]:
     m = d.get("metrics")
     held = m.get("over_fleet_max") if m else (top is not None and fleet is not None and top >= float(fleet) + 1.0)
     lower = lim_peak is not None and float(lim_peak) < float(fleet or 0)
-    if fleet and top is not None and src not in ("org", "default", "rule") and lower and held:
+    if fleet and top is not None and src not in ("org", "default", "rule", "bus_law") and lower and held:
         en += f" — above the fleet maximum {int(round(float(fleet)))} km/h"
         ar += f" — وفوق الحد الأقصى للأسطول {ar_num(int(round(float(fleet))))} كم/س"
     return en, ar

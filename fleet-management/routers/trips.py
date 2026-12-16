@@ -14,6 +14,7 @@ Gating split:
 import json
 import logging
 import math
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional, Union
 
@@ -2822,6 +2823,35 @@ def _long_stop_threshold_min(org_id: str, settings: Optional[dict] = None) -> in
         return int(s.get("threshold") or LONG_STOP_DEFAULT_MIN)
 
 
+def _route_quiet_after(trip: dict, stops: list) -> Optional[datetime]:
+    """After this moment nothing on the trip is judged as a detour or a long
+    stop: the route is DONE (every stop decided, the bus left the last one) or
+    the trip has ended. 12 Dec 2026: after the last stop the driver went to
+    park 450 m away; that drew 'off route 16 min' and 'stopped 9 min away
+    from the stops' (and the episodes ran past the trip's end). POST_ROUTE_QUIET=0
+    restores the old behaviour."""
+    if os.getenv("POST_ROUTE_QUIET", "1") == "0":
+        return None
+    cut = None
+    if trip.get("status") not in (None, "active") and trip.get("ended_at"):
+        cut = _parse_dt(trip["ended_at"])
+    if stops:
+        try:
+            vis = (supabase.table("stop_visits").select("stop_id, stop_order, status, arrival_time, departure_time")
+                   .eq("trip_id", trip["id"]).execute().data) or []
+            done_ids = {v["stop_id"] for v in vis if v.get("status") in ("visited", "passed", "skipped", "missed")}
+            if {s_["id"] for s_ in stops} <= done_ids:
+                last = max(stops, key=lambda s_: int(s_.get("stop_order") or 0))
+                lv = next((v for v in vis if v["stop_id"] == last["id"]), None)
+                t = (lv or {}).get("departure_time") or ((lv or {}).get("arrival_time") if (lv or {}).get("status") != "visited" else None)
+                if t:
+                    t = _parse_dt(t)
+                    cut = t if cut is None or t < cut else cut
+        except Exception:
+            pass
+    return cut
+
+
 def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: dict, summary: dict) -> None:
     """Flag a bus standing still for longer than the org threshold while NOT at
     a scheduled stop. SHARED for both modules; best-effort. Writes to the same
@@ -2839,6 +2869,9 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
     LIMITATION: a traffic jam / red light longer than the threshold, or a stop on
     ANOTHER route, is still flagged — the manager sees the location.
     """
+    cut = _route_quiet_after(trip, stops)
+    if cut is not None:
+        ordered_batch = [p for p in ordered_batch if p["recorded_dt"] <= cut]
     if not ordered_batch:
         return
     threshold_min = _long_stop_threshold_min(trip["org_id"], settings)
@@ -2856,6 +2889,8 @@ def _detect_long_stop(trip: dict, ordered_batch: list, stops: list, settings: di
     )
     window = gps_filter.clean_pings([r for r in rows if r.get("lat") is not None and r.get("lng") is not None])
     window = gps_filter.for_decision(window, "path")  # poor / stale fixes never decide a stand-still
+    if cut is not None:
+        window = [r for r in window if _parse_dt(r["recorded_at"]) <= cut]
     if len(window) < 2:
         return
     flagged = _existing_alert_times(trip_id, "long_stop", min_ts - lookback, max_ts, detail_prefix="Long stop:")
@@ -2944,6 +2979,15 @@ def _parse_ping_row(r: dict) -> dict:
     for k in ("accuracy", "trust", "speed_src", "speed_raw"):  # data-cleaning tags (gps_filter.annotate)
         if r.get(k) is not None:
             out[k] = r[k]
+    # the direction of travel: the speed-limit matcher uses it to tell the road
+    # being driven from a street crossing it (it was dropped here before)
+    if os.getenv("PING_HEADING", "1") != "0" and r.get("heading") is not None:
+        try:
+            h = float(r["heading"])
+            if h >= 0:
+                out["heading"] = h
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -3020,7 +3064,7 @@ def _speed_detail(ep: dict, limiter) -> dict:
             if 0 < dt <= 30 and a[1] is not None and b[1] is not None and min(a[1], b[1]) >= fleet + episodes.SPEED_MARGIN_KMH:
                 over_s += dt
     keep = ("kmh", "src", "det", "conf", "name", "name_en", "cls", "on", "grace", "grace_to", "road_kmh", "road_src",
-            "cap", "cap_src", "posted", "zone_id", "zone_name", "struct", "c", "d")
+            "cap", "cap_src", "posted", "zone_id", "zone_name", "struct", "c", "d", "bus_kmh", "cat")
     at_peak = {k: pk.get(k) for k in keep if pk.get(k) is not None}
     metrics = {"limit_at_peak": at_peak, "limits_seen": seen[:12],
                "limit_changed": len({x["kmh"] for x in seen}) > 1,
@@ -3047,6 +3091,11 @@ def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, sum
     if not lim or not ordered_batch or (not geometry and not stops):
         return
     limit_m, source, rule_name = lim
+    cut = _route_quiet_after(trip, stops)
+    if cut is not None:
+        ordered_batch = [p for p in ordered_batch if p["recorded_dt"] <= cut]
+        if not ordered_batch:
+            return
     trip_id = trip["id"]
     duration_s = float((settings.get("off_route") or {}).get("duration_s") or 0)
     min_ts = ordered_batch[0]["recorded_dt"]
@@ -3061,7 +3110,7 @@ def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, sum
     lookback = max(timedelta(seconds=duration_s * 2), timedelta(minutes=5))
     window, eps = _episodes_in_window(
         trip_id, min_ts, max_ts, lookback, episodes.OFF_ROUTE_MERGE_GAP_S,
-        lambda w: episodes.off_route_episodes(w, _dist, limit_m, duration_s))
+        lambda w: episodes.off_route_episodes([p for p in w if cut is None or p["recorded_dt"] <= cut], _dist, limit_m, duration_s))
     if not window:
         return
     merge = timedelta(seconds=episodes.OFF_ROUTE_MERGE_GAP_S)

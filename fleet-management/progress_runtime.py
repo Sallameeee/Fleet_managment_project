@@ -25,6 +25,7 @@ trip's own org (organizations.log_settings.stop_progress.arrive_radius_m).
 from __future__ import annotations
 
 import logging
+import os
 import time as _time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -313,11 +314,18 @@ def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
                 short_on = any(_rule_applies(r, trip) for r in rules)
         missed_on = bool((settings.get("stop_missed") or {}).get("enabled", True)) and _alert_types_ok("stop_missed")
         by_id = {s["id"]: s for s in stops}
+        # The LAST stop is where everyone gets off: a required wait there has no
+        # one to wait for (12 Dec 2026: "Stopped 0.6 min at the last stop,
+        # required 4 min"). LAST_STOP_NO_DWELL=0 restores the old rule.
+        last_order = max((int(x.get("stop_order") or 0) for x in stops), default=None) \
+            if os.getenv("LAST_STOP_NO_DWELL", "1") != "0" and len(stops) > 1 else None
         for d in decisions:
             s = by_id.get(d.get("stop_id"))
             if not s:
                 continue
             req_min = float(s.get("dwell_minutes") or 0)
+            if d["type"] == "stop_departed" and last_order is not None and int(s.get("stop_order") or 0) == last_order:
+                req_min = 0.0
             p = d.get("payload") or {}
             name = s.get("name") or f"stop {s.get('stop_order')}"
             if d["type"] == "stop_departed" and short_on and req_min > 0 and not departure_unseen(d):

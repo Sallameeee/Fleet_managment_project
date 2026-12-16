@@ -58,37 +58,57 @@ from typing import Optional
 from alert_text import ar_num
 
 # ── law ─────────────────────────────────────────────────────────────────────
-LAW_REF_EN = "Egyptian Traffic Law 66/1973, Executive Regulations (Decree 1613/2008), Article 49"
-LAW_REF_AR = "قانون المرور ٦٦ لسنة ١٩٧٣، اللائحة التنفيذية (قرار وزير الداخلية ١٦١٣ لسنة ٢٠٠٨)، المادة ٤٩"
+LAW_REF_EN = ("Egyptian Traffic Law 66/1973, Executive Regulations (Decree 1613/2008) Article 49, "
+              "as amended by Interior Ministry Decree 1437/2021")
+LAW_REF_AR = ("قانون المرور ٦٦ لسنة ١٩٧٣، اللائحة التنفيذية (قرار وزير الداخلية ١٦١٣ لسنة ٢٠٠٨) المادة ٤٩، "
+              "المعدّلة بقرار وزير الداخلية ١٤٣٧ لسنة ٢٠٢١")
+# Article 49 as amended (checked 2026-12-16 against Masrawy 8 Dec 2026, Youm7
+# 11 Dec 2026, Ahram Gate 18 Jun 2022). "bus" = passenger transport vehicles.
 LAW_TABLE = [  # shown to the admin
     {"road_en": "Inside cities", "road_ar": "داخل المدن", "bus": 60, "car": 60},
     {"road_en": "Residential, industrial and tourist areas", "road_ar": "المناطق السكنية والصناعية والسياحية", "bus": 40, "car": 40},
-    {"road_en": "Highways between governorates", "road_ar": "الطرق السريعة بين المحافظات", "bus": 80, "car": 90},
-    {"road_en": "Named desert roads", "road_ar": "الطرق الصحراوية المحددة", "bus": 90, "car": 100},
-    {"road_en": "Cairo-Ismailia and Cairo-Suez desert roads", "road_ar": "طريقا القاهرة-الإسماعيلية والقاهرة-السويس الصحراويان", "bus": 100, "car": 120},
+    {"road_en": "Highways and main roads between governorates", "road_ar": "الطرق السريعة والرئيسية بين المحافظات", "bus": 80, "car": 90},
+    {"road_en": "Desert roads", "road_ar": "الطرق الصحراوية", "bus": 90, "car": 100},
+    {"road_en": "Alexandria–Matrouh road, km 21–153", "road_ar": "طريق الإسكندرية–مطروح من الكيلو ٢١ إلى ١٥٣", "bus": 70, "car": 80},
 ]
-# general posted limit -> bus limit (Article 49 pairs: 90->80, 100->90, 110->90, 120->100, 80->70)
+# The bus legal limit by road category (Article 49 as amended), applied ONLY
+# when the org switches the bus rule on (speed_policy.bus_law), and always
+# shown next to the posted road limit.
+BUS_LAW = {"residential": 40, "city": 60, "highway": 80, "desert": 90}
+LAW_SOURCES = [
+    "https://www.masrawy.com/news/news_cases/details/2026/12/8/3090800/",
+    "https://www.youm7.com/story/2026/12/11/7651175",
+    "https://gate.ahram.org.eg/News/3554716.aspx",
+]
+# Legacy (POSTED_LIMITS=0 only): the old general-sign -> bus conversion. It is
+# NOT in the law (the law gives a bus limit per road category, not per sign).
 POSTED_TO_BUS = ((120, 100), (110, 90), (100, 90), (90, 80), (80, 70), (70, 60))
 
-# Inferred limit by OSM road class and area: (urban, rural). Bus values follow
-# Article 49 (cities 60, residential 40, highways 80); classes the law does not
-# name take the next stricter legal value.
-INFER = {
-    "bus": {
-        "motorway": (80, 80), "trunk": (60, 80), "primary": (60, 80), "secondary": (60, 70),
-        "tertiary": (60, 60), "unclassified": (40, 60), "road": (40, 60),
-        "residential": (40, 40), "living_street": (40, 40), "service": (40, 40),
-        "motorway_link": (60, 60), "trunk_link": (60, 60), "primary_link": (40, 60),
-        "secondary_link": (40, 60), "tertiary_link": (40, 60),
-    },
-    "car": {
-        "motorway": (90, 90), "trunk": (60, 90), "primary": (60, 90), "secondary": (60, 80),
-        "tertiary": (60, 60), "unclassified": (40, 60), "road": (40, 60),
-        "residential": (40, 40), "living_street": (40, 40), "service": (40, 40),
-        "motorway_link": (60, 60), "trunk_link": (60, 60), "primary_link": (40, 60),
-        "secondary_link": (40, 60), "tertiary_link": (40, 60),
-    },
+
+def posted_limits_on() -> bool:
+    """POSTED_LIMITS (default on): the road limit is the posted sign, as the map
+    gives it; the bus rule is an explicit, visible org choice; an unset fleet
+    maximum is only a fallback where no road limit is known."""
+    import os
+    return os.getenv("POSTED_LIMITS", "1") != "0"
+
+
+# A road with NO known sign: the legal limit for general traffic on this kind of
+# road (Article 49: cities 60, residential areas 40, roads between governorates
+# 90, desert roads 100). (urban, rural); "urban" = a residential class or a road
+# NAMED a street. Never stricter than the law for the road's category: a wrong
+# guess must not invent speeding.
+_INFER_GENERAL = {
+    "motorway": (90, 90), "trunk": (60, 90), "primary": (60, 90), "secondary": (60, 90),
+    "tertiary": (60, 60), "unclassified": (60, 60), "road": (60, 60),
+    "residential": (40, 40), "living_street": (40, 40), "service": (40, 40),
+    # A ramp is part of the road it belongs to: Article 49 sets limits by road
+    # type and has no separate value for links, so an unsigned link takes its
+    # parent road's type (a motorway ramp is the motorway, 90).
+    "motorway_link": (90, 90), "trunk_link": (60, 90), "primary_link": (60, 90),
+    "secondary_link": (60, 90), "tertiary_link": (60, 60),
 }
+INFER = {"bus": _INFER_GENERAL, "car": _INFER_GENERAL}
 DESERT_WORDS = ("صحراوي", "الصحراوى", "desert")
 # A road NAMED a street is a city street (Article 49: inside cities), even in a
 # new city whose big blocks have few side streets.
@@ -165,13 +185,36 @@ def plausible(cls: Optional[str], kmh: Optional[float]) -> bool:
 
 
 def inferred(cls: Optional[str], urban: bool, name: str = "", vclass: str = "bus") -> Optional[int]:
+    """General-traffic legal limit for a road with no known sign."""
     t = INFER.get(vclass, INFER["bus"])
     if cls not in t:
         return None
     lim = t[cls][0 if urban else 1]
     if not urban and cls in ("motorway", "trunk") and any(w in (name or "").lower() for w in DESERT_WORDS):
-        lim = 90 if vclass == "bus" else 100  # Article 49: named desert roads
+        lim = 100  # Article 49: desert roads (general traffic)
     return lim
+
+
+def category(cls: Optional[str], name: str = "", urban_named: bool = False) -> Optional[str]:
+    """The Article 49 category of a road (for the bus rule)."""
+    c = (cls or "")
+    if c in ("residential", "living_street", "service"):
+        return "residential"
+    if urban_named:
+        return "city"
+    base = c.replace("_link", "")  # a ramp belongs to its parent road's type
+    if base in ("tertiary", "unclassified", "road"):
+        return "city"
+    if base in ("motorway", "trunk") and any(w in (name or "").lower() for w in DESERT_WORDS):
+        return "desert"
+    if base in ("motorway", "trunk", "primary", "secondary"):
+        return "highway"
+    return None
+
+
+def named_street(name: str) -> bool:
+    nm = f" {name} ".lower()
+    return any(w in nm for w in STREET_WORDS)
 
 
 def tag_limits(tags: dict, forward: bool) -> tuple:
@@ -574,29 +617,33 @@ def decide(cls: Optional[str], tags: dict, forward: bool, urban: bool, mb_posted
         mb_posted = None
     out["osm"] = int(round(posted)) if posted is not None else None
     out["mb"] = int(round(mb_posted)) if mb_posted is not None else None
-    if bus_tag is not None:
-        return {**out, "kmh": int(round(bus_tag)), "src": "road", "det": "osm_bus", "conf": "high"}
+    # The road limit IS the posted sign (what OSM / Mapbox / Masar say). A bus
+    # sign (maxspeed:bus) is kept apart: the bus rule uses it when switched on.
+    out["bus_sign"] = int(round(bus_tag)) if bus_tag is not None else None
+    named = named_street(f"{name_ar} {name_en}")
+    out["cat"] = category(cls, f"{name_ar} {name_en}", named)
     if posted is not None and mb_posted is not None:
-        b1, b2 = bus_from_posted(posted, vclass), bus_from_posted(mb_posted, vclass)
         if abs(posted - mb_posted) < 1:
-            return {**out, "kmh": b1, "posted": int(round(posted)), "src": "road", "det": "osm+mapbox", "conf": "high"}
-        lo = min(b1, b2)
-        return {**out, "kmh": lo, "posted": int(round(posted if b1 <= b2 else mb_posted)), "src": "road",
-                "det": "lower_of", "conf": "medium"}
+            return {**out, "kmh": int(round(posted)), "posted": int(round(posted)), "src": "road", "det": "osm+mapbox", "conf": "high"}
+        lo = min(posted, mb_posted)
+        return {**out, "kmh": int(round(lo)), "posted": int(round(lo)), "src": "road", "det": "lower_of", "conf": "medium"}
     if posted is not None:
-        return {**out, "kmh": bus_from_posted(posted, vclass), "posted": int(round(posted)), "src": "road", "det": "osm", "conf": "medium"}
+        return {**out, "kmh": int(round(posted)), "posted": int(round(posted)), "src": "road", "det": "osm", "conf": "medium"}
     if mb_posted is not None:
-        return {**out, "kmh": bus_from_posted(mb_posted, vclass), "posted": int(round(mb_posted)), "src": "road", "det": "mapbox", "conf": "medium"}
-    nm = f" {name_ar} {name_en} ".lower()
-    urban = urban or any(w in nm for w in STREET_WORDS)
-    out["area"] = "urban" if urban else "rural"
-    inf = inferred(cls, urban, name_ar + " " + name_en, vclass) if cls else None
+        return {**out, "kmh": int(round(mb_posted)), "posted": int(round(mb_posted)), "src": "road", "det": "mapbox", "conf": "medium"}
+    # No sign known: the law for this kind of road. "Urban" only for a road
+    # NAMED a street (the side-street density flag also marked stretches of
+    # motorways and village roads urban, and inferred 40 on roads signed 80).
+    out["area"] = "urban" if named else out["area"]
+    inf = inferred(cls, named, name_ar + " " + name_en, vclass) if cls else None
     if inf is not None:
         return {**out, "kmh": inf, "src": "road_inferred", "det": "law", "conf": "low"}
     return {**out, "kmh": None, "src": None, "det": None, "conf": "none"}
 
 
-SEG_KEYS = ("kmh", "src", "det", "conf", "name", "name_en", "cls", "struct")
+SEG_KEYS = ("kmh", "src", "det", "conf", "name", "name_en", "cls", "struct", "cat", "bus_sign")
+RULES_V = 2          # profile rules version: 2 = posted limits (no bus conversion), no Mapbox junction bleed
+MB_MIN_RUN_M = 100.0  # a Mapbox-only value on an untagged way shorter than this is junction bleed
 
 
 def build_profile(coords: list, ways: Optional[dict], matchings: Optional[list], vclass: str = "bus") -> dict:
@@ -609,12 +656,15 @@ def build_profile(coords: list, ways: Optional[dict], matchings: Optional[list],
     urban = urban_flags(line, ways, len(matched)) if ways else [False] * len(matched)
     mbi = mapbox_intervals(line, matchings) if matchings else []
     mb_starts = [a for a, _b, _v in mbi]
-    pts = []
+    raw = []
     for (ch, wid, fwd), urb in zip(matched, urban):
         tags = (ways.get(wid) or {}).get("tags") or {} if wid is not None else {}
-        cls = tags.get("highway") if tags else None
         mbv = _value_at(mbi, mb_starts, ch) if mbi else None
-        mbv = mbv if isinstance(mbv, float) else None
+        raw.append([ch, wid, fwd, urb, tags, mbv if isinstance(mbv, float) else None])
+    _drop_mapbox_bleed(raw)
+    pts = []
+    for ch, wid, fwd, urb, tags, mbv in raw:
+        cls = tags.get("highway") if tags else None
         d = decide(cls, tags, fwd, urb, mbv, vclass)
         d["way"] = wid
         pts.append((ch, d))
@@ -639,6 +689,30 @@ def build_profile(coords: list, ways: Optional[dict], matchings: Optional[list],
         s["a"], s["b"] = round(s["a"], 1), round(s["b"], 1)
     return {"length_m": round(line.length, 1), "segments": segs, "coverage": coverage(segs, line.length),
             "corridor": corridor(ways, line, urban, vclass)}
+
+
+def _drop_mapbox_bleed(raw: list) -> None:
+    """Mapbox's matched intervals and OSM's ways do not end at exactly the same
+    metre: at a junction the previous road's Mapbox value spills a point or two
+    onto the next road. On a way OSM leaves UNSIGNED, a Mapbox value that covers
+    only a sliver (< MB_MIN_RUN_M) of the way is that spill, not a sign (Abou
+    Rawash Road, 12 Dec 2026: 15 m of '40' from the side road before it, then
+    spread 3 km as 'the same road's sign'). In place on [ch, wid, fwd, urb, tags, mbv]."""
+    k = 0
+    n = len(raw)
+    while k < n:
+        j = k
+        while j + 1 < n and raw[j + 1][1] == raw[k][1]:
+            j += 1
+        wid, tags = raw[k][1], raw[k][4]
+        if wid is not None and tags is not None:
+            _b, posted = tag_limits(tags, raw[k][2]) if tags else (None, None)
+            if posted is None:
+                with_mb = [i for i in range(k, j + 1) if raw[i][5] is not None]
+                if with_mb and len(with_mb) < (j - k + 1) and len(with_mb) * STEP_M < MB_MIN_RUN_M:
+                    for i in with_mb:
+                        raw[i][5] = None
+        k = j + 1
 
 
 def _same_road(pts: list) -> None:
@@ -740,7 +814,6 @@ def coverage(segs: list, length: float) -> dict:
 def corridor(ways: dict, line: Line, urban: list, vclass: str = "bus") -> list:
     """Compact roads around the route (for fixes OFF the line): limit per way."""
     out = []
-    n = len(urban)
     for wid, w in ways.items():
         tags = w.get("tags") or {}
         cls = tags.get("highway")
@@ -748,28 +821,24 @@ def corridor(ways: dict, line: Line, urban: list, vclass: str = "bus") -> list:
         if cls not in ROAD_CLASSES or len(g) < 2:
             continue
         coords = [[round(p["lon"], 6), round(p["lat"], 6)] for p in g if p and "lon" in p]
-        mid = coords[len(coords) // 2]
-        cand = line.candidates(mid[1], mid[0], 400.0)
-        urb = False
-        if cand and n:
-            urb = urban[min(n - 1, int(min(cand)[1] // STEP_M))]
         bf, pf = tag_limits(tags, True)
         bb, pb = tag_limits(tags, False)
         busv = min([v for v in (bf, bb) if v is not None], default=None)
         posted = min([v for v in (pf, pb) if v is not None], default=None)
         if posted is not None and not plausible(cls, posted):
             posted = None
-        if busv is not None:
-            kmh, src, det, conf = int(round(busv)), "road", "osm_bus", "high"
-        elif posted is not None:
-            kmh, src, det, conf = bus_from_posted(posted, vclass), "road", "osm", "medium"
+        name = " ".join(road_name(tags))
+        named = named_street(name)
+        if posted is not None:
+            kmh, src, det, conf = int(round(posted)), "road", "osm", "medium"
         else:
-            name = " ".join(road_name(tags))
-            kmh, src, det, conf = inferred(cls, urb, name, vclass), "road_inferred", "law", "low"
+            kmh, src, det, conf = inferred(cls, named, name, vclass), "road_inferred", "law", "low"
         if kmh is None:
             continue
         ar, en = road_name(tags)
         out.append({"id": wid, "cls": cls, "kmh": kmh, "src": src, "det": det, "conf": conf, "name": ar, "name_en": en,
+                    "posted": int(round(posted)) if posted is not None else None,
+                    "bus_sign": int(round(busv)) if busv is not None else None, "cat": category(cls, name, named),
                     "ow": is_oneway(tags), "c": simplify(coords, 4.0)})
     return out
 
@@ -812,6 +881,50 @@ def zone_intervals(line: Line, zones: list) -> list:
     return out
 
 
+def bus_limit(road: dict) -> Optional[int]:
+    """The legal bus limit for this road (a bus sign first, else Article 49 by category)."""
+    if road.get("bus_sign"):
+        return int(road["bus_sign"])
+    return BUS_LAW.get(road.get("cat") or "")
+
+
+def in_force(road: Optional[dict], cap: Optional[dict]) -> dict:
+    """The ONE rule for the limit in force at a point, from the road there and
+    the trip's caps:
+      road limit   = the posted sign (or the admin's stretch, or the law for
+                     this kind of road when no sign is known);
+      bus rule     = only when the org switched it on (cap.bus_law): the legal
+                     bus limit for this road's category, if LOWER than the road;
+      hard caps    = a fleet maximum the admin SET, route / bus / driver limits;
+      fallback     = the default fleet maximum, ONLY where no road limit is known.
+    The lowest wins (a tie goes to the road). Returns {kmh, src, road_kmh, bus_kmh}."""
+    road = road or {}
+    cap = cap or {}
+    r = road.get("kmh")
+    rs = road.get("src")
+    if r is not None and rs in ("road", "road_inferred") and not posted_limits_on():
+        r = bus_from_posted(r) if rs == "road" else r  # legacy (POSTED_LIMITS=0)
+    bus = None
+    if r is not None and cap.get("bus_law") and rs != "zone":
+        b = bus_limit(road)
+        if b is not None and b < r:
+            bus = b
+    cands = []
+    if r is not None:
+        cands.append((float(r), 0, rs))
+    if bus is not None:
+        cands.append((float(bus), 1, "bus_law"))
+    if cap.get("kmh") is not None:
+        cands.append((float(cap["kmh"]), 2, cap.get("src")))
+    if not cands and cap.get("fallback") is not None:
+        cands.append((float(cap["fallback"]), 3, "default"))
+    if not cands:
+        return {"kmh": None, "src": None, "road_kmh": r, "bus_kmh": bus}
+    kmh, _rank, src = min(cands)
+    kmh = int(kmh) if float(kmh).is_integer() else kmh
+    return {"kmh": kmh, "src": src, "road_kmh": r, "bus_kmh": bus}
+
+
 def compose(segments: list, length: float, zones_on_line: list, cap: Optional[dict], grace: bool = True) -> list:
     """The limit IN FORCE along the line: road limit (admin stretch > map data >
     law), then min with the cap, then a grace distance after every drop.
@@ -837,23 +950,19 @@ def compose(segments: list, length: float, zones_on_line: list, cap: Optional[di
             z = min(zs, key=lambda q: q["limit_kmh"])
             road = {**road, "map_kmh": road.get("kmh"), "kmh": int(z["limit_kmh"]), "src": "zone", "det": "admin",
                     "conf": "high", "zone_id": z.get("id"), "zone_name": z.get("name")}
-        r_kmh = road.get("kmh")
+        lim = in_force(road, cap)
+        kmh, src, r_kmh = lim["kmh"], lim["src"], lim["road_kmh"]
         c_kmh = cap.get("kmh") if cap else None
-        if r_kmh is not None and (c_kmh is None or r_kmh <= c_kmh):
-            kmh, src = r_kmh, road["src"]
-        elif c_kmh is not None:
-            kmh, src = c_kmh, cap["src"]
-        else:
-            kmh, src = None, None
         piece = {"a": a, "b": b, "kmh": kmh, "src": src, "road_kmh": r_kmh, "road_src": road.get("src"),
                  "conf": road.get("conf") if src == road.get("src") else "high",
                  "det": road.get("det"), "name": road.get("name") or "", "name_en": road.get("name_en") or "",
                  "cls": road.get("cls"), "posted": road.get("posted"), "osm": road.get("osm"), "mb": road.get("mb"),
                  "map_kmh": road.get("map_kmh"), "zone_id": road.get("zone_id"), "zone_name": road.get("zone_name"),
                  "struct": road.get("struct"), "note": road.get("note"), "area": road.get("area"),
+                 "cat": road.get("cat"), "bus_kmh": lim["bus_kmh"],
                  "cap": c_kmh, "cap_src": cap.get("src") if cap else None, "grace": False,
                  "ways": list(road.get("ways") or [])}
-        if out and all(out[-1].get(k) == piece.get(k) for k in ("kmh", "src", "road_kmh", "road_src", "name", "zone_id", "det", "conf")):
+        if out and all(out[-1].get(k) == piece.get(k) for k in ("kmh", "src", "road_kmh", "road_src", "name", "zone_id", "det", "conf", "bus_kmh")):
             out[-1]["b"] = b
             out[-1]["ways"] = sorted(set(out[-1]["ways"]) | set(piece["ways"]))[:40]
         else:
@@ -924,6 +1033,7 @@ class TripLimiter:
         self.zone_lines = [(z, Line(z["coords"])) for z in (zones or []) if len(z.get("coords") or []) >= 2]
         self.prev: Optional[tuple] = None  # (t, chainage, speed m/s)
         self.alt_streak = 0
+        self.alt_id = self.alt_name = None  # the road alongside counted by alt_streak (the SAME road, fix after fix)
         self.last_applied: Optional[tuple] = None  # (t, kmh, info) off-line grace
         self.info: dict = {}
 
@@ -931,22 +1041,24 @@ class TripLimiter:
         """Forget the continuity state (a new window of fixes starts)."""
         self.prev = None
         self.alt_streak = 0
+        self.alt_id = self.alt_name = None
         self.last_applied = None
 
     def _cap_info(self, why: str) -> Optional[dict]:
-        if not self.cap or self.cap.get("kmh") is None:
+        """No road known here: the hard caps, else the default fallback."""
+        lim = in_force(None, self.cap)
+        if lim["kmh"] is None:
             return None
-        return {"kmh": self.cap["kmh"], "src": self.cap["src"], "conf": "high", "on": why, "name": "", "name_en": "",
-                "road_kmh": None, "cap": self.cap["kmh"], "cap_src": self.cap["src"]}
+        return {"kmh": lim["kmh"], "src": lim["src"], "conf": "high", "on": why, "name": "", "name_en": "",
+                "road_kmh": None, "cap": (self.cap or {}).get("kmh"), "cap_src": (self.cap or {}).get("src")}
 
     def _with_cap(self, road: dict, on: str) -> dict:
-        c = self.cap.get("kmh") if self.cap else None
-        r = road.get("kmh")
-        if r is not None and (c is None or r <= c):
-            out = {**road, "on": on, "road_kmh": r, "cap": c, "cap_src": (self.cap or {}).get("src")}
-        else:
-            out = {**(self._cap_info(on) or {"kmh": None, "src": None}), "road_kmh": r, "road_src": road.get("src"),
-                   "name": road.get("name") or "", "name_en": road.get("name_en") or ""}
+        lim = in_force(road, self.cap)
+        c = (self.cap or {}).get("kmh")
+        out = {**road, "on": on, "kmh": lim["kmh"], "src": lim["src"], "road_kmh": lim["road_kmh"],
+               "road_src": road.get("src"), "bus_kmh": lim["bus_kmh"], "cap": c, "cap_src": (self.cap or {}).get("src")}
+        if lim["src"] != road.get("src"):
+            out["conf"] = "high"
         return out
 
     def __call__(self, p: dict) -> Optional[float]:
@@ -998,16 +1110,21 @@ class TripLimiter:
             if self.corr is not None and best[0] > 12.0:
                 alt = self.corr.nearest(lat, lng, hd, radius=best[0] - PARALLEL_GAIN_M)
                 if alt is not None and alt[0]["id"] not in (seg.get("ways") or []) and alt[0].get("name") != seg.get("name"):
-                    self.alt_streak += 1
+                    # only the same road two fixes running takes over: a street
+                    # crossing at a junction is nearest for one fix, then gone
+                    same = alt[0]["id"] == self.alt_id or (alt[0].get("name") and alt[0].get("name") == self.alt_name)
+                    self.alt_streak = self.alt_streak + 1 if same or self.alt_id is None else 1
+                    self.alt_id, self.alt_name = alt[0]["id"], alt[0].get("name")
                     if self.alt_streak >= 2:
                         w = alt[0]
                         res = {**self._with_cap({"kmh": w["kmh"], "src": w["src"], "det": w["det"], "conf": w["conf"],
-                                                 "name": w["name"], "name_en": w["name_en"], "cls": w["cls"]}, "parallel"),
+                                                 "name": w["name"], "name_en": w["name_en"], "cls": w["cls"],
+                                                 "cat": w.get("cat"), "bus_sign": w.get("bus_sign"), "posted": w.get("posted")}, "parallel"),
                                "c": round(ch, 1), "d": round(best[0], 1)}
                 else:
-                    self.alt_streak = 0
+                    self.alt_streak, self.alt_id, self.alt_name = 0, None, None
             else:
-                self.alt_streak = 0
+                self.alt_streak, self.alt_id, self.alt_name = 0, None, None
             return self._grace_offline(t, res, on_line=True)
         # off the line: an admin stretch, a corridor road, else the caps
         for z, zl in self.zone_lines:
@@ -1021,7 +1138,8 @@ class TripLimiter:
             if near is not None:
                 w = near[0]
                 return self._grace_offline(t, self._with_cap({"kmh": w["kmh"], "src": w["src"], "det": w["det"], "conf": w["conf"],
-                                                              "name": w["name"], "name_en": w["name_en"], "cls": w["cls"]}, "corridor"))
+                                                              "name": w["name"], "name_en": w["name_en"], "cls": w["cls"],
+                                                 "cat": w.get("cat"), "bus_sign": w.get("bus_sign"), "posted": w.get("posted")}, "corridor"))
         return self._grace_offline(t, self._cap_info("off_route"))
 
     def _grace_offline(self, t, res: Optional[dict], on_line: bool = False) -> Optional[dict]:
@@ -1046,13 +1164,13 @@ SRC_LABEL = {  # short labels for event texts: (en, ar)
     "zone": ("limit set for this stretch", "الحد المحدد لهذا الجزء من الطريق"),
     "route": ("limit for this route", "حد هذا المسار"),
     "org": ("fleet maximum", "الحد الأقصى للأسطول"),
-    "default": ("default fleet maximum", "الحد الأقصى الافتراضي للأسطول"),
+    "default": ("default limit, no road limit known here", "الحد الافتراضي، لا يُعرف حد لهذا الطريق"),
+    "bus_law": ("bus legal limit, Article 49", "الحد القانوني للحافلات، المادة ٤٩"),
     "vehicle": ("limit for this bus", "حد هذه الحافلة"),
     "driver": ("limit for this driver", "حد هذا السائق"),
     "rule": ("fleet maximum", "الحد الأقصى للأسطول"),
 }
 DET_LABEL = {
-    "osm_bus": ("a bus speed sign in the map data", "لافتة سرعة للحافلات في بيانات الخرائط"),
     "osm+mapbox": ("two map sources agree", "مصدرا الخرائط متفقان"),
     "lower_of": ("map sources differ; the lower one is used", "مصادر الخرائط مختلفة، فيُستخدم الأقل"),
     "osm": ("OpenStreetMap", "خرائط OpenStreetMap"),
@@ -1079,7 +1197,15 @@ def explain(s: dict) -> tuple:
         to = s.get("grace_to")
         return (f"Here the limit is still {k} km/h: the limit drops to {to} km/h just before, and the bus gets this distance to slow down gently.",
                 f"الحد هنا ما زال {kA} كم/س: الحد ينخفض إلى {ar_num(int(to))} كم/س قبل هذه النقطة مباشرة، وتُعطى الحافلة هذه المسافة لتخفف سرعتها بهدوء.")
-    if src in ("org", "default", "route", "vehicle", "driver", "rule"):
+    if src == "bus_law":
+        why_en = f"a bus sign of {k} km/h" if s.get("bus_sign") else "the legal limit for buses on this kind of road (Article 49, as amended by Decree 1437/2021)"
+        why_ar = f"لافتة الحافلات {kA} كم/س" if s.get("bus_sign") else "الحد القانوني للحافلات على هذا النوع من الطرق (المادة ٤٩ المعدّلة بالقرار ١٤٣٧ لسنة ٢٠٢١)"
+        return (f"Here the limit is {k} km/h: the road is signed {road} km/h, and your bus rule applies {why_en}.",
+                f"الحد هنا {kA} كم/س: لافتة الطريق {ar_num(int(road))} كم/س، وقاعدة الحافلات المفعّلة عندك تطبّق {why_ar}.")
+    if src == "default":
+        return (f"Here the limit is {k} km/h: no speed limit is known for this road, so the default limit applies (set a fleet maximum to change it).",
+                f"الحد هنا {kA} كم/س: لا يُعرف حد سرعة لهذا الطريق، فيُطبَّق الحد الافتراضي (يمكنك تحديد حد أقصى للأسطول لتغييره).")
+    if src in ("org", "route", "vehicle", "driver", "rule"):
         en_l, ar_l = SRC_LABEL[src]
         if road is not None and road > k:
             return (f"Here the limit is {k} km/h: the {en_l}; the road itself allows {road} km/h.",
@@ -1097,8 +1223,8 @@ def explain(s: dict) -> tuple:
         return (f"Here the limit is {k} km/h: the limit you set for this stretch{w_en}.{tail_en}",
                 f"الحد هنا {kA} كم/س: الحد الذي حددته لهذا الجزء من الطريق{w_ar}.{tail_ar}")
     if src == "road_inferred":
-        return (f"Here the limit is {k} km/h: no speed sign is known for this road, so the legal limit for buses on this type of road applies (Article 49).{tail_en}",
-                f"الحد هنا {kA} كم/س: لا توجد لافتة سرعة معروفة لهذا الطريق، فيُطبَّق الحد القانوني للحافلات على هذا النوع من الطرق (المادة ٤٩).{tail_ar}")
+        return (f"Here the limit is {k} km/h: no speed sign is known for this road, so the legal limit for this type of road applies (Article 49).{tail_en}",
+                f"الحد هنا {kA} كم/س: لا توجد لافتة سرعة معروفة لهذا الطريق، فيُطبَّق الحد القانوني لهذا النوع من الطرق (المادة ٤٩).{tail_ar}")
     det = s.get("det")
     if det in ("same_road", "gap"):
         p_en = f" ({s.get('posted')} km/h on the sign)" if s.get("posted") and s.get("posted") != k else ""
@@ -1106,10 +1232,6 @@ def explain(s: dict) -> tuple:
         return (f"Here the limit is {k} km/h: no speed sign is known exactly here, so the sign of this same road nearby applies{p_en}.{tail_en}",
                 f"الحد هنا {kA} كم/س: لا توجد لافتة سرعة معروفة في هذه النقطة بالضبط، فيُطبَّق حد لافتة نفس الطريق القريبة{p_ar}.{tail_ar}")
     d_en, d_ar = DET_LABEL.get(det, ("map data", "بيانات الخرائط"))
-    posted = s.get("posted")
-    if posted is not None and posted != k:
-        return (f"Here the limit is {k} km/h: the road is signed {posted} km/h, and buses may drive {k} there by law ({d_en}).{tail_en}",
-                f"الحد هنا {kA} كم/س: لافتة الطريق {ar_num(int(posted))} كم/س، والحد القانوني للحافلات عليه {kA} ({d_ar}).{tail_ar}")
     return (f"Here the limit is {k} km/h: the road's speed limit ({d_en}, {CONF_EN.get(s.get('conf'), '')}).{tail_en}",
             f"الحد هنا {kA} كم/س: حد سرعة الطريق ({d_ar}، {CONF_AR.get(s.get('conf'), '')}).{tail_ar}")
 
@@ -1151,5 +1273,15 @@ def caps_for(trip: dict, rules: list, settings: dict, route_cap: Optional[float]
         cands.append((fleet, 3, fleet_src))
     if not cands:
         return None
+    pol = settings.get("_speed_policy") or {}
+    bus_law = bool(pol.get("bus_law", False))
+    fallback = None
+    if fleet_src == "default" and posted_limits_on():
+        # An unset fleet maximum is not a cap: it applies only where no road
+        # limit is known (12 Dec 2026: it silently turned 120 roads into 80).
+        cands = [c for c in cands if c[2] != "default"]
+        fallback, fleet = fleet, None
+    if not cands:
+        return {"kmh": None, "src": None, "fleet": None, "fleet_src": fleet_src, "fallback": fallback, "bus_law": bus_law}
     kmh, _rank, src = min(cands)
-    return {"kmh": kmh, "src": src, "fleet": fleet, "fleet_src": fleet_src}
+    return {"kmh": kmh, "src": src, "fleet": fleet, "fleet_src": fleet_src, "fallback": fallback, "bus_law": bus_law}

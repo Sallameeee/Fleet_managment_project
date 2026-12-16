@@ -29,13 +29,16 @@ import {
 } from "@/lib/alerts";
 import ReplayMap, { type MapPin, type MapStop } from "@/components/trips/ReplayMap";
 import SpeedChart from "@/components/trips/SpeedChart";
+import RouteDistanceChart from "./RouteDistanceChart";
 import { fmtDur, fmtNum, dot, countAr } from "@/components/trips/ui";
 import DeliveryList from "@/components/notify/DeliveryList";
 import { markSeen } from "@/lib/push";
 import { fill, useNow, lastedS, worstText, limitText, SEV_HEX, SevChip, LivePill, alertsWord, driversWord, schoolT } from "./util";
 
 const SILENCE = ["connection_lost", "gps_lost", "offline"];
-const NO_SPEED = ["connection_lost", "gps_lost", "offline", "trip_started", "trip_ended", "trip_not_started", "connection_restored"];
+const NO_SPEED = ["connection_lost", "gps_lost", "offline", "trip_started", "trip_ended", "trip_not_started", "connection_restored", "off_route"];
+// off the route: the evidence is the distance from the planned line, not the speed
+const ROUTE_DIST = ["off_route"];
 const DELAY = ["running_late", "trip_not_started"];
 const PAD_MS = 90_000;
 
@@ -150,6 +153,8 @@ export default function AlertDetail({
   );
 
   const showSpeed = !!part && part.t.length >= 3 && !NO_SPEED.includes(a.type) && part.kmh.some((v) => v != null);
+  const routeLine = (ctx?.trip?.route?.geometry?.coordinates ?? null) as [number, number][] | null;
+  const showDist = !!part && part.t.length >= 2 && ROUTE_DIST.includes(a.type) && !!routeLine && routeLine.length > 1;
   const marks = [
     { at: startMs, color: "#cbd5e1" },
     ...(ms(a.peak_at) ? [{ at: ms(a.peak_at) as number, color: SEV_HEX[a.severity] }] : []),
@@ -429,6 +434,16 @@ export default function AlertDetail({
             <SectionTitle>{t("al.d.speed")}</SectionTitle>
             <div className="border-t border-line pt-4">
               <SpeedChart track={part} cursor={cursor} onSeek={setCursor} height={170} marks={marks} />
+            </div>
+          </section>
+        )}
+
+        {/* distance from the planned route (off route) */}
+        {showDist && part && routeLine && (
+          <section>
+            <SectionTitle>{t("al.d.offDist")}</SectionTitle>
+            <div className="border-t border-line pt-4">
+              <RouteDistanceChart track={part} line={routeLine} allowed={a.limit_value} cursor={cursor} onSeek={setCursor} />
             </div>
           </section>
         )}

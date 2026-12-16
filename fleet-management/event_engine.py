@@ -1370,6 +1370,47 @@ def close_trip(trip: dict, at: datetime) -> None:
             _close(trip, r, at, reason="trip_ended")
         except Exception as exc:
             log.warning("close %s failed: %s", r.get("id"), str(exc)[:160])
+    if os.getenv("SILENCE_CLIP_AT_END", "1") != "0":
+        _clip_silences(trip, at)
+
+
+def _clip_silences(trip: dict, at: datetime) -> None:
+    """A silence cannot outlast its trip. When the end is (re)decided from a late
+    backlog (12 Dec 2026: closed at 9:22 PM for silence, then the uploaded points
+    showed the bus parked at 10:09 PM), a connection loss that was 'restored'
+    only after the end (11:57 PM, when the phone came back) is cut at the end,
+    and its cause is judged again on the trip's own window: the phone recorded
+    every 5 s up to the end, so only the network was down."""
+    for t in ("connection_lost", "gps_lost"):
+        for r in _select(trip_id=trip["id"], type=t):
+            if r.get("status") == "ongoing":
+                continue
+            s, e = _span(r)
+            if s is None or e is None or e <= at or s >= at:
+                continue
+            try:
+                m = {k: v for k, v in (r.get("metrics") or {}).items()
+                     if k not in ("cause", "cause_basis", "cause_evidence", "data_gap_s")}
+                m["clipped_at_end"] = True
+                m["restored_after_end_at"] = _iso(e)
+                gap = recorded_gap_s(trip["id"], s, at)
+                if gap is not None:
+                    m["data_gap_s"] = gap
+                if t == "connection_lost":
+                    m["buffered"] = recorded_points(trip["id"], s, at)
+                    m["not_restored"] = True  # it came back only after the trip had ended
+                v, _ = _silence_verdict(trip["id"], s, at, ongoing=False)
+                m = _with_verdict(m, v)
+                if t == "connection_lost":
+                    en, ar = _conn_messages({"metrics": m}, start=s, end=at, ongoing=False, now=at,
+                                            not_restored=bool(m.get("not_restored")))
+                else:
+                    en, ar = tx.gps_lost(s, at, (at - s).total_seconds(), False, cause=m.get("cause"),
+                                         cause_evidence=m.get("cause_evidence"))
+                record(trip, t, start=s, end=at, key=r["event_key"], match="key", lat=r.get("lat"), lng=r.get("lng"),
+                       metrics=m, messages=(en, ar), now=at)
+            except Exception as exc:
+                log.warning("clip %s failed: %s", r.get("id"), str(exc)[:160])
 
 
 def _close(trip: dict, r: dict, at: datetime, *, reason: str) -> None:

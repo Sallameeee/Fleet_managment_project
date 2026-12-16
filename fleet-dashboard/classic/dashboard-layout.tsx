@@ -16,6 +16,7 @@ import { DEMO_ON } from "@/lib/demo";
 import { useT } from "@/lib/i18n";
 import Sidebar, { type NavItem } from "@/classic/components/Sidebar";
 import ThemeToggle from "@/classic/components/ThemeToggle";
+import { NewLookButton } from "@/components/DesignReturn";
 import LanguageSwitcher from "@/classic/components/LanguageSwitcher";
 import ReauthModal, { SessionStrip } from "@/classic/components/ReauthModal";
 
@@ -179,6 +180,7 @@ export default function DashboardLayout({
           <div className="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2">
             <LanguageSwitcher />
             <ThemeToggle />
+            <NewLookButton />
             <span className="hidden text-slate-400 sm:inline">
               {t("header.signedInAs")} <span className="text-white">{admin.name}</span>
             </span>

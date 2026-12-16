@@ -89,7 +89,9 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
             <div className="flex items-start justify-between gap-4 px-4 py-3">
               <div>
                 <div className="font-medium text-fg">{t("speed.fleetMax")}</div>
-                <p className="mt-0.5 text-xs text-muted">{data.fleet.enabled ? t("speed.fleetMaxHelp") : t("speed.fleetOff")}</p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {!data.fleet.enabled ? t("speed.fleetOff") : data.fleet.fallback_only ? t("speed.fleetFallback") : t("speed.fleetMaxHelp")}
+                </p>
               </div>
               <div className="shrink-0 t-sec">
                 {data.fleet.enabled && fleet != null ? L(`${Math.round(fleet)} ${t("speed.kmh")}`) : "—"}
@@ -98,6 +100,7 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
             <Switch k="road_limits" label={t("speed.roadLimits")} help={t("speed.roadLimitsHelp")} />
             <Switch k="driver_display" label={t("speed.driverDisplay")} help={t("speed.driverDisplayHelp")} />
             <Switch k="grace" label={t("speed.grace")} help={t("speed.graceHelp")} />
+            <Switch k="bus_law" label={t("speed.busLaw")} help={t("speed.busLawHelp")} />
           </div>
 
           <div className="grid gap-3 lg:grid-cols-2">
@@ -129,11 +132,20 @@ export default function SpeedLimitSettings({ fleetKmh }: { fleetKmh?: number | n
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-xs text-muted">
-                {t("speed.postedToBus")}:{" "}
-                {L(data.law.posted_to_bus.map((p) => `${p.posted}${lang === "ar" ? "←" : "→"}${p.bus}`).join(" · "))}
-              </p>
-              <p className="mt-1 text-[12px] text-faint">{lang === "ar" ? data.law.ref_ar : data.law.ref_en}</p>
+              <p className="mt-2 text-[12px] text-faint">{lang === "ar" ? data.law.ref_ar : data.law.ref_en}</p>
+              {!!data.law.sources?.length && (
+                <p className="mt-1 text-[12px] text-faint">
+                  {t("speed.lawSources")}:{" "}
+                  {data.law.sources.map((u, i) => (
+                    <span key={u}>
+                      {i > 0 && " · "}
+                      <a href={u} target="_blank" rel="noreferrer" className="underline hover:text-fg">
+                        {new URL(u).hostname.replace(/^www\./, "")}
+                      </a>
+                    </span>
+                  ))}
+                </p>
+              )}
             </div>
           </div>
         </>
