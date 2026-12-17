@@ -3078,7 +3078,13 @@ def _driver_limit(info: dict, settings: dict) -> dict:
     """The limit at the newest fix, for the driver app (ping response)."""
     return {"kmh": info.get("kmh"), "source": info.get("src"), "road_ar": info.get("name") or "",
             "road_en": info.get("name_en") or "", "on_route": info.get("on") in ("line", "parallel"),
-            "grace": bool(info.get("grace")), "display": speed_profile.driver_display(settings)}
+            "grace": bool(info.get("grace")), "display": speed_profile.driver_display(settings),
+            **({"road_kmh": info.get("road_kmh")} if _sign_applied() else {})}
+
+
+def _sign_applied() -> bool:
+    import speed_limits
+    return speed_limits.driver_sign_applied()
 
 
 def _detect_off_route(trip, ordered_batch, rules, settings, stops, geometry, summary) -> None:

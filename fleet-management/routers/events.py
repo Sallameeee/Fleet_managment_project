@@ -531,7 +531,7 @@ def event_context(event_id: str, current_user: dict = Depends(READ)):
     if m.get("cause"):
         import silence
         w = silence.words(m["cause"], m.get("cause_evidence"), ongoing=out["ongoing"])
-        lb = silence.label(m["cause"])
+        lb = silence.label(m["cause"], m.get("cause_evidence"))
         out["cause"] = {"code": m["cause"], "basis": m.get("cause_basis"), "evidence": m.get("cause_evidence") or {},
                         "label_en": lb[0] if lb else None, "label_ar": lb[1] if lb else None,
                         "text_en": w[0] if w else None, "text_ar": w[1] if w else None}
@@ -618,7 +618,7 @@ def export_events(
     table = []
     for e in evs:
         m = e.get("metrics") or {}
-        lb = silence.label(m.get("cause")) if m.get("cause") else None
+        lb = silence.label(m.get("cause"), m.get("cause_evidence")) if m.get("cause") else None
         st = ("مستمر" if ar else "Ongoing") if e.get("status") == "ongoing" else ("انتهى" if ar else "Ended")
         res = RES_TEXT.get(e.get("resolution") or "")
         table.append([
@@ -801,7 +801,7 @@ def _enrich(rows: list) -> list:
     for r in rows:
         e = {k: v for k, v in r.items() if k != "track"}
         cause = (r.get("metrics") or {}).get("cause") if isinstance(r.get("metrics"), dict) else None
-        lb = silence.label(cause) if cause else None
+        lb = silence.label(cause, (r.get("metrics") or {}).get("cause_evidence")) if cause else None
         if lb:
             e["cause_label"], e["cause_label_ar"] = lb
         if r.get("type") == "trip_ended" and r.get("trip_id"):

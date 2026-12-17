@@ -387,7 +387,11 @@ def driver_profile(trip_id: str, current_user: dict = Depends(require_role("driv
     eff_settings = effective_log_settings(org_id)
     pol = SP.policy(eff_settings)
     display = SP.driver_display(eff_settings)
-    base = {"trip_id": trip_id, "route_id": trip.get("route_id"), "display": display, "warn_over_kmh": 3, "warn_after_s": 4,
+    # "Slow down" on the phone starts at the same margin the server counts a fix
+    # as over (episodes.SPEED_MARGIN_KMH), well before an event (10 s).
+    import episodes as _ep
+    warn_over = int(_ep.SPEED_MARGIN_KMH) if SL.driver_sign_applied() else 3
+    base = {"trip_id": trip_id, "route_id": trip.get("route_id"), "display": display, "warn_over_kmh": warn_over, "warn_after_s": 4,
             "labels": {"limit_ar": "حد السرعة", "limit_en": "Speed limit", "slow_ar": "خفّف السرعة", "slow_en": "Slow down",
                        "ahead_ar": "حد أقل بعد قليل", "ahead_en": "Lower limit ahead"}}
     cap = SL.caps_for(trip, _rules(org_id), eff_settings, None)
@@ -417,6 +421,9 @@ def driver_profile(trip_id: str, current_user: dict = Depends(require_role("driv
         en, ar = SL.SRC_LABEL.get(s.get("src") or "", ("", ""))
         segs.append({"a": round(s["a"], 1), "b": round(s["b"], 1), "kmh": s.get("kmh"), "src": s.get("src"),
                      "label_ar": ar, "label_en": en, "road_ar": s.get("name") or "", "road_en": s.get("name_en") or "",
-                     "grace": bool(s.get("grace")), "coords": _round_coords(SL.simplify(line.slice(s["a"], s["b"]), 3.0))})
+                     "grace": bool(s.get("grace")), "coords": _round_coords(SL.simplify(line.slice(s["a"], s["b"]), 3.0)),
+                     # the posted / road limit next to the APPLIED one (kmh), so the
+                     # driver is told when the bus rule or a fleet limit is lower
+                     **({"road_kmh": s.get("road_kmh"), "grace_to": s.get("grace_to")} if SL.driver_sign_applied() else {})})
     return {**base, "length_m": round(line.length, 1), "segments": segs,
             "text_ar": f"حد السرعة {ar_num(int(base['cap']['kmh']))} كم/س" if base["cap"].get("kmh") else ""}

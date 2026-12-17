@@ -888,6 +888,14 @@ def bus_limit(road: dict) -> Optional[int]:
     return BUS_LAW.get(road.get("cat") or "")
 
 
+def driver_sign_applied() -> bool:
+    """DRIVER_SIGN_APPLIED (default on): the driver app gets the posted sign
+    (road_kmh) next to the applied limit and the server's own over-margin for
+    its "slow down" cue."""
+    import os
+    return os.getenv("DRIVER_SIGN_APPLIED", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def in_force(road: Optional[dict], cap: Optional[dict]) -> dict:
     """The ONE rule for the limit in force at a point, from the road there and
     the trip's caps:

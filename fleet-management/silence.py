@@ -53,6 +53,59 @@ def enabled() -> bool:
     return os.getenv("SILENCE_CAUSE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def upload_cause_enabled() -> bool:
+    """UPLOAD_CAUSE (default on): a network_only silence says WHY the upload was
+    held back, from the app's own upload report in its check-ins (`phone.up`,
+    app 1.7.1+): Android blocked the app's internet while the phone was online,
+    uploads failed while online (error X), or the phone had no network."""
+    return os.getenv("UPLOAD_CAUSE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+BLOCK_ERRS = ("dns", "unreachable", "denied", "timeout")
+ERR_WORDS = {
+    "dns": ("the server name could not be looked up", "تعذّر الوصول إلى اسم الخادم"),
+    "timeout": ("requests timed out", "انتهت مهلة الطلبات"),
+    "unreachable": ("no route to the internet", "لا يوجد مسار إلى الإنترنت"),
+    "denied": ("the phone refused the connection", "رفض الهاتف الاتصال"),
+    "refused": ("the connection was refused", "رُفض الاتصال"),
+    "reset": ("the connection kept dropping", "كان الاتصال ينقطع"),
+    "tls": ("a secure connection could not be made", "تعذّر إنشاء اتصال آمن"),
+}
+VIA_WORDS = {"wifi": ("Wi-Fi", "واي فاي"), "cellular": ("mobile data", "بيانات الجوال")}
+
+
+def upload_evidence(beats: Iterable[dict], a: datetime, b: datetime) -> dict:
+    """What the app's check-ins written inside [a, b] say about its uploads.
+    kind: blocked (Android cut THIS app's internet while the phone was online) /
+    failing (online, uploads failed) / no_network (the phone itself had none) /
+    {} when the check-ins carry no upload report (older app, or none queued)."""
+    ups = []
+    for x in beats:
+        t = _dt(x.get("sent_at"))
+        phone = x.get("phone") if isinstance(x.get("phone"), dict) else None
+        up = phone.get("up") if phone else None
+        if t and a <= t <= b and isinstance(up, dict):
+            ups.append(up)
+    if not ups:
+        return {}
+    ev: dict = {"reports": len(ups)}
+    online = [u for u in ups if u.get("net_os") in ("validated", "connected")]
+    blocked = [u for u in ups if u.get("blocked") or u.get("net_blocked") is True or u.get("net_app") == "blocked"
+               or (u.get("net_os") == "validated" and u.get("fail_s") and not u.get("fg")
+                   and (u.get("net_app") == "none" or u.get("data_saver") == "on" or u.get("err") in BLOCK_ERRS))]
+    pick = (blocked or online or ups)[-1]
+    for k in ("err", "net_via", "data_saver", "net_app", "net_os"):
+        if pick.get(k) is not None:
+            ev[k] = pick[k]
+    if blocked:
+        ev["kind"] = "blocked"
+    elif online and any(u.get("fail_s") for u in online):
+        ev["kind"] = "failing"
+    elif all(u.get("net_os") == "none" for u in ups if u.get("net_os")) and any(u.get("net_os") for u in ups):
+        ev["kind"] = "no_network"
+    return ev if ev.get("kind") else {}
+
+
 # code -> (rank, short label en, short label ar). Lower rank = stronger evidence.
 CODES: dict[str, tuple[int, str, str]] = {
     "network_only": (0, "Network only", "الشبكة فقط"),
@@ -88,8 +141,10 @@ def rank(code: Optional[str]) -> int:
     return CODES.get(code or "", (999, "", ""))[0]
 
 
-def label(code: Optional[str]) -> Optional[tuple[str, str]]:
+def label(code: Optional[str], evidence: Optional[dict] = None) -> Optional[tuple[str, str]]:
     c = CODES.get(code or "")
+    if c and code == "network_only" and ((evidence or {}).get("upload") or {}).get("kind") == "blocked":
+        return ("Internet blocked by the phone", "الهاتف حجب إنترنت التطبيق")
     return (c[1], c[2]) if c else None
 
 
@@ -111,6 +166,19 @@ def words(code: Optional[str], evidence: Optional[dict] = None, *, ongoing: bool
         return None
     ev = evidence or {}
     if code == "network_only":
+        up = ev.get("upload") or {}
+        via = VIA_WORDS.get(up.get("net_via") or "", ("mobile data / Wi-Fi", "بيانات الجوال / واي فاي"))
+        if up.get("kind") == "blocked":
+            why = (" (Data Saver is on for the app)", " (توفير البيانات مفعّل للتطبيق)") if up.get("data_saver") == "on" else \
+                (" (background data restriction or the phone's power rules)", " (تقييد بيانات الخلفية أو قواعد الطاقة في الهاتف)")
+            return (f"the phone kept recording and was connected ({via[0]}), but Android blocked the app's internet in the background{why[0]}",
+                    f"الهاتف ظل يسجّل الموقع وكان متصلًا ({via[1]})، لكن نظام الهاتف حجب إنترنت التطبيق في الخلفية{why[1]}")
+        if up.get("kind") == "failing":
+            e = ERR_WORDS.get(up.get("err") or "")
+            return (f"the phone kept recording and was connected ({via[0]}), but uploads failed" + (f": {e[0]}" if e else ""),
+                    f"الهاتف ظل يسجّل الموقع وكان متصلًا ({via[1]})، لكن الإرسال فشل" + (f": {e[1]}" if e else ""))
+        if up.get("kind") == "no_network":
+            return ("the phone kept recording; it had no network connection", "الهاتف ظل يسجّل الموقع، لكن لم يكن لديه اتصال بالشبكة")
         return ("the phone kept recording; only the network was down", "الهاتف ظل يسجّل الموقع، والشبكة فقط كانت منقطعة")
     if code == "app_closed":
         import event_text as tx
@@ -191,7 +259,12 @@ def classify(start, end, *, fixes: Iterable = (), beats: Iterable[dict] = (), gp
         inside = [t for t in fix_ts if a - timedelta(seconds=1) <= t <= b]
         gap, _, _ = _longest(inside, a, b)
         if inside and gap <= KEPT_RECORDING_GAP_S:
-            out.update(code="network_only", basis="fixes", evidence={"points": len(inside), "longest_gap_s": round(gap, 1)})
+            ev = {"points": len(inside), "longest_gap_s": round(gap, 1)}
+            if upload_cause_enabled():
+                up = upload_evidence(beats, a, b)
+                if up:
+                    ev["upload"] = up
+            out.update(code="network_only", basis="fixes", evidence=ev)
             return _finish(out, ongoing)
 
     # check-ins inside the window
@@ -267,7 +340,7 @@ def classify(start, end, *, fixes: Iterable = (), beats: Iterable[dict] = (), gp
 
 def _finish(out: dict, ongoing: bool) -> dict:
     w = words(out.get("code"), out.get("evidence"), ongoing=ongoing)
-    lb = label(out.get("code"))
+    lb = label(out.get("code"), out.get("evidence"))
     out["en"], out["ar"] = (w or (None, None))
     out["label_en"], out["label_ar"] = (lb or (None, None))
     out["rank"] = rank(out.get("code"))
