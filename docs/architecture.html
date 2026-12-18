@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RouteMind Fleet Architecture</title>
+<style>
+:root{color-scheme:light;--page:#f5f7fb;--ink:#17243a;--muted:#4e607c;--accent:#0a6264;--border:#dce5ed;--panel:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif}
+.shell{width:min(1280px,100%);margin:auto;padding:0 38px}
+header{background:#172941;color:#fff;padding:45px 0 35px;border-bottom:5px solid #68c4bd}
+.strap{font-size:13px;letter-spacing:.09em;font-weight:700;color:#a4e2dc;margin:0 0 5px}
+h1{font-size:clamp(31px,5vw,58px);line-height:1.1;letter-spacing:-.035em;margin:0 0 12px}
+header p:last-child{color:#d7e6f2;max-width:70ch;margin:0}
+nav{padding:18px 0;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px 21px;font-size:14px}
+nav a{font-weight:640}
+a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+a:hover{color:#133c79}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+main{padding:0 0 36px}
+section{padding:28px 0;border-bottom:1px solid var(--border);scroll-margin:16px}
+h2{font-size:clamp(23px,4vw,34px);line-height:1.2;letter-spacing:-.025em;margin:0 0 18px}
+h3{font-size:18px;margin:22px 0 8px}
+p{margin:0 0 12px}
+.chart{background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:auto;margin:0 0 12px}
+.chart svg{width:100%;min-width:790px;display:block}
+.lane{font-size:13px;fill:#455d7a;font-weight:720;letter-spacing:.075em}
+.node rect{stroke-width:1.2}
+.node.client rect{fill:#edf4ff;stroke:#c0d4ee}
+.node.api rect{fill:#daf4f0;stroke:#83c6be}
+.node.data rect{fill:#f0ebfb;stroke:#d3c4ee}
+.node.external rect{fill:#fff1db;stroke:#e8ce95}
+.node-name{font-size:16px;font-weight:720;fill:#192e49}
+.node-detail,.node-muted{font-size:13px;fill:#425670}
+.edge{fill:none;stroke:#496686;stroke-width:1.65;stroke-linejoin:round}
+.edge-label{font-size:12px;font-weight:650;fill:#405979;paint-order:stroke;stroke:#fff;stroke-width:4;stroke-linejoin:round}
+.foot{font-size:13px;fill:#4e607c}
+.sources{font-size:13px;margin-top:6px;color:var(--muted)}
+figure{margin:0 0 15px;border-radius:12px;padding:18px;background:var(--panel);border:1px solid var(--border);break-inside:avoid}
+figcaption{font-size:17px;font-weight:740;margin-bottom:10px}
+figure p{margin:8px 0 0;color:var(--muted)}
+.chain{display:flex;gap:23px;margin:0;padding:0;list-style:none}
+.chain li{position:relative;flex:1;display:grid;place-items:center;text-align:center;min-width:0;padding:10px 8px;
+  border-radius:8px;border:1px solid #bde0da;background:#e9f7f4;color:#183d42;font-size:14px;font-weight:650;line-height:1.3}
+.chain li+li::before{content:"→";position:absolute;left:-19px;top:50%;transform:translateY(-50%);color:#446478;font-size:17px}
+.flow-list{margin:16px 0 0;background:var(--panel);border:1px solid var(--border);border-radius:12px}
+.flow-list>div{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,3fr);gap:18px;padding:13px 17px;break-inside:avoid}
+.flow-list>div+div{border-top:1px solid var(--border)}
+dt{font-weight:700}
+dd{margin:0;overflow-wrap:anywhere}
+code{font: .91em ui-monospace,SFMono-Regular,Consolas,monospace;color:#183b62;overflow-wrap:anywhere}
+details{padding:9px 12px;background:#fff;border:1px solid var(--border);border-radius:7px;margin:6px 0}
+summary{cursor:pointer;color:#2d495f;font-weight:680}
+summary span{font-size:13px;font-weight:450;color:var(--muted);margin-left:6px}
+.endpoints{margin:8px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,266px),1fr));gap:4px 14px}
+.method{display:inline-block;min-width:57px;color:#086567;font:650 11px ui-monospace,monospace}
+footer{padding:15px 0 32px;color:var(--muted);font-size:14px}
+@media(max-width:650px){
+  .shell{padding:0 17px}
+  header{padding:29px 0 23px}
+  .chain{flex-direction:column;gap:19px}
+  .chain li+li::before{content:"↓";top:-18px;left:50%;transform:translateX(-50%)}
+  .flow-list>div{grid-template-columns:1fr;gap:3px}
+}
+@media print{
+  body{background:#fff;color:#142236;font-size:11pt}
+  .shell{width:100%;padding:0}
+  header{padding:0 0 12px;background:#fff;color:#142236;border-bottom:2px solid #68c4bd}
+  .strap,header p:last-child{color:#43516a}
+  .chart svg{min-width:0}
+  .chain{flex-direction:row;gap:17px}
+  .chain li+li::before{content:"→";left:-15px;top:50%;transform:translateY(-50%)}
+  nav{padding:12px 0}
+  h2,h3,summary{break-after:avoid}
+  .chart{break-inside:avoid}
+}
+
+.deep-chart svg{min-width:870px}
+.deep-figure{margin:0 0 17px}
+.deep-figure .chart{margin:0 0 8px}
+.deep-chart svg text{font-family:system-ui,sans-serif}
+.uml-boundary{fill:#f8fbfd;stroke:#bfd0e0;stroke-width:1.5}
+.uml-boundary-title{fill:#17374d;font-size:15px;font-weight:720}
+.uml-row-divider{stroke:#e2ebf2;stroke-width:1}
+.uml-actor circle,.uml-actor path{fill:none;stroke:#35566e;stroke-width:2.4;stroke-linecap:round}
+.uml-actor-name{fill:#28495f;font-size:13px;font-weight:720}
+.uml-association{stroke:#547487;stroke-width:1.45;fill:none;stroke-linejoin:round}
+.uml-case{fill:#e7f5f0;stroke:#96c8b9;stroke-width:1.3}
+.uml-included{fill:#edf1fa;stroke:#a4badf}
+.uml-case-name{fill:#173b43;font-size:13.4px;font-weight:665}
+.uml-dependency{stroke-dasharray:5 4}
+.uml-open-arrow{stroke:#547487;stroke-width:1.4;fill:none}
+.uml-include-label{fill:#3c5972;font-size:12.5px;font-weight:680}
+.seq-participant{fill:#e8f3f8;stroke:#a8c7d7;stroke-width:1.2}
+.seq-participant-name{fill:#193c52;font-size:14px;font-weight:720}
+.seq-lifeline{stroke:#aabfcd;stroke-width:1.2;stroke-dasharray:5 5;fill:none}
+.seq-phase{fill:#eaf5f1}
+.seq-phase-name{fill:#296659;font-size:12.5px;font-weight:700}
+.seq-message{stroke:#3f6479;stroke-width:1.65;fill:none}
+.seq-return{stroke-dasharray:6 4}
+.seq-label{fill:#28495d;font-size:12.4px;font-weight:625;paint-order:stroke;stroke:#fff;stroke-width:4;stroke-linejoin:round}
+.deep-table{overflow:auto;background:#fff;border:1px solid var(--border);border-radius:10px}
+.deep-table table{width:100%;min-width:625px;border-collapse:collapse}
+.deep-table th,.deep-table td{text-align:left;vertical-align:top;padding:12px 16px}
+.deep-table th{font-weight:675}
+.deep-table th[scope="row"]{width:19%}
+.deep-table thead{background:#eaf5f1}
+.deep-table tbody tr+tr{border-top:1px solid var(--border)}
+#sequence-diagrams .flow-list{margin:0 0 17px}
+@media print{
+  .deep-chart svg{min-width:0}
+  .deep-table table{min-width:0}
+  #use-cases,#sequence-diagrams{break-before:page}
+}
+
+</style>
+</head>
+<body>
+<header><div class="shell">
+<p class="strap">ROUTEMIND</p>
+<h1>Fleet architecture</h1>
+<p>Who calls whom, how trips move through the system, and how code reaches the apps and services.</p>
+</div></header>
+<div class="shell"><nav aria-label="Architecture sections"><a href="#overview">System map</a> <a href="#use-cases">Use cases</a> <a href="#sequence-diagrams">Sequence diagrams</a> <a href="#trip">Trip tracking</a> <a href="#riders">School and university</a> <a href="#operations">Operations and delivery</a> <a href="#background">Background jobs</a> <a href="#deployment">Build and deployment</a> <a href="#endpoints">API inventory</a></nav>
+<main><section id="overview"><h2>Runtime services and callers</h2><div class="chart"><svg viewBox="0 0 1120 452" role="img" aria-labelledby="map-title map-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="map-title">RouteMind runtime architecture</title>
+<desc id="map-desc">Dashboard, public map, driver, supervisor and rider screens call FastAPI. FastAPI uses Supabase database, authentication and storage, maps providers and notification channels. Users also access signed APK files directly in storage.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#496686"/></marker></defs>
+<text x="22" y="26" class="lane">CLIENTS</text>
+<text x="439" y="26" class="lane">APPLICATION</text>
+<text x="850" y="26" class="lane">DATA AND PROVIDERS</text>
+<path d="M266 84 H343 V159 H434" class="edge " marker-end="url(#arrow)"/>
+<text x="347" y="74" text-anchor="middle" class="edge-label">Fleet, admin and reports</text>
+<path d="M266 172 H324 V188 H434" class="edge " marker-end="url(#arrow)"/>
+<text x="347" y="170" text-anchor="middle" class="edge-label">Vehicle share link</text>
+<path d="M266 260 H344 V224 H434" class="edge " marker-end="url(#arrow)"/>
+<text x="350" y="250" text-anchor="middle" class="edge-label">Trip and GPS uploads</text>
+<path d="M266 348 H377 V255 H434" class="edge " marker-end="url(#arrow)"/>
+<text x="346" y="336" text-anchor="middle" class="edge-label">Bus, ETA and inbox</text>
+<path d="M685 155 H750 V84 H845" class="edge " marker-end="url(#arrow)"/>
+<text x="765" y="74" text-anchor="middle" class="edge-label">Read and write</text>
+<path d="M685 186 H845" class="edge " marker-end="url(#arrow)"/>
+<text x="766" y="176" text-anchor="middle" class="edge-label">Sign in and refresh</text>
+<path d="M685 216 H780 V260 H845" class="edge " marker-end="url(#arrow)"/>
+<text x="781" y="249" text-anchor="middle" class="edge-label">Logos and APK files</text>
+<path d="M685 249 H735 V348 H845" class="edge " marker-end="url(#arrow)"/>
+<text x="771" y="336" text-anchor="middle" class="edge-label">Routing, push, email</text>
+<path d="M560 284 V318" class="edge " marker-end="url(#arrow)"/>
+<g class="node api"><rect x="439" y="322" width="244" height="67" rx="10"/><text x="455" y="349" class="node-name">Background jobs</text><text x="455" y="370" class="node-detail">Run inside the FastAPI process</text></g>
+<g class="node client"><rect x="22" y="50" width="244" height="67" rx="10"/><text x="38" y="77" class="node-name">Manager and admin web</text><text x="38" y="98" class="node-detail">Next.js dashboard · Vercel</text></g>
+<g class="node client"><rect x="22" y="138" width="244" height="67" rx="10"/><text x="38" y="165" class="node-name">Public tracking map</text><text x="38" y="186" class="node-detail">Next.js page with a share token</text></g>
+<g class="node client"><rect x="22" y="226" width="244" height="67" rx="10"/><text x="38" y="253" class="node-name">Driver and supervisor app</text><text x="38" y="274" class="node-detail">Flutter · RouteMind-app</text></g>
+<g class="node client"><rect x="22" y="314" width="244" height="67" rx="10"/><text x="38" y="341" class="node-name">Parent and student app</text><text x="38" y="362" class="node-detail">Rider screens · RouteMind-app</text></g>
+<g class="node api"><rect x="439" y="121" width="244" height="158" rx="10"/><text x="455" y="148" class="node-name">FastAPI backend</text><text x="455" y="169" class="node-detail">Python · Railway</text></g>
+<text x="455" y="198" class="node-muted">Access checks and API routes</text>
+<text x="455" y="222" class="node-muted">Trip tracking and fleet workflows</text>
+<text x="455" y="246" class="node-muted">Alerts, rider views and reports</text>
+<g class="node data"><rect x="850" y="50" width="244" height="67" rx="10"/><text x="866" y="77" class="node-name">Supabase PostgreSQL</text><text x="866" y="98" class="node-detail">Trips, fleet, profiles and events</text></g>
+<g class="node data"><rect x="850" y="138" width="244" height="67" rx="10"/><text x="866" y="165" class="node-name">Supabase Auth</text><text x="866" y="186" class="node-detail">Accounts and access tokens</text></g>
+<g class="node data"><rect x="850" y="226" width="244" height="67" rx="10"/><text x="866" y="253" class="node-name">Supabase Storage</text><text x="866" y="274" class="node-detail">Branding and private APK bucket</text></g>
+<g class="node external"><rect x="850" y="314" width="244" height="67" rx="10"/><text x="866" y="341" class="node-name">External providers</text><text x="866" y="362" class="node-detail">Maps, push and email</text></g>
+<text x="22" y="423" class="foot">Arrows show the caller and the service it calls. API responses travel back along the same connection.</text>
+</svg></div><p>FastAPI is the main entry point for product data. The browser also calls map providers directly, and the admin browser and mobile app transfer APK files directly with signed Supabase Storage URLs.</p><div class="sources"><a href="../fleet-management/main.py">main</a> · <a href="../fleet-management/database.py">database</a> · <a href="../docs/tracking-fix-progress.md">tracking-fix-progress</a></div><dl class="flow-list"><div><dt>Sign-in and session renewal</dt><dd>Manager, driver, supervisor, rider and platform admin sign in through FastAPI. The backend resolves the relevant account, obtains tokens from Supabase Auth, and loads the user’s profile or platform role. Clients send a Bearer token with subsequent calls. The backend applies organization, role, permission and feature checks.<div class="sources"><a href="../fleet-management/routers/auth.py">auth</a> · <a href="../fleet-management/auth.py">auth</a> · <a href="../fleet-management/features.py">features</a></div></dd></div><div><dt>Organization and fleet setup</dt><dd>Platform admin creates and manages organizations, accounts, modules, feature access, branding and impersonation. Managers maintain their own staff, drivers, driver groups, vehicles, centers, route geometry and stops. The API writes the organization’s records in Supabase.<div class="sources"><a href="../fleet-management/routers/organizations.py">organizations</a> · <a href="../fleet-management/routers/users.py">users</a> · <a href="../fleet-management/routers/routes.py">routes</a> · <a href="../fleet-management/routers/branding.py">branding</a></div></dd></div><div><dt>Planning and assignments</dt><dd>Manager assigns routes, drivers and vehicles. The driver app requests its assignments and schedule. The Today dashboard combines planned work with runs, live status and exceptions.<div class="sources"><a href="../fleet-management/routers/assignments.py">assignments</a> · <a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/routers/today.py">today</a></div></dd></div><div><dt>Browser maps and address search</dt><dd>The dashboard uses Mapbox for geocoding and route geometry, and includes a Google Places lookup path. These browser integrations are distinct from the backend’s traffic ETA and navigation requests.<div class="sources"><a href="../fleet-dashboard/lib/mapbox.ts">mapbox</a> · <a href="../fleet-dashboard/lib/google.ts">google</a> · <a href="../fleet-management/mapbox_eta.py">mapbox eta</a></div></dd></div><div><dt>Shared links</dt><dd>The dashboard shares a public vehicle map URL. The web page calls <code>GET /track/{share_token}</code> for the token’s permitted live tracking view.<div class="sources"><a href="../fleet-dashboard/views/track.tsx">track</a> · <a href="../fleet-management/routers/tracking.py">tracking</a></div></dd></div></dl></section>
+
+<section id="use-cases">
+<h2>UML use cases</h2>
+<p>Each stick figure is a person’s role. An oval is a goal they can accomplish in RouteMind. A solid line connects a role to a goal. The dashed <strong>«include»</strong> arrow points to a required part of another use case.</p>
+<figure class="deep-figure"><figcaption>Trip operations</figcaption>
+<div class="chart deep-chart"><svg viewBox="0 0 1120 508" role="img" aria-labelledby="uml-trip-title uml-trip-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="uml-trip-title">RouteMind · Trip operations</title>
+<desc id="uml-trip-desc">Organization manager can Plan and assign trips, Monitor the live fleet, Review completed trips, Cancel a trip. Driver can Start an assigned trip, Send GPS and trip status, Follow route guidance, End the trip. School supervisor can Open the school roster, Record attendance, Flag unexpected boarding.</desc>
+<rect class="uml-boundary" x="149" y="10" width="953" height="488" rx="13"/>
+<text class="uml-boundary-title" x="173" y="36" text-anchor="start">RouteMind · Trip operations</text>
+<path class="uml-association" d="M89 114 L112 114 H195 V75 H295 V90"/>
+<path class="uml-association" d="M89 114 L112 109 H185 V65 H517 V90"/>
+<path class="uml-association" d="M89 114 L112 104 H175 V55 H739 V90"/>
+<path class="uml-association" d="M89 114 L112 99 H165 V45 H961 V90"/>
+<g class="uml-actor"><circle cx="72" cy="95" r="9"/><path d="M72 104 V130 M55 114 H89 M72 130 L58 148 M72 130 L86 148"/></g><text class="uml-actor-name" x="72" y="170.5" text-anchor="middle">Organization</text><text class="uml-actor-name" x="72" y="185.5" text-anchor="middle">manager</text>
+<ellipse class="uml-case" cx="295" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="295" y="128.0" text-anchor="middle">Plan and assign trips</text>
+<ellipse class="uml-case" cx="517" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="517" y="128.0" text-anchor="middle">Monitor the live fleet</text>
+<ellipse class="uml-case" cx="739" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="739" y="128.0" text-anchor="middle">Review completed trips</text>
+<ellipse class="uml-case" cx="961" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="961" y="128.0" text-anchor="middle">Cancel a trip</text>
+<path class="uml-row-divider" d="M166 180 H1085"/>
+<path class="uml-association" d="M89 266 L112 266 H195 V227 H295 V242"/>
+<path class="uml-association" d="M89 266 L112 261 H185 V217 H517 V242"/>
+<path class="uml-association" d="M89 266 L112 256 H175 V207 H739 V242"/>
+<path class="uml-association" d="M89 266 L112 251 H165 V197 H961 V242"/>
+<g class="uml-actor"><circle cx="72" cy="247" r="9"/><path d="M72 256 V282 M55 266 H89 M72 282 L58 300 M72 282 L86 300"/></g><text class="uml-actor-name" x="72" y="330.0" text-anchor="middle">Driver</text>
+<ellipse class="uml-case" cx="295" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="295" y="280.0" text-anchor="middle">Start an assigned trip</text>
+<ellipse class="uml-case" cx="517" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="517" y="280.0" text-anchor="middle">Send GPS and trip status</text>
+<ellipse class="uml-case" cx="739" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="739" y="280.0" text-anchor="middle">Follow route guidance</text>
+<ellipse class="uml-case" cx="961" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="961" y="280.0" text-anchor="middle">End the trip</text>
+<path class="uml-row-divider" d="M166 332 H1085"/>
+<path class="uml-association" d="M89 418 L112 418 H195 V379 H325 V394"/>
+<path class="uml-association" d="M89 418 L112 413 H185 V369 H620 V394"/>
+<path class="uml-association" d="M89 418 L112 408 H175 V359 H915 V394"/>
+<g class="uml-actor"><circle cx="72" cy="399" r="9"/><path d="M72 408 V434 M55 418 H89 M72 434 L58 452 M72 434 L86 452"/></g><text class="uml-actor-name" x="72" y="482.0" text-anchor="middle">School supervisor</text>
+<ellipse class="uml-case" cx="325" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="325" y="432.0" text-anchor="middle">Open the school roster</text>
+<ellipse class="uml-case" cx="620" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="620" y="432.0" text-anchor="middle">Record attendance</text>
+<ellipse class="uml-case" cx="915" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="915" y="432.0" text-anchor="middle">Flag unexpected boarding</text>
+</svg></div>
+<p>Managers need the relevant fleet permissions. A driver starts their own assignment. School roster and attendance actions require an active trip owned by the signed-in driver or supervisor account, with attendance enabled for that school.</p><p class="sources"><a href="../fleet-management/routers/assignments.py">Assignments</a> · <a href="../fleet-management/routers/trips.py">Trip and attendance permissions</a> · <a href="../fleet-management/routers/live.py">Live fleet</a> · <a href="../fleet-management/routers/trip_records.py">Trip records</a></p></figure><figure class="deep-figure"><figcaption>Rider and public access</figcaption>
+<div class="chart deep-chart"><svg viewBox="0 0 1120 508" role="img" aria-labelledby="uml-rider-title uml-rider-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="uml-rider-title">RouteMind · Rider and public access</title>
+<desc id="uml-rider-desc">School parent can Track a child&#x27;s ride, Ask to change a ride, Request a profile change, Send a school report. University student can Track the assigned bus, Browse available lines, Choose a stop if enabled, Read the rider inbox. Public viewer can View a bus through a share link.</desc>
+<rect class="uml-boundary" x="149" y="10" width="953" height="488" rx="13"/>
+<text class="uml-boundary-title" x="173" y="36" text-anchor="start">RouteMind · Rider and public access</text>
+<path class="uml-association" d="M89 114 L112 114 H195 V75 H295 V90"/>
+<path class="uml-association" d="M89 114 L112 109 H185 V65 H517 V90"/>
+<path class="uml-association" d="M89 114 L112 104 H175 V55 H739 V90"/>
+<path class="uml-association" d="M89 114 L112 99 H165 V45 H961 V90"/>
+<g class="uml-actor"><circle cx="72" cy="95" r="9"/><path d="M72 104 V130 M55 114 H89 M72 130 L58 148 M72 130 L86 148"/></g><text class="uml-actor-name" x="72" y="178.0" text-anchor="middle">School parent</text>
+<ellipse class="uml-case" cx="295" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="295" y="128.0" text-anchor="middle">Track a child&#x27;s ride</text>
+<ellipse class="uml-case" cx="517" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="517" y="128.0" text-anchor="middle">Ask to change a ride</text>
+<ellipse class="uml-case" cx="739" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="739" y="128.0" text-anchor="middle">Request a profile change</text>
+<ellipse class="uml-case" cx="961" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="961" y="128.0" text-anchor="middle">Send a school report</text>
+<path class="uml-row-divider" d="M166 180 H1085"/>
+<path class="uml-association" d="M89 266 L112 266 H195 V227 H295 V242"/>
+<path class="uml-association" d="M89 266 L112 261 H185 V217 H517 V242"/>
+<path class="uml-association" d="M89 266 L112 256 H175 V207 H739 V242"/>
+<path class="uml-association" d="M89 266 L112 251 H165 V197 H961 V242"/>
+<g class="uml-actor"><circle cx="72" cy="247" r="9"/><path d="M72 256 V282 M55 266 H89 M72 282 L58 300 M72 282 L86 300"/></g><text class="uml-actor-name" x="72" y="322.5" text-anchor="middle">University</text><text class="uml-actor-name" x="72" y="337.5" text-anchor="middle">student</text>
+<ellipse class="uml-case" cx="295" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="295" y="280.0" text-anchor="middle">Track the assigned bus</text>
+<ellipse class="uml-case" cx="517" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="517" y="280.0" text-anchor="middle">Browse available lines</text>
+<ellipse class="uml-case" cx="739" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="739" y="280.0" text-anchor="middle">Choose a stop if enabled</text>
+<ellipse class="uml-case" cx="961" cy="276" rx="99" ry="34"/>
+<text class="uml-case-name" x="961" y="280.0" text-anchor="middle">Read the rider inbox</text>
+<path class="uml-row-divider" d="M166 332 H1085"/>
+<path class="uml-association" d="M89 418 H196 V428 H238"/>
+<g class="uml-actor"><circle cx="72" cy="399" r="9"/><path d="M72 408 V434 M55 418 H89 M72 434 L58 452 M72 434 L86 452"/></g><text class="uml-actor-name" x="72" y="482.0" text-anchor="middle">Public viewer</text>
+<ellipse class="uml-case" cx="348" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="348" y="423.5" text-anchor="middle">View a bus through a</text><text class="uml-case-name" x="348" y="440.5" text-anchor="middle">share link</text>
+</svg></div>
+<p>School parents see linked children’s rides. University students see lines and stop choices allowed by their organization. Both can use the rider inbox. A public viewer uses a valid vehicle share token and sees the public tracking view during configured tracking hours.</p><p class="sources"><a href="../fleet-management/routers/rider.py">Rider home, visibility and preferences</a> · <a href="../fleet-management/routers/change_requests.py">Ride changes</a> · <a href="../fleet-management/routers/profile_requests.py">Profile changes</a> · <a href="../fleet-management/routers/parent_reports.py">School reports</a> · <a href="../fleet-management/routers/tracking.py">Public tracking</a></p></figure><figure class="deep-figure"><figcaption>Organization and platform administration</figcaption>
+<div class="chart deep-chart"><svg viewBox="0 0 1120 508" role="img" aria-labelledby="uml-admin-title uml-admin-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="uml-admin-title">RouteMind · Organization and platform administration</title>
+<desc id="uml-admin-desc">Organization manager can Manage fleet and people, Review school requests, Investigate and resolve alerts, Schedule reports. Platform admin can Manage organizations, Manage platform accounts, View platform finance. Authorized release admin can Manage release settings, Publish the driver APK. Publish the driver APK includes Inspect the staged APK.</desc>
+<rect class="uml-boundary" x="149" y="10" width="953" height="488" rx="13"/>
+<text class="uml-boundary-title" x="173" y="36" text-anchor="start">RouteMind · Organization and platform administration</text>
+<defs><marker id="uml-admin-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="uml-open-arrow" d="M1 1 L9 5 L1 9"/></marker></defs>
+<path class="uml-association" d="M89 114 L112 114 H195 V75 H295 V90"/>
+<path class="uml-association" d="M89 114 L112 109 H185 V65 H517 V90"/>
+<path class="uml-association" d="M89 114 L112 104 H175 V55 H739 V90"/>
+<path class="uml-association" d="M89 114 L112 99 H165 V45 H961 V90"/>
+<g class="uml-actor"><circle cx="72" cy="95" r="9"/><path d="M72 104 V130 M55 114 H89 M72 130 L58 148 M72 130 L86 148"/></g><text class="uml-actor-name" x="72" y="170.5" text-anchor="middle">Organization</text><text class="uml-actor-name" x="72" y="185.5" text-anchor="middle">manager</text>
+<ellipse class="uml-case" cx="295" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="295" y="128.0" text-anchor="middle">Manage fleet and people</text>
+<ellipse class="uml-case" cx="517" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="517" y="128.0" text-anchor="middle">Review school requests</text>
+<ellipse class="uml-case" cx="739" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="739" y="119.5" text-anchor="middle">Investigate and resolve</text><text class="uml-case-name" x="739" y="136.5" text-anchor="middle">alerts</text>
+<ellipse class="uml-case" cx="961" cy="124" rx="99" ry="34"/>
+<text class="uml-case-name" x="961" y="128.0" text-anchor="middle">Schedule reports</text>
+<path class="uml-row-divider" d="M166 180 H1085"/>
+<path class="uml-association" d="M89 266 L112 266 H195 V227 H325 V242"/>
+<path class="uml-association" d="M89 266 L112 261 H185 V217 H620 V242"/>
+<path class="uml-association" d="M89 266 L112 256 H175 V207 H915 V242"/>
+<g class="uml-actor"><circle cx="72" cy="247" r="9"/><path d="M72 256 V282 M55 266 H89 M72 282 L58 300 M72 282 L86 300"/></g><text class="uml-actor-name" x="72" y="330.0" text-anchor="middle">Platform admin</text>
+<ellipse class="uml-case" cx="325" cy="276" rx="110" ry="34"/>
+<text class="uml-case-name" x="325" y="280.0" text-anchor="middle">Manage organizations</text>
+<ellipse class="uml-case" cx="620" cy="276" rx="110" ry="34"/>
+<text class="uml-case-name" x="620" y="280.0" text-anchor="middle">Manage platform accounts</text>
+<ellipse class="uml-case" cx="915" cy="276" rx="110" ry="34"/>
+<text class="uml-case-name" x="915" y="280.0" text-anchor="middle">View platform finance</text>
+<path class="uml-row-divider" d="M166 332 H1085"/>
+<path class="uml-association" d="M89 418 L112 418 H195 V379 H325 V394"/>
+<path class="uml-association" d="M89 418 L112 413 H185 V369 H620 V394"/>
+<g class="uml-actor"><circle cx="72" cy="399" r="9"/><path d="M72 408 V434 M55 418 H89 M72 434 L58 452 M72 434 L86 452"/></g><text class="uml-actor-name" x="72" y="474.5" text-anchor="middle">Authorized</text><text class="uml-actor-name" x="72" y="489.5" text-anchor="middle">release admin</text>
+<ellipse class="uml-case" cx="325" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="325" y="432.0" text-anchor="middle">Manage release settings</text>
+<ellipse class="uml-case" cx="620" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="620" y="432.0" text-anchor="middle">Publish the driver APK</text>
+<path class="uml-association uml-dependency" d="M732 428 H802" marker-end="url(#uml-admin-arrow)"/>
+<text class="uml-include-label" x="767.0" y="420" text-anchor="middle">«include»</text>
+<ellipse class="uml-case uml-included" cx="915" cy="428" rx="110" ry="34"/>
+<text class="uml-case-name" x="915" y="432.0" text-anchor="middle">Inspect the staged APK</text>
+</svg></div>
+<p>Organization managers act inside their own organization. Publishing is a platform action gated by <code>manage_app_releases</code>. Before publishing, the backend inspects the staged APK and issues the token that the publish request must present.</p><p class="sources"><a href="../fleet-management/auth.py">Authorization</a> · <a href="../fleet-management/routers/organizations.py">Organizations</a> · <a href="../fleet-management/routers/events.py">Alert review</a> · <a href="../fleet-management/routers/report_schedules.py">Report schedules</a> · <a href="../fleet-management/routers/app_updates.py">Release inspection and publish</a></p></figure>
+<h3>Use cases and their outcomes</h3>
+<div class="deep-table" tabindex="0" role="region" aria-label="Use cases and outcomes">
+<table>
+<thead><tr><th scope="col">Goal</th><th scope="col">Entry point and guard</th><th scope="col">What changes</th></tr></thead>
+<tbody>
+<tr><th scope="row">Start an assigned trip</th><td><code>POST /trips/start</code>. The assignment must belong to the driver and their organization. School time gates and automatic-start rules apply where relevant.</td><td>The API records the active run. The phone can begin syncing GPS to the returned trip.</td></tr>
+<tr><th scope="row">Record school attendance</th><td><code>POST /trips/{id}/attendance</code>. Requires the school attendance feature, the caller’s active trip and a student in that organization.</td><td>The API saves the mark for the trip and student. It can trigger a rider notice if the relevant settings allow it.</td></tr>
+<tr><th scope="row">Request a temporary ride change</th><td><code>POST /change-requests</code> by a school parent. An authorized manager reviews it through <code>POST /change-requests/{id}/decision</code>.</td><td>An approved change is considered when calculating the effective roster for the affected day.</td></tr>
+<tr><th scope="row">Publish a driver update</th><td><code>POST /admin/app-releases/inspect</code>, then <code>POST /admin/app-releases</code>. Requires release permission, a valid inspection token and a valid APK build.</td><td>The API saves release metadata. Eligible phones check <code>GET /app/update</code> and receive signed download URLs when an update is available.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="sequence-diagrams">
+<h2>Sequence diagrams</h2>
+<p>Read these diagrams from top to bottom. Solid arrows are calls and dashed arrows are responses.</p>
+<figure class="deep-figure"><figcaption>A GPS batch reaches the live map</figcaption>
+<div class="chart deep-chart"><svg viewBox="0 0 1120 884" role="img" aria-labelledby="seq-gps-title seq-gps-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="seq-gps-title">From a GPS fix to the live map</title>
+<desc id="seq-gps-desc">The phone sends a queued batch. FastAPI verifies trip ownership, filters fixes, stores new points and updates stop progress. The dashboard or rider app separately requests the latest state.</desc>
+<defs><marker id="seq-gps-message" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 Z" fill="#3f6479"/></marker></defs>
+<path class="seq-lifeline" d="M104.0 69 V860"/>
+<rect class="seq-participant" x="17.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="104.0" y="45.0" text-anchor="middle">Driver app</text>
+<path class="seq-lifeline" d="M332.0 69 V860"/>
+<rect class="seq-participant" x="245.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="332.0" y="45.0" text-anchor="middle">FastAPI trip handler</text>
+<path class="seq-lifeline" d="M560.0 69 V860"/>
+<rect class="seq-participant" x="473.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="560.0" y="36.5" text-anchor="middle">Tracking rules and</text><text class="seq-participant-name" x="560.0" y="53.5" text-anchor="middle">progress</text>
+<path class="seq-lifeline" d="M788.0 69 V860"/>
+<rect class="seq-participant" x="701.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="788.0" y="45.0" text-anchor="middle">Supabase</text>
+<path class="seq-lifeline" d="M1016.0 69 V860"/>
+<rect class="seq-participant" x="929.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="1016.0" y="36.5" text-anchor="middle">Dashboard or rider</text><text class="seq-participant-name" x="1016.0" y="53.5" text-anchor="middle">app</text>
+<rect class="seq-phase" x="17" y="85" width="1086" height="24" rx="4"/>
+<text class="seq-phase-name" x="29" y="102" text-anchor="start">Capture and upload</text>
+<path class="seq-message" d="M104.0 135 h27 v16 h-27" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="139.0" y="145" text-anchor="start">Buffer raw GPS with device time</text>
+<path class="seq-message" d="M104.0 196 H328.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="216.0" y="188" text-anchor="middle">POST /trips/{id}/pings</text>
+<path class="seq-message" d="M332.0 243 H784.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="558.0" y="235" text-anchor="middle">Load owned trip and prior GPS</text>
+<path class="seq-message" d="M332.0 290 H556.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="444.0" y="282" text-anchor="middle">Filter fresh fixes</text>
+<path class="seq-message seq-return" d="M560.0 337 H336.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="448.0" y="329" text-anchor="middle">Accepted, outlier and duplicate results</text>
+<path class="seq-message" d="M332.0 384 H784.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="558.0" y="376" text-anchor="middle">Store new points and update last fix</text>
+<rect class="seq-phase" x="17" y="403" width="1086" height="24" rx="4"/>
+<text class="seq-phase-name" x="29" y="420" text-anchor="start">Advance the trip when new usable fixes are available</text>
+<path class="seq-message" d="M332.0 467 H556.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="444.0" y="459" text-anchor="middle">Apply stop progression</text>
+<path class="seq-message" d="M560.0 514 H784.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="672.0" y="506" text-anchor="middle">Save visits, progress and available ETA</text>
+<path class="seq-message seq-return" d="M560.0 561 H336.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="448.0" y="553" text-anchor="middle">Progress if available</text>
+<path class="seq-message seq-return" d="M332.0 608 H108.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="220.0" y="600" text-anchor="middle">201 · Verdicts, progress and trip state</text>
+<path class="seq-message" d="M104.0 641 h27 v16 h-27" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="139.0" y="651" text-anchor="start">Remove acknowledged buffer rows</text>
+<rect class="seq-phase" x="17" y="674" width="1086" height="24" rx="4"/>
+<text class="seq-phase-name" x="29" y="691" text-anchor="start">Clients fetch their own view</text>
+<path class="seq-message" d="M1016.0 738 H336.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="676.0" y="730" text-anchor="middle">GET live positions or rider home</text>
+<path class="seq-message" d="M332.0 785 H784.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="558.0" y="777" text-anchor="middle">Read organization or rider-scoped data</text>
+<path class="seq-message seq-return" d="M332.0 832 H1012.0" marker-end="url(#seq-gps-message)"/>
+<text class="seq-label" x="672.0" y="824" text-anchor="middle">Live positions or permitted ride view</text>
+</svg></div>
+<p>The GPS upload returns a verdict for the phone. The manager dashboard and rider app make their own read requests. The dashboard reads <code>/live/positions</code>. A rider reads their school or university home endpoint.</p><p class="sources"><a href="../docs/driver-app-tracking-contract.md">Phone buffering contract</a> · <a href="../fleet-management/routers/trips.py">GPS upload handler</a> · <a href="../fleet-management/progress_runtime.py">Progress runtime</a> · <a href="../fleet-management/routers/live.py">Live positions</a> · <a href="../fleet-management/routers/rider.py">Rider feed</a></p></figure>
+<dl class="flow-list">
+<div><dt>Phone goes offline</dt><dd>The phone retains raw fixes in its local queue and uploads them oldest first when connectivity returns. A successful response clears the acknowledged rows.</dd></div>
+<div><dt>Duplicate, outlier or late point</dt><dd>Duplicates are skipped. The API can keep outliers for diagnosis while excluding them from stop progression. When a fresh usable fix arrives out of order, the progression runtime can replay stored fixes in recorded order.</dd></div>
+<div><dt>Trip has already ended</dt><dd>The API can accept backlog recorded during the trip. Newer fixes after an inferred closure may reopen the run if the backend can reopen it. Fixes beyond the allowed window of a normally completed trip are refused.</dd></div>
+</dl>
+<figure class="deep-figure"><figcaption>A tracking event becomes an alert</figcaption>
+<div class="chart deep-chart"><svg viewBox="0 0 1120 707" role="img" aria-labelledby="seq-alert-title seq-alert-desc" xmlns="http://www.w3.org/2000/svg">
+<title id="seq-alert-title">From a detected event to a manager action</title>
+<desc id="seq-alert-desc">Trip logic records the event. The delivery worker selects eligible recipients and sends through a configured provider. A manager can independently open and resolve the event.</desc>
+<defs><marker id="seq-alert-message" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 Z" fill="#3f6479"/></marker></defs>
+<path class="seq-lifeline" d="M104.0 69 V683"/>
+<rect class="seq-participant" x="17.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="104.0" y="45.0" text-anchor="middle">Trip event logic</text>
+<path class="seq-lifeline" d="M286.4 69 V683"/>
+<rect class="seq-participant" x="199.39999999999998" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="286.4" y="45.0" text-anchor="middle">Supabase</text>
+<path class="seq-lifeline" d="M468.8 69 V683"/>
+<rect class="seq-participant" x="381.8" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="468.8" y="36.5" text-anchor="middle">Alert delivery</text><text class="seq-participant-name" x="468.8" y="53.5" text-anchor="middle">worker</text>
+<path class="seq-lifeline" d="M651.2 69 V683"/>
+<rect class="seq-participant" x="564.2" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="651.2" y="36.5" text-anchor="middle">Push or email</text><text class="seq-participant-name" x="651.2" y="53.5" text-anchor="middle">provider</text>
+<path class="seq-lifeline" d="M833.6 69 V683"/>
+<rect class="seq-participant" x="746.6" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="833.6" y="45.0" text-anchor="middle">FastAPI events API</text>
+<path class="seq-lifeline" d="M1016.0 69 V683"/>
+<rect class="seq-participant" x="929.0" y="15" width="174" height="54" rx="8"/>
+<text class="seq-participant-name" x="1016.0" y="45.0" text-anchor="middle">Manager dashboard</text>
+<rect class="seq-phase" x="17" y="85" width="1086" height="24" rx="4"/>
+<text class="seq-phase-name" x="29" y="102" text-anchor="start">Detection and delivery</text>
+<path class="seq-message" d="M104.0 149 H282.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="193.2" y="141" text-anchor="middle">Save the event and severity</text>
+<path class="seq-message" d="M468.8 196 H290.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="379.6" y="188" text-anchor="middle">Read eligible alerts and preferences</text>
+<path class="seq-message" d="M468.8 243 H290.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="379.6" y="235" text-anchor="middle">Store planned delivery rows</text>
+<path class="seq-message" d="M468.8 290 H647.2" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="558.0" y="282" text-anchor="middle">Send via configured channel</text>
+<path class="seq-message seq-return" d="M651.2 337 H472.8" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="562.0" y="329" text-anchor="middle">Provider result</text>
+<path class="seq-message" d="M468.8 384 H290.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="379.6" y="376" text-anchor="middle">Record sent, retry or failure</text>
+<rect class="seq-phase" x="17" y="403" width="1086" height="24" rx="4"/>
+<text class="seq-phase-name" x="29" y="420" text-anchor="start">Review and resolution through FastAPI</text>
+<path class="seq-message" d="M1016.0 467 H837.6" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="926.8" y="459" text-anchor="middle">GET /events</text>
+<path class="seq-message" d="M833.6 514 H290.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="562.0" y="506" text-anchor="middle">Read allowed organization events</text>
+<path class="seq-message seq-return" d="M833.6 561 H1012.0" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="922.8" y="553" text-anchor="middle">Event list</text>
+<path class="seq-message" d="M1016.0 608 H837.6" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="926.8" y="600" text-anchor="middle">POST /events/{id}/resolve</text>
+<path class="seq-message" d="M833.6 655 H290.4" marker-end="url(#seq-alert-message)"/>
+<text class="seq-label" x="562.0" y="647" text-anchor="middle">Save the resolution</text>
+</svg></div>
+<p>The worker sends only eligible events under the organization’s delivery rules. A manager can retrieve and resolve an event independently of a push or email delivery.</p><p class="sources"><a href="../fleet-management/routers/events.py">Event API</a> · <a href="../fleet-management/alert_delivery.py">Delivery worker</a> · <a href="../fleet-management/notify_channels.py">Push and email channels</a></p></figure></section><section id="trip"><h2>From assignment to completed trip</h2><figure><figcaption>Driver trip and live position</figcaption><ol class="chain"><li>Manager saves an assignment</li><li>Driver starts the trip</li><li>Phone buffers and uploads GPS</li><li>API checks fixes and updates progress</li><li>Dashboard and riders request the latest state</li></ol><p>The driver app uses its local Dart rules for tracking on the phone. Accepted, newly recorded fixes advance server progress. The API keeps outliers with rejection information where supported and skips duplicate points.</p><div class="sources"><a href="../fleet-management/routers/assignments.py">assignments</a> · <a href="../docs/driver-app-tracking-contract.md">driver-app-tracking-contract</a> · <a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/progress_runtime.py">progress runtime</a> · <a href="../fleet-management/routers/live.py">live</a> · <a href="../fleet-management/routers/rider.py">rider</a></div></figure><dl class="flow-list"><div><dt>Start and route load</dt><dd>The app loads assignments, route stops, a route version and optional guidance. Trips can start manually or from an enabled automatic departure watch. A reminder and <code>POST /trips/departure-notice</code> support the planned departure flow.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../docs/today-and-autotrip-progress.md">today-and-autotrip-progress</a> · <a href="../fleet-management/route_guidance.py">route guidance</a></div></dd></div><div><dt>GPS capture and offline sync</dt><dd>The phone queues raw GPS points locally and sends them in batches through <code>POST /trips/{trip_id}/pings</code>. The API validates timestamps and GPS plausibility, stores points and records decisions. Its response includes accepted and rejected results, trip state, and progress when available.<div class="sources"><a href="../docs/driver-app-tracking-contract.md">driver-app-tracking-contract</a> · <a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/gps_filter.py">gps filter</a></div></dd></div><div><dt>Stop visits, route matching and ETA</dt><dd>Usable points feed route matching and stop progression. The backend records arrivals, departures and skipped stops. ETA combines route progress, live movement, historical timings and Mapbox traffic when available, then stores predictions and accuracy data.<div class="sources"><a href="../fleet-management/progress_runtime.py">progress runtime</a> · <a href="../fleet-management/route_match.py">route match</a> · <a href="../fleet-management/stop_progress.py">stop progress</a> · <a href="../fleet-management/eta_runtime.py">eta runtime</a> · <a href="../fleet-management/mapbox_eta.py">mapbox eta</a></div></dd></div><div><dt>Navigation and speed limits</dt><dd>The app requests route guidance and can ask the API for a rejoin route. Background jobs build guidance and road speed profiles from the route, Mapbox and OpenStreetMap through Overpass. Route, zone and fleet settings feed speed evaluation.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/route_guidance.py">route guidance</a> · <a href="../fleet-management/speed_profile.py">speed profile</a> · <a href="../fleet-management/routers/speed_limits.py">speed limits</a></div></dd></div><div><dt>Heartbeats and connection state</dt><dd>The app sends heartbeats, foreground/background state, and diagnostic events. The API tracks the last signal alongside the last usable location. The sweeper logs a missing connection and closes stale trips under the configured rules.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/trip_lifecycle.py">trip lifecycle</a> · <a href="../fleet-management/routers/trip_debug.py">trip debug</a></div></dd></div><div><dt>Trip finish and cancellation</dt><dd>The driver app can end its run. Managers with trip permissions can cancel a run. Server rules can also complete a trip at the last stop or close a stale one. Completion finalizes outstanding stops, records the end reason and supplies data for trip summaries, ETA learning and evaluation.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/auto_trip.py">auto trip</a> · <a href="../fleet-management/trip_lifecycle.py">trip lifecycle</a> · <a href="../fleet-management/trip_summary.py">trip summary</a> · <a href="../fleet-management/eta_learning.py">eta learning</a></div></dd></div><div><dt>Operations and replay</dt><dd>Managers request the live map, trip list, historical positions, replay, comparison, notes, exports and diagnostics. The backend serves operational snapshots, stored track data and trip summaries from Supabase.<div class="sources"><a href="../fleet-management/routers/live.py">live</a> · <a href="../fleet-management/routers/trip_records.py">trip records</a> · <a href="../fleet-management/routers/history.py">history</a> · <a href="../fleet-management/routers/trip_debug.py">trip debug</a></div></dd></div></dl></section>
+<section id="riders"><h2>Rider and school workflows</h2><figure><figcaption>School and university rider views</figcaption><ol class="chain"><li>Driver uploads trip data</li><li>Backend stores vehicle and stop progress</li><li>Parent or student requests their ride</li><li>API applies rider visibility rules</li><li>App displays bus, next stop and ETA</li></ol><p>School parents see their children’s rides. University students can browse permitted lines and choose a stop. Both use the same trip engine.</p><div class="sources"><a href="../fleet-management/routers/rider.py">rider</a> · <a href="../fleet-management/rider_runtime.py">rider runtime</a> · <a href="../docs/riders-app-report.md">riders-app-report</a></div></figure><dl class="flow-list"><div><dt>School attendance</dt><dd>Driver or supervisor opens the trip roster, records attendance or a boarding flag, and saves it through the trip API. The school dashboard reads attendance and exports it. Eligible attendance events can notify parents.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/routers/attendance.py">attendance</a> · <a href="../fleet-management/rider_notify.py">rider notify</a></div></dd></div><div><dt>School changes and requests</dt><dd>Parents can send trip-change requests, profile-change requests and reports. The office reviews and decides in the dashboard. Approved trip changes can affect rosters and capacity. Parent tracking and inbox views reflect the resulting data.<div class="sources"><a href="../fleet-management/routers/change_requests.py">change requests</a> · <a href="../fleet-management/routers/profile_requests.py">profile requests</a> · <a href="../fleet-management/routers/parent_reports.py">parent reports</a> · <a href="../fleet-management/capacity_logic.py">capacity logic</a></div></dd></div><div><dt>School operations</dt><dd>Managers view today’s buses, routes, rosters, directory, performance and capacity. The API combines assignments, actual trips, enrolled riders and approved changes.<div class="sources"><a href="../fleet-management/routers/school.py">school</a> · <a href="../fleet-management/routers/capacity.py">capacity</a> · <a href="../fleet-management/routers/passengers.py">passengers</a> · <a href="../fleet-management/routers/bus_drivers.py">bus drivers</a></div></dd></div><div><dt>Rider inbox and preferences</dt><dd>The rider app loads its inbox, marks messages read and updates its notification preferences. The backend builds rider notices from trip starts, stop progress or ETA, attendance, cancellations, and office notices, scoped to eligible riders.<div class="sources"><a href="../fleet-management/routers/rider.py">rider</a> · <a href="../fleet-management/routers/notifications.py">notifications</a> · <a href="../fleet-management/rider_notify.py">rider notify</a></div></dd></div></dl></section>
+<section id="operations"><h2>Alerts, reports, analytics and releases</h2><figure><figcaption>From a trip event to an alert</figcaption><ol class="chain"><li>Tracking detects an issue</li><li>Backend stores the event</li><li>Delivery worker applies office rules</li><li>Push or email provider sends it</li><li>Manager reviews or acknowledges</li></ol><p>The dashboard also reads events directly. Delivery can use browser push, mobile FCM or email when configured. Receipts, retries, escalation and digests use stored delivery state.</p><div class="sources"><a href="../fleet-management/routers/events.py">events</a> · <a href="../fleet-management/alert_delivery.py">alert delivery</a> · <a href="../fleet-management/notify_channels.py">notify channels</a> · <a href="../fleet-management/routers/notify.py">notify</a></div></figure><figure><figcaption>How an APK reaches a phone</figcaption><ol class="chain"><li>Admin requests signed upload links</li><li>Browser uploads APK parts to Storage</li><li>API inspects and publishes release</li><li>Phone checks for updates</li><li>Phone downloads from Storage</li></ol><p>The API controls release eligibility and signs the storage URLs. The browser and phone transfer the APK data directly with Supabase Storage.</p><div class="sources"><a href="../fleet-management/routers/app_updates.py">app updates</a> · <a href="../fleet-dashboard/app/dashboard/app-releases/page.tsx">page</a></div></figure><dl class="flow-list"><div><dt>Alert detection and review</dt><dd>Trip ingestion and lifecycle logic detect events including speeding, off-route movement, long stops and connectivity gaps. Managers configure rules and severity, examine context, add notes, mark as seen, resolve or send rider notices.<div class="sources"><a href="../fleet-management/routers/trips.py">trips</a> · <a href="../fleet-management/trip_lifecycle.py">trip lifecycle</a> · <a href="../fleet-management/routers/alert_rules.py">alert rules</a> · <a href="../fleet-management/routers/events.py">events</a> · <a href="../fleet-management/routers/log_settings.py">log settings</a></div></dd></div><div><dt>Push registration and delivery</dt><dd>The browser registers a service worker and a Web Push subscription. Mobile clients can register a device with the API for FCM. The backend dispatches through provider endpoints and records delivery outcomes and supported receipts.<div class="sources"><a href="../fleet-dashboard/lib/push.ts">push</a> · <a href="../fleet-management/routers/devices.py">devices</a> · <a href="../fleet-management/routers/notify.py">notify</a> · <a href="../fleet-management/notify_channels.py">notify channels</a></div></dd></div><div><dt>Reports and scheduled delivery</dt><dd>Managers request reports, PDF or applicable exports, and create email schedules. The report worker finds due schedules, generates and sends PDFs through Brevo or Resend when configured, then records attempts and retries. A send-now endpoint can trigger a delivery.<div class="sources"><a href="../fleet-management/routers/reports.py">reports</a> · <a href="../fleet-management/routers/report_schedules.py">report schedules</a> · <a href="../fleet-management/report_mailer.py">report mailer</a></div></dd></div><div><dt>Performance and analytics</dt><dd>Managers request driver evaluation, trip and school performance, and ETA quality. Inputs include trip summaries, stop events, alert episodes and ETA observations. The scoring API supports settings, review exclusions and recomputation. Platform administrators can view finance and fleet totals.<div class="sources"><a href="../fleet-management/routers/scoring.py">scoring</a> · <a href="../fleet-management/routers/eta.py">eta</a> · <a href="../fleet-management/routers/school.py">school</a> · <a href="../fleet-management/routers/finance.py">finance</a> · <a href="../fleet-management/routers/dashboard.py">dashboard</a></div></dd></div><div><dt>App releases and phone readiness</dt><dd>Admin requests signed upload links, uploads APK parts directly to the private Supabase Storage bucket, then asks the API to inspect and publish the release. The phone checks <code>GET /app/update</code> and uses signed URLs to download it. Phones report update and readiness events for managers to review.<div class="sources"><a href="../fleet-management/routers/app_updates.py">app updates</a> · <a href="../fleet-dashboard/app/dashboard/app-releases/page.tsx">page</a> · <a href="../qa/publish_release.py">publish release</a></div></dd></div><div><dt>Branding and logo delivery</dt><dd>The branding API stores organization logo assets in Supabase Storage and returns logo URLs. The web and mobile clients can display those URLs, and the backend fetches the logo for branded PDF reports.<div class="sources"><a href="../fleet-management/routers/branding.py">branding</a> · <a href="../fleet-management/branding.py">branding</a></div></dd></div></dl></section>
+<section id="background"><h2>Workers inside the API process</h2><figure><figcaption>What starts the workers</figcaption><ol class="chain"><li>FastAPI starts</li><li>Startup hooks launch enabled jobs</li><li>Jobs read and update Supabase</li><li>Relevant jobs call external providers</li></ol><p>Worker availability depends on configuration and required migrations. The health endpoint reports the lifecycle sweeper’s state.</p><div class="sources"><a href="../fleet-management/main.py">main</a></div></figure><dl class="flow-list"><div><dt>Trip lifecycle sweeper</dt><dd>Checks active trips for missing signals and stale runs. Updates connection and trip state, and can trigger automatic completion.<div class="sources"><a href="../fleet-management/trip_lifecycle.py">trip lifecycle</a></div></dd></div><div><dt>Trip summary maintenance</dt><dd>Processes completed trips to calculate distance, speed, moving time and gaps for list and reporting views.<div class="sources"><a href="../fleet-management/trip_summary.py">trip summary</a></div></dd></div><div><dt>Scheduled report mailer</dt><dd>Reads due report schedules, generates PDF attachments, sends mail and records delivery attempts.<div class="sources"><a href="../fleet-management/report_mailer.py">report mailer</a></div></dd></div><div><dt>Road speed-profile maintenance</dt><dd>Refreshes missing, edited or due profiles using Overpass and optional Mapbox matching.<div class="sources"><a href="../fleet-management/speed_profile.py">speed profile</a></div></dd></div><div><dt>Route guidance maintenance</dt><dd>Builds or refreshes driver guidance for eligible routes and stores the result for the app.<div class="sources"><a href="../fleet-management/route_guidance.py">route guidance</a></div></dd></div><div><dt>Alert delivery worker</dt><dd>Plans notification delivery, sends and retries, escalates, and schedules digests.<div class="sources"><a href="../fleet-management/alert_delivery.py">alert delivery</a></div></dd></div><div><dt>Demo simulator</dt><dd>Uses virtual drivers and ordinary trip handlers for organizations marked as demo. Run state is stored in Supabase.<div class="sources"><a href="../fleet-management/demo_runner.py">demo runner</a></div></dd></div></dl></section>
+<section id="deployment"><h2>How changes reach the services</h2><figure><figcaption>Backend image pipeline in GitHub</figcaption><ol class="chain"><li>Backend changes on main</li><li>GitHub builds Docker image</li><li>CI tests image and health</li><li>CI publishes to Docker Hub</li><li>Railway workflow requests redeploy</li></ol><p>The workflow tests pull requests too. Image publishing is limited to eligible main runs. The redeploy workflow listens for a successful eligible build and can also be run manually.</p><div class="sources"><a href="../.github/workflows/backend-container.yml">backend-container</a> · <a href="../.github/workflows/deploy-railway.yml">deploy-railway</a></div></figure><figure><figcaption>Tracking parity in GitHub</figcaption><ol class="chain"><li>Matching push, pull request or manual run</li><li>Python runs vector freshness checks</li><li>Dart analyzes the shared package</li><li>Dart replays the same GPS scenarios</li></ol><p>The parity job checks GPS filtering, stop progression and route matching using shared test vectors. Its current path filters omit <code>fleet-management/route_match.py</code> as a standalone trigger.</p><div class="sources"><a href="../.github/workflows/shared-tracking-rules.yml">shared-tracking-rules</a> · <a href="../fleet-management/tests/test_vectors_fresh.py">test vectors fresh</a> · <a href="../shared/dart/test/vectors_test.dart">vectors test</a></div></figure><dl class="flow-list"><div><dt>Dashboard publication</dt><dd>Project records document Next.js dashboard deployment from main to Vercel. The dashboard serves manager, platform admin, and public map pages and calls the configured FastAPI URL.<div class="sources"><a href="../docs/tracking-fix-progress.md">tracking-fix-progress</a> · <a href="../fleet-dashboard/lib/manager.ts">manager</a></div></dd></div><div><dt>Railway deployment paths</dt><dd>The checked-in GitHub workflow describes a Docker Hub redeploy. Project records also document Railway’s native GitHub trigger on main after CI checks. The active Railway source and trigger were not verified for this diagram.<div class="sources"><a href="../.github/workflows/deploy-railway.yml">deploy-railway</a> · <a href="../docs/tracking-fix-progress.md">tracking-fix-progress</a></div></dd></div><div><dt>Flutter builds and distribution</dt><dd>The Flutter app is maintained in the separate RouteMind-app repository. Android releases are built there and can be distributed using the signed APK flow documented above.<div class="sources"><a href="../docs/driver-app-tracking-contract.md">driver-app-tracking-contract</a> · <a href="../fleet-management/routers/app_updates.py">app updates</a></div></dd></div><div><dt>Database migrations and environment</dt><dd>SQL migrations live under <code>fleet-management/migrations/</code>. The reviewed GitHub workflows build, test and deploy the API. Migration scripts are applied to the target Supabase database as a separate operation in the project records.<div class="sources"><a href="../.github/workflows/backend-container.yml">backend-container</a> · <a href="../.github/workflows/deploy-railway.yml">deploy-railway</a> · <a href="../docs/riders-app-report.md">riders-app-report</a></div></dd></div><div><dt>AWS infrastructure definition</dt><dd>The Terraform directory provisions an EC2 instance, with options to create or reuse an AWS VPC and subnet. EC2 initialization enables Docker. This is a separate infrastructure definition in the repo. The application hosting documented above is Railway and Vercel.<div class="sources"><a href="../Infrastructure/main.tf">main</a> · <a href="../Infrastructure/modules/ec2/user-data.sh">user-data</a></div></dd></div></dl></section>
+<section id="endpoints"><h2>All application HTTP routes</h2><p>267 application endpoints across 46 router modules and the health endpoint. Open any group below for every declared HTTP call. <code>GET /</code> reports API health, build and sweeper status.</p><h3>Accounts, fleet configuration and admin</h3>
+<details><summary>auth <span>7 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/auth/login</code></li><li><span class="method">GET</span><code>/auth/me</code></li><li><span class="method">POST</span><code>/auth/passenger/login</code></li><li><span class="method">POST</span><code>/auth/refresh</code></li><li><span class="method">POST</span><code>/auth/change-password</code></li><li><span class="method">POST</span><code>/auth/super-admin/login</code></li><li><span class="method">GET</span><code>/auth/super-admin/me</code></li></ul><div class="sources"><a href="../fleet-management/routers/auth.py">auth</a></div></details>
+<details><summary>accounts <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/accounts/{account_id}/sign-in</code></li><li><span class="method">POST</span><code>/accounts/{account_id}/reset-password</code></li><li><span class="method">GET</span><code>/admin/accounts/{account_id}/sign-in</code></li><li><span class="method">POST</span><code>/admin/accounts/{account_id}/reset-password</code></li></ul><div class="sources"><a href="../fleet-management/routers/accounts.py">accounts</a></div></details>
+<details><summary>organizations <span>10 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/organizations/tracking-hours</code></li><li><span class="method">PATCH</span><code>/organizations/tracking-hours</code></li><li><span class="method">GET</span><code>/organizations</code></li><li><span class="method">POST</span><code>/organizations</code></li><li><span class="method">GET</span><code>/organizations/feature-catalog/{module}</code></li><li><span class="method">GET</span><code>/organizations/{org_id}</code></li><li><span class="method">PATCH</span><code>/organizations/{org_id}</code></li><li><span class="method">PATCH</span><code>/organizations/{org_id}/status</code></li><li><span class="method">DELETE</span><code>/organizations/{org_id}</code></li><li><span class="method">POST</span><code>/organizations/{org_id}/impersonate</code></li></ul><div class="sources"><a href="../fleet-management/routers/organizations.py">organizations</a></div></details>
+<details><summary>admin <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/admin/vehicles</code></li><li><span class="method">GET</span><code>/admin/drivers</code></li><li><span class="method">GET</span><code>/admin/users</code></li><li><span class="method">POST</span><code>/admin/users</code></li><li><span class="method">PATCH</span><code>/admin/users/{user_id}</code></li><li><span class="method">DELETE</span><code>/admin/users/{user_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/admin.py">admin</a></div></details>
+<details><summary>branding <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/branding/me</code></li><li><span class="method">PUT</span><code>/branding/logo</code></li><li><span class="method">DELETE</span><code>/branding/logo</code></li><li><span class="method">PUT</span><code>/branding/orgs/{org_id}/logo</code></li><li><span class="method">DELETE</span><code>/branding/orgs/{org_id}/logo</code></li><li><span class="method">GET</span><code>/branding/orgs/{org_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/branding.py">branding</a></div></details>
+<details><summary>users <span>3 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/users</code></li><li><span class="method">GET</span><code>/users</code></li><li><span class="method">PATCH</span><code>/users/{user_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/users.py">users</a></div></details>
+<details><summary>drivers <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/drivers</code></li><li><span class="method">POST</span><code>/drivers/bulk</code></li><li><span class="method">GET</span><code>/drivers</code></li><li><span class="method">PATCH</span><code>/drivers/{driver_id}</code></li><li><span class="method">DELETE</span><code>/drivers/{driver_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/drivers.py">drivers</a></div></details>
+<details><summary>driver groups <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/driver-groups</code></li><li><span class="method">POST</span><code>/driver-groups</code></li><li><span class="method">PATCH</span><code>/driver-groups/{group_id}</code></li><li><span class="method">DELETE</span><code>/driver-groups/{group_id}</code></li><li><span class="method">POST</span><code>/driver-groups/{group_id}/members</code></li><li><span class="method">DELETE</span><code>/driver-groups/{group_id}/members/{driver_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/driver_groups.py">driver groups</a></div></details>
+<details><summary>bus drivers <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/bus-drivers</code></li><li><span class="method">POST</span><code>/bus-drivers</code></li><li><span class="method">PATCH</span><code>/bus-drivers/{bus_driver_id}</code></li><li><span class="method">DELETE</span><code>/bus-drivers/{bus_driver_id}</code></li><li><span class="method">POST</span><code>/bus-drivers/bulk</code></li></ul><div class="sources"><a href="../fleet-management/routers/bus_drivers.py">bus drivers</a></div></details>
+<details><summary>vehicles <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/vehicles</code></li><li><span class="method">POST</span><code>/vehicles/bulk</code></li><li><span class="method">GET</span><code>/vehicles</code></li><li><span class="method">PATCH</span><code>/vehicles/{vehicle_id}</code></li><li><span class="method">DELETE</span><code>/vehicles/{vehicle_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/vehicles.py">vehicles</a></div></details>
+<details><summary>centers <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/centers</code></li><li><span class="method">POST</span><code>/centers</code></li><li><span class="method">PATCH</span><code>/centers/{center_id}</code></li><li><span class="method">DELETE</span><code>/centers/{center_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/centers.py">centers</a></div></details>
+<details><summary>routes <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/routes</code></li><li><span class="method">GET</span><code>/routes</code></li><li><span class="method">PATCH</span><code>/routes/{route_id}</code></li><li><span class="method">GET</span><code>/routes/{route_id}/learned-times</code></li><li><span class="method">GET</span><code>/routes/{route_id}/on-time</code></li><li><span class="method">DELETE</span><code>/routes/{route_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/routes.py">routes</a></div></details>
+<details><summary>assignments <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/assignments</code></li><li><span class="method">PATCH</span><code>/assignments/{assignment_id}</code></li><li><span class="method">DELETE</span><code>/assignments/{assignment_id}</code></li><li><span class="method">GET</span><code>/assignments</code></li></ul><div class="sources"><a href="../fleet-management/routers/assignments.py">assignments</a></div></details>
+<h3>Trips, tracking and live operations</h3>
+<details><summary>trips <span>25 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/trips/my-assignments</code></li><li><span class="method">POST</span><code>/trips/start</code></li><li><span class="method">POST</span><code>/trips/departure-notice</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/end</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/cancel</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/status</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/pings</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/heartbeat</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/app-state</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/events</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/progress</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/route-stops</code></li><li><span class="method">GET</span><code>/trips/my-schedule</code></li><li><span class="method">GET</span><code>/trips/route-map/{route_id}</code></li><li><span class="method">GET</span><code>/trips/route-version/{route_id}</code></li><li><span class="method">GET</span><code>/trips/route-guidance/{route_id}</code></li><li><span class="method">POST</span><code>/trips/route-guidance/{route_id}/rejoin</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/students</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/attendance</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/boarding-flag</code></li><li><span class="method">POST</span><code>/trips/{trip_id}/stop-visits</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/stop-visits</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/pings</code></li><li><span class="method">GET</span><code>/trips/{trip_id}/stop-events</code></li><li><span class="method">GET</span><code>/trips</code></li></ul><div class="sources"><a href="../fleet-management/routers/trips.py">trips</a></div></details>
+<details><summary>trip records <span>11 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/trip-records</code></li><li><span class="method">GET</span><code>/trip-records/export</code></li><li><span class="method">GET</span><code>/trip-records/find</code></li><li><span class="method">GET</span><code>/trip-records/compare</code></li><li><span class="method">GET</span><code>/trip-records/{ref}</code></li><li><span class="method">GET</span><code>/trip-records/{trip_id}/track</code></li><li><span class="method">GET</span><code>/trip-records/{trip_id}/logs/{kind}</code></li><li><span class="method">GET</span><code>/trip-records/{trip_id}/logs/{kind}/export</code></li><li><span class="method">POST</span><code>/trip-records/{ref}/notes</code></li><li><span class="method">DELETE</span><code>/trip-records/notes/{note_id}</code></li><li><span class="method">POST</span><code>/trip-records/{trip_id}/review</code></li></ul><div class="sources"><a href="../fleet-management/routers/trip_records.py">trip records</a></div></details>
+<details><summary>trip debug <span>3 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/trip-debug/trips</code></li><li><span class="method">GET</span><code>/trip-debug/{trip_id}</code></li><li><span class="method">GET</span><code>/trip-debug/{trip_id}/export</code></li></ul><div class="sources"><a href="../fleet-management/routers/trip_debug.py">trip debug</a></div></details>
+<details><summary>dashboard <span>1 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/dashboard/summary</code></li></ul><div class="sources"><a href="../fleet-management/routers/dashboard.py">dashboard</a></div></details>
+<details><summary>today <span>1 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/today</code></li></ul><div class="sources"><a href="../fleet-management/routers/today.py">today</a></div></details>
+<details><summary>live <span>2 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/live/positions</code></li><li><span class="method">GET</span><code>/live/drivers</code></li></ul><div class="sources"><a href="../fleet-management/routers/live.py">live</a></div></details>
+<details><summary>history <span>1 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/history</code></li></ul><div class="sources"><a href="../fleet-management/routers/history.py">history</a></div></details>
+<details><summary>tracking <span>1 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/track/{share_token}</code></li></ul><div class="sources"><a href="../fleet-management/routers/tracking.py">tracking</a></div></details>
+<details><summary>logs <span>3 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/logs/today</code></li><li><span class="method">GET</span><code>/logs/all</code></li><li><span class="method">GET</span><code>/logs/driver/{driver_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/logs.py">logs</a></div></details>
+<details><summary>log settings <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/log-settings</code></li><li><span class="method">PATCH</span><code>/log-settings</code></li><li><span class="method">GET</span><code>/log-settings/auto-trip</code></li><li><span class="method">PATCH</span><code>/log-settings/auto-trip</code></li><li><span class="method">GET</span><code>/log-settings/severity</code></li><li><span class="method">PATCH</span><code>/log-settings/severity</code></li></ul><div class="sources"><a href="../fleet-management/routers/log_settings.py">log settings</a></div></details>
+<details><summary>speed limits <span>11 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/speed-limits/settings</code></li><li><span class="method">PATCH</span><code>/speed-limits/settings</code></li><li><span class="method">GET</span><code>/speed-limits/routes</code></li><li><span class="method">GET</span><code>/speed-limits/routes/{route_id}</code></li><li><span class="method">PATCH</span><code>/speed-limits/routes/{route_id}</code></li><li><span class="method">POST</span><code>/speed-limits/routes/{route_id}/rebuild</code></li><li><span class="method">GET</span><code>/speed-limits/zones</code></li><li><span class="method">POST</span><code>/speed-limits/zones</code></li><li><span class="method">PATCH</span><code>/speed-limits/zones/{zone_id}</code></li><li><span class="method">DELETE</span><code>/speed-limits/zones/{zone_id}</code></li><li><span class="method">GET</span><code>/speed-limits/trips/{trip_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/speed_limits.py">speed limits</a></div></details>
+<details><summary>eta <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/eta/accuracy</code></li><li><span class="method">GET</span><code>/eta/accuracy/org</code></li><li><span class="method">PATCH</span><code>/eta/trips/{trip_id}/test</code></li><li><span class="method">GET</span><code>/eta/routes/{route_id}/quality</code></li></ul><div class="sources"><a href="../fleet-management/routers/eta.py">eta</a></div></details>
+<details><summary>demo <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/demo</code></li><li><span class="method">POST</span><code>/demo/runs</code></li><li><span class="method">POST</span><code>/demo/fleet</code></li><li><span class="method">POST</span><code>/demo/runs/{run_id}/stop</code></li><li><span class="method">PUT</span><code>/demo/schedule</code></li></ul><div class="sources"><a href="../fleet-management/routers/demo.py">demo</a></div></details>
+<h3>Rider and school workflows</h3>
+<details><summary>rider <span>13 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/rider/config</code></li><li><span class="method">GET</span><code>/rider/school/home</code></li><li><span class="method">GET</span><code>/rider/university/home</code></li><li><span class="method">GET</span><code>/rider/university/lines</code></li><li><span class="method">GET</span><code>/rider/university/lines/{route_id}</code></li><li><span class="method">PUT</span><code>/rider/university/stop</code></li><li><span class="method">GET</span><code>/rider/buses</code></li><li><span class="method">GET</span><code>/rider/prefs</code></li><li><span class="method">PUT</span><code>/rider/prefs</code></li><li><span class="method">GET</span><code>/rider/inbox</code></li><li><span class="method">POST</span><code>/rider/inbox/read</code></li><li><span class="method">GET</span><code>/rider/admin/settings</code></li><li><span class="method">PUT</span><code>/rider/admin/settings</code></li></ul><div class="sources"><a href="../fleet-management/routers/rider.py">rider</a></div></details>
+<details><summary>passenger <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/passenger/my-children</code></li><li><span class="method">GET</span><code>/passenger/change-options</code></li><li><span class="method">GET</span><code>/passenger/change-requests</code></li><li><span class="method">GET</span><code>/passenger/children/{student_id}/track</code></li><li><span class="method">GET</span><code>/passenger/me/track</code></li><li><span class="method">GET</span><code>/passenger/live</code></li></ul><div class="sources"><a href="../fleet-management/routers/passenger.py">passenger</a></div></details>
+<details><summary>passengers <span>7 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/passengers</code></li><li><span class="method">GET</span><code>/passengers</code></li><li><span class="method">GET</span><code>/passengers/parents</code></li><li><span class="method">PATCH</span><code>/passengers/{passenger_id}</code></li><li><span class="method">DELETE</span><code>/passengers/{passenger_id}</code></li><li><span class="method">POST</span><code>/passengers/bulk</code></li><li><span class="method">POST</span><code>/passengers/bulk-students</code></li></ul><div class="sources"><a href="../fleet-management/routers/passengers.py">passengers</a></div></details>
+<details><summary>school <span>6 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/school/settings</code></li><li><span class="method">PUT</span><code>/school/settings</code></li><li><span class="method">GET</span><code>/school/buses-live</code></li><li><span class="method">GET</span><code>/school/directory</code></li><li><span class="method">GET</span><code>/school/buses-today</code></li><li><span class="method">GET</span><code>/school/performance</code></li></ul><div class="sources"><a href="../fleet-management/routers/school.py">school</a></div></details>
+<details><summary>attendance <span>2 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/attendance/export</code></li><li><span class="method">GET</span><code>/attendance/columns</code></li></ul><div class="sources"><a href="../fleet-management/routers/attendance.py">attendance</a></div></details>
+<details><summary>capacity <span>2 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/capacity/routes</code></li><li><span class="method">GET</span><code>/capacity/routes/{route_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/capacity.py">capacity</a></div></details>
+<details><summary>change requests <span>3 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/change-requests</code></li><li><span class="method">GET</span><code>/change-requests</code></li><li><span class="method">POST</span><code>/change-requests/{req_id}/decision</code></li></ul><div class="sources"><a href="../fleet-management/routers/change_requests.py">change requests</a></div></details>
+<details><summary>profile requests <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/profile-requests/me</code></li><li><span class="method">POST</span><code>/profile-requests</code></li><li><span class="method">GET</span><code>/profile-requests</code></li><li><span class="method">POST</span><code>/profile-requests/{req_id}/decision</code></li></ul><div class="sources"><a href="../fleet-management/routers/profile_requests.py">profile requests</a></div></details>
+<details><summary>parent reports <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/parent-reports</code></li><li><span class="method">GET</span><code>/parent-reports/mine</code></li><li><span class="method">GET</span><code>/parent-reports</code></li><li><span class="method">POST</span><code>/parent-reports/{report_id}/resolve</code></li></ul><div class="sources"><a href="../fleet-management/routers/parent_reports.py">parent reports</a></div></details>
+<details><summary>notifications <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/notifications</code></li><li><span class="method">GET</span><code>/notifications/unread-count</code></li><li><span class="method">POST</span><code>/notifications/{notification_id}/read</code></li><li><span class="method">POST</span><code>/notifications/read-all</code></li></ul><div class="sources"><a href="../fleet-management/routers/notifications.py">notifications</a></div></details>
+<h3>Alerts, reports, releases and analytics</h3>
+<details><summary>events <span>16 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/events</code></li><li><span class="method">GET</span><code>/events/pulse</code></li><li><span class="method">POST</span><code>/events/{event_id}/resolve</code></li><li><span class="method">POST</span><code>/events/bulk</code></li><li><span class="method">POST</span><code>/events/{event_id}/note</code></li><li><span class="method">POST</span><code>/events/{event_id}/feedback</code></li><li><span class="method">POST</span><code>/events/{event_id}/called</code></li><li><span class="method">POST</span><code>/events/{event_id}/notify-riders</code></li><li><span class="method">GET</span><code>/events/{event_id}/context</code></li><li><span class="method">GET</span><code>/events/digest</code></li><li><span class="method">GET</span><code>/events/tuning</code></li><li><span class="method">POST</span><code>/events/tuning/apply</code></li><li><span class="method">GET</span><code>/events/export</code></li><li><span class="method">POST</span><code>/events/mark-all-read</code></li><li><span class="method">PATCH</span><code>/events/{event_id}</code></li><li><span class="method">GET</span><code>/events/{event_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/events.py">events</a></div></details>
+<details><summary>alert rules <span>4 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/alert-rules</code></li><li><span class="method">GET</span><code>/alert-rules</code></li><li><span class="method">PATCH</span><code>/alert-rules/{rule_id}</code></li><li><span class="method">DELETE</span><code>/alert-rules/{rule_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/alert_rules.py">alert rules</a></div></details>
+<details><summary>alerts <span>3 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/alerts</code></li><li><span class="method">POST</span><code>/alerts/mark-all-read</code></li><li><span class="method">PATCH</span><code>/alerts/{alert_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/alerts.py">alerts</a></div></details>
+<details><summary>notify <span>12 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/notify/me</code></li><li><span class="method">PUT</span><code>/notify/me/prefs</code></li><li><span class="method">POST</span><code>/notify/push/subscribe</code></li><li><span class="method">POST</span><code>/notify/push/unsubscribe</code></li><li><span class="method">POST</span><code>/notify/push/renew</code></li><li><span class="method">POST</span><code>/notify/receipt</code></li><li><span class="method">POST</span><code>/notify/test</code></li><li><span class="method">GET</span><code>/notify/deliveries</code></li><li><span class="method">POST</span><code>/notify/seen/{event_id}</code></li><li><span class="method">GET</span><code>/notify/org</code></li><li><span class="method">PUT</span><code>/notify/org</code></li><li><span class="method">GET</span><code>/notify/log</code></li></ul><div class="sources"><a href="../fleet-management/routers/notify.py">notify</a></div></details>
+<details><summary>devices <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/devices/register</code></li><li><span class="method">POST</span><code>/devices/unregister</code></li><li><span class="method">GET</span><code>/devices/mine</code></li><li><span class="method">POST</span><code>/devices/test</code></li><li><span class="method">GET</span><code>/devices/status</code></li></ul><div class="sources"><a href="../fleet-management/routers/devices.py">devices</a></div></details>
+<details><summary>report schedules <span>5 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/report-schedules</code></li><li><span class="method">GET</span><code>/report-schedules/deliveries</code></li><li><span class="method">POST</span><code>/report-schedules/{schedule_id}/send-now</code></li><li><span class="method">POST</span><code>/report-schedules</code></li><li><span class="method">DELETE</span><code>/report-schedules/{schedule_id}</code></li></ul><div class="sources"><a href="../fleet-management/routers/report_schedules.py">report schedules</a></div></details>
+<details><summary>reports <span>2 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/reports</code></li><li><span class="method">GET</span><code>/reports/pdf</code></li></ul><div class="sources"><a href="../fleet-management/routers/reports.py">reports</a></div></details>
+<details><summary>app updates <span>11 routes</span></summary><ul class="endpoints"><li><span class="method">POST</span><code>/admin/app-releases/upload-urls</code></li><li><span class="method">POST</span><code>/admin/app-releases/inspect</code></li><li><span class="method">POST</span><code>/admin/app-releases</code></li><li><span class="method">DELETE</span><code>/admin/app-releases/uploads/{upload_id}</code></li><li><span class="method">PATCH</span><code>/admin/app-releases/{release_id}</code></li><li><span class="method">DELETE</span><code>/admin/app-releases/{release_id}</code></li><li><span class="method">GET</span><code>/admin/app-releases</code></li><li><span class="method">GET</span><code>/app/update</code></li><li><span class="method">POST</span><code>/app/update-events</code></li><li><span class="method">POST</span><code>/drivers/me/readiness</code></li><li><span class="method">GET</span><code>/drivers/{driver_id}/readiness</code></li></ul><div class="sources"><a href="../fleet-management/routers/app_updates.py">app updates</a></div></details>
+<details><summary>scoring <span>11 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/scoring/overview</code></li><li><span class="method">GET</span><code>/scoring/subjects/{kind}/{subject_id}</code></li><li><span class="method">GET</span><code>/scoring/trips/{trip_id}</code></li><li><span class="method">POST</span><code>/scoring/exclusions</code></li><li><span class="method">POST</span><code>/scoring/exclusions/{exclusion_id}/restore</code></li><li><span class="method">GET</span><code>/scoring/report</code></li><li><span class="method">GET</span><code>/scoring/highlight</code></li><li><span class="method">GET</span><code>/scoring/settings</code></li><li><span class="method">PUT</span><code>/scoring/settings</code></li><li><span class="method">POST</span><code>/scoring/recompute</code></li><li><span class="method">GET</span><code>/scoring/me</code></li></ul><div class="sources"><a href="../fleet-management/routers/scoring.py">scoring</a></div></details>
+<details><summary>finance <span>1 routes</span></summary><ul class="endpoints"><li><span class="method">GET</span><code>/finance</code></li></ul><div class="sources"><a href="../fleet-management/routers/finance.py">finance</a></div></details></section></main>
+<footer>The system map follows this repository. Flutter app behavior comes from the contracts and reports for the separate RouteMind-app repository.</footer>
+</div>
+</body>
+</html>
