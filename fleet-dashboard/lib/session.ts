@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtimeEnv";
 // Session tokens + silent renewal for the dashboard: org users ("manager") and
 // the super-admin panel ("admin") share this one implementation.
 //
@@ -17,7 +18,7 @@ export type SessionKind = "manager" | "admin";
 export type RefreshOutcome = "refreshed" | "adopted" | "transient" | "dead" | "forbidden" | "none";
 export type SessionState = "ok" | "reauth" | "forbidden" | "signedOut";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+export const API_URL = runtimeEnv("NEXT_PUBLIC_API_URL") ?? "http://127.0.0.1:8000";
 
 export const SESSION_KEYS: Record<SessionKind, { token: string; refresh: string }> = {
   manager: { token: "fleet_manager_token", refresh: "fleet_manager_refresh" },

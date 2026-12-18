@@ -1,0 +1,90 @@
+name: Deploy staging to AWS
+
+# Called by both image workflows after they publish the `staging` tag (and
+# runnable by hand: Actions -> Deploy staging to AWS -> Run workflow on `staging`).
+# No AWS keys are stored in GitHub: the job signs in with OIDC as the role
+# Terraform created, which may only upload the deploy bundle and run deploy.sh on
+# this one instance through SSM. No SSH, no open port.
+#
+# Repository variables (values: `terraform output github_actions_variables`):
+#   AWS_REGION, AWS_DEPLOY_ROLE_ARN, DEPLOY_BUCKET, DEPLOY_INSTANCE_ID, DEPLOY_SSM_PREFIX
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC sign-in to AWS
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    # Backend and frontend may both finish at once: deploy one at a time.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    # No `environment:` here: it would change the OIDC subject the AWS role trusts
+    # (repo:...:ref:refs/heads/staging).
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      BUCKET: ${{ vars.DEPLOY_BUCKET }}
+      INSTANCE_ID: ${{ vars.DEPLOY_INSTANCE_ID }}
+      SSM_PREFIX: ${{ vars.DEPLOY_SSM_PREFIX }}
+      IMAGE_TAG: staging
+
+    steps:
+      - name: Check out the deployed commit
+        uses: actions/checkout@v5
+
+      - name: Sign in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Upload the deploy bundle
+        run: |
+          aws s3 sync deploy/ "s3://$BUCKET/staging/bundle/" --delete --exclude ".env*"
+
+      - name: Run deploy.sh on the host through SSM
+        id: send
+        run: |
+          jq -n --arg b "$BUCKET" --arg r "$AWS_REGION" --arg p "$SSM_PREFIX" --arg t "$IMAGE_TAG" '{
+            commands: [
+              "set -euo pipefail",
+              "aws s3 sync s3://\($b)/staging/bundle/ /opt/routemind/ --region \($r) --delete --exclude \".env\"",
+              "chmod +x /opt/routemind/deploy.sh",
+              "/opt/routemind/deploy.sh \($p) \($t)"
+            ],
+            executionTimeout: ["1200"]
+          }' > params.json
+          id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${GITHUB_SHA::12}" \
+            --parameters file://params.json \
+            --query Command.CommandId --output text)
+          echo "command_id=$id" >> "$GITHUB_OUTPUT"
+          echo "SSM command $id"
+
+      - name: Wait for the deploy to finish
+        env:
+          COMMAND_ID: ${{ steps.send.outputs.command_id }}
+        run: |
+          for _ in $(seq 1 120); do
+            status=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+                       --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in
+              Success|Failed|Cancelled|TimedOut|Cancelling) break ;;
+            esac
+            sleep 10
+          done
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          echo "----- stderr -----"
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --query StandardErrorContent --output text
+          echo "Deploy status: $status"
+          test "$status" = Success

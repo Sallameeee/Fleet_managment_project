@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { IBM_Plex_Sans, IBM_Plex_Sans_Arabic } from "next/font/google";
 import "./globals.css";
 import "../styles/v3.css";
@@ -47,6 +48,9 @@ export default function RootLayout({
     // attributes/class (one level deep), never its children.
     <html lang="en" className={`${plex.variable} ${latin.variable}`} suppressHydrationWarning>
       <head>
+        {/* Container start-up settings (API address, map keys, feature flags):
+            written by write-env.mjs, loaded before any app code. See lib/runtimeEnv.ts. */}
+        <Script src="/env.js" strategy="beforeInteractive" />
         {/* Apply the saved language + theme before paint, so there is no flash of
             the wrong direction/theme and the attributes are correct pre-hydration. */}
         <script

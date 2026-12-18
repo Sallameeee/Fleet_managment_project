@@ -1,0 +1,51 @@
+#!/bin/bash
+# First boot of the RouteMind app host (Amazon Linux 2023). Rendered by Terraform.
+# Changing this file REPLACES the instance (user_data_replace_on_change).
+set -euo pipefail
+
+dnf install -y docker amazon-cloudwatch-agent
+
+# Container logs go to CloudWatch Logs (docker logs still works locally).
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "log-driver": "awslogs",
+  "log-opts": {
+    "awslogs-region": "${region}",
+    "awslogs-group": "${log_group}",
+    "tag": "{{.Name}}"
+  }
+}
+JSON
+systemctl enable --now docker
+usermod -aG docker ec2-user
+
+# Docker Compose v2 plugin, checksum-verified.
+COMPOSE_VERSION="${compose_version}"
+mkdir -p /usr/local/lib/docker/cli-plugins
+cd /usr/local/lib/docker/cli-plugins
+curl -fsSLo docker-compose "https://github.com/docker/compose/releases/download/$${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+curl -fsSLo /tmp/compose.sha256 "https://github.com/docker/compose/releases/download/$${COMPOSE_VERSION}/docker-compose-linux-x86_64.sha256"
+echo "$(cut -d' ' -f1 /tmp/compose.sha256)  docker-compose" | sha256sum -c -
+chmod 755 docker-compose
+
+# Memory and disk metrics for the alarms (CPU and status checks are built in).
+cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'JSON'
+{
+  "metrics": {
+    "namespace": "CWAgent",
+    "append_dimensions": { "InstanceId": "$${aws:InstanceId}" },
+    "aggregation_dimensions": [["InstanceId"]],
+    "metrics_collected": {
+      "mem":  { "measurement": ["mem_used_percent"] },
+      "disk": { "measurement": ["used_percent"], "resources": ["/"] }
+    }
+  }
+}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+
+# Where deploy.sh and the compose files land on each deploy.
+mkdir -p /opt/routemind
+chown ec2-user:ec2-user /opt/routemind

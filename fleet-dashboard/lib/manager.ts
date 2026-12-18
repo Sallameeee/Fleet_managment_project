@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtimeEnv";
 // Manager (org-user) API client.
 //
 // Kept SEPARATE from the super-admin client (lib/api.ts): its own token key, so
@@ -204,7 +205,7 @@ export function canAccess(
  * the "link" opened raw JSON instead of a map. */
 export function trackingUrl(shareToken: string): string {
   const origin =
-    process.env.NEXT_PUBLIC_DASHBOARD_URL ??
+    runtimeEnv("NEXT_PUBLIC_DASHBOARD_URL") ??
     (typeof window !== "undefined" ? window.location.origin : "");
   return `${origin}/track/${shareToken}`;
 }

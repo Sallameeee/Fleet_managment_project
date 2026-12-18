@@ -24,10 +24,11 @@ import { useT } from "@/lib/i18n";
 import MapView, { type MapboxMap } from "@/components/MapView";
 import Button from "@/components/Button";
 import { Ic } from "@/components/ui";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 /** Feature flags (ON unless set to "0"). */
-const WAYPOINTS_ON = process.env.NEXT_PUBLIC_ROUTE_WAYPOINTS !== "0";
-const AUTOFILL_ON = process.env.NEXT_PUBLIC_SCHEDULE_AUTOFILL !== "0";
+const WAYPOINTS_ON = runtimeEnv("NEXT_PUBLIC_ROUTE_WAYPOINTS") !== "0";
+const AUTOFILL_ON = runtimeEnv("NEXT_PUBLIC_SCHEDULE_AUTOFILL") !== "0";
 
 /**
  * One point of the route, in order.

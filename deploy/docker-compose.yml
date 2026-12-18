@@ -1,0 +1,80 @@
+# RouteMind: one host, four containers. The SAME file runs our cloud (staging,
+# production) and, in milestone 3, on-prem customers. Only .env changes.
+#
+#   docker compose pull && docker compose up -d       start / update
+#   docker compose --profile migrate run --rm migrate apply database migrations
+#
+# Browser -> caddy :80/:443 -> "/"     -> dashboard:3000
+#                           -> "/api/*" -> api:8080  (prefix stripped)
+name: routemind
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  caddy:
+    <<: *restart
+    image: caddy:2.10-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # A domain (fleet.example.com) gets HTTPS automatically. Unset: plain HTTP on :80.
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      dashboard:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+  dashboard:
+    <<: *restart
+    image: ${DASHBOARD_IMAGE:?set DASHBOARD_IMAGE in .env}:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    # Only browser-safe settings: write-env.mjs copies NEXT_PUBLIC_* into env.js.
+    environment:
+      NEXT_PUBLIC_API_URL: /api
+      NEXT_PUBLIC_DASHBOARD_URL: ${NEXT_PUBLIC_DASHBOARD_URL:-}
+      NEXT_PUBLIC_MAPBOX_TOKEN: ${NEXT_PUBLIC_MAPBOX_TOKEN:-}
+      NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
+      NEXT_PUBLIC_DEMO: ${NEXT_PUBLIC_DEMO:-}
+      NEXT_PUBLIC_DESIGN: ${NEXT_PUBLIC_DESIGN:-}
+      NEXT_PUBLIC_DESIGN_RETURN: ${NEXT_PUBLIC_DESIGN_RETURN:-}
+      NEXT_PUBLIC_ALERTS_V2: ${NEXT_PUBLIC_ALERTS_V2:-}
+      NEXT_PUBLIC_RIDER_SETTINGS: ${NEXT_PUBLIC_RIDER_SETTINGS:-}
+      NEXT_PUBLIC_ROAD_SPEED_LIMITS: ${NEXT_PUBLIC_ROAD_SPEED_LIMITS:-}
+      NEXT_PUBLIC_ROUTE_WAYPOINTS: ${NEXT_PUBLIC_ROUTE_WAYPOINTS:-}
+      NEXT_PUBLIC_SCHEDULE_AUTOFILL: ${NEXT_PUBLIC_SCHEDULE_AUTOFILL:-}
+      NEXT_PUBLIC_TRIPS: ${NEXT_PUBLIC_TRIPS:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  api:
+    <<: *restart
+    image: ${API_IMAGE:?set API_IMAGE in .env}:${IMAGE_TAG}
+    env_file: .env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # One-shot job, not a service: started by deploy.sh before the new API.
+  migrate:
+    image: ${API_IMAGE}:${IMAGE_TAG}
+    env_file: .env
+    command: ["python", "migrate.py"]
+    restart: "no"
+    profiles: ["migrate"]
+
+volumes:
+  caddy_data:     # TLS certificates: keep across restarts
+  caddy_config:

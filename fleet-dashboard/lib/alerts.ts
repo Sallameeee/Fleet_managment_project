@@ -4,9 +4,10 @@
 // the outcome (handled / false alarm / test) and the trip-end summary added.
 
 import { managerFetch, type AlertEvent, type Severity } from "@/lib/manager";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 /** Feature flag (default ON): NEXT_PUBLIC_ALERTS_V2=0 brings the old list back. */
-export const ALERTS_V2 = process.env.NEXT_PUBLIC_ALERTS_V2 !== "0";
+export const ALERTS_V2 = runtimeEnv("NEXT_PUBLIC_ALERTS_V2") !== "0";
 
 export type Resolution = "handled" | "false_alarm" | "test";
 

@@ -9,3 +9,4 @@ python-bidi      # right-to-left order in PDF reports
 openpyxl
 PyJWT
 tzdata          # IANA zone db so Africa/Cairo (DST) resolves on every host
+psycopg[binary]  # migrate.py: applies migrations/ over DATABASE_URL

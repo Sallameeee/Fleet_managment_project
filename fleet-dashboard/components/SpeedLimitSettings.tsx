@@ -5,9 +5,10 @@ import { getSpeedSettings, patchSpeedSettings, type SpeedPolicy, type SpeedSetti
 import { useT } from "@/lib/i18n";
 import { localizeDigits } from "@/lib/time";
 import { useToast } from "@/lib/toast";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 /** Road speed limits (alerts Task 4) — feature flag, ON by default. */
-export const ROAD_SPEED_LIMITS_UI = process.env.NEXT_PUBLIC_ROAD_SPEED_LIMITS !== "0";
+export const ROAD_SPEED_LIMITS_UI = runtimeEnv("NEXT_PUBLIC_ROAD_SPEED_LIMITS") !== "0";
 
 /**
  * Edit Logs card: road limits on/off, the driver display, the slow-down

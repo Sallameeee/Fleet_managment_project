@@ -1,0 +1,25 @@
+# SITE_ADDRESS comes from .env: a domain gets a free HTTPS certificate
+# automatically (ports 80 + 443 must be reachable); ":80" serves plain HTTP.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# The API keeps its own paths: /api/auth/login -> api:8080/auth/login.
+	handle_path /api/* {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		reverse_proxy dashboard:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

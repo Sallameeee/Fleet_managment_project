@@ -15,7 +15,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . ./
 
-# Cloud Run sets PORT at runtime (normally 8080). No credentials are copied into
-# this image; provide SUPABASE_* through Cloud Run environment variables/secrets.
-EXPOSE 8080 
+# PORT defaults to 8080. No credentials are copied into this image: provide
+# SUPABASE_* (and DATABASE_URL for migrate.py) as environment variables.
+ARG APP_VERSION=dev
+ARG GIT_SHA=
+ENV APP_VERSION=$APP_VERSION \
+    GIT_SHA=$GIT_SHA
+LABEL org.opencontainers.image.version=$APP_VERSION
+
+# Run as an unprivileged user, not root.
+RUN useradd --system --uid 10001 --no-create-home app
+USER app
+
+EXPOSE 8080
 CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port \"${PORT:-8080}\""]

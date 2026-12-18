@@ -26,11 +26,23 @@ variable "ami_id" {
 }
 
 variable "key_name" {
-  type     = string
-  nullable = false
+  description = "Existing EC2 key pair for SSH, or null when the host is reached only through SSM."
+  type        = string
+  default     = null
+}
 
-  validation {
-    condition     = trimspace(var.key_name) != ""
-    error_message = "Supply the name of an existing EC2 key pair."
-  }
+variable "instance_profile_name" {
+  description = "IAM instance profile: SSM, Parameter Store, CloudWatch and the deploy bundle bucket."
+  type        = string
+}
+
+variable "volume_size" {
+  description = "Root disk size in GB (images, logs, Caddy certificates)."
+  type        = number
+  default     = 40
+}
+
+variable "user_data" {
+  description = "Rendered cloud-init script."
+  type        = string
 }

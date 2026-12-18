@@ -128,8 +128,10 @@ def health_check():
     return {
         "status": "ok",
         "service": "routemind-fleet",
-        # Which commit is live (Railway injects it); None when run locally.
-        "commit": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or "")[:12] or None,
+        # Which build is live: APP_VERSION / GIT_SHA are baked into the image by CI
+        # (Railway's own variable still works there). None when run locally.
+        "version": os.getenv("APP_VERSION") or None,
+        "commit": (os.getenv("GIT_SHA") or os.getenv("RAILWAY_GIT_COMMIT_SHA") or "")[:12] or None,
         # Proves the background lifecycle sweeper is alive in this process.
         "sweeper": trip_lifecycle.sweeper_status(),
     }

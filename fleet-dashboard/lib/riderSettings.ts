@@ -2,9 +2,10 @@
 // organisation lets its riders see and receive. Backend: /rider/admin/settings.
 
 import { managerFetch } from "@/lib/manager";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 /** Feature flag (default ON): NEXT_PUBLIC_RIDER_SETTINGS=0 hides the tab. */
-export const RIDER_SETTINGS_ON = process.env.NEXT_PUBLIC_RIDER_SETTINGS !== "0";
+export const RIDER_SETTINGS_ON = runtimeEnv("NEXT_PUBLIC_RIDER_SETTINGS") !== "0";
 
 export type RiderVisibility = "own" | "nearby" | "all";
 export type RiderLang = "auto" | "ar" | "en";

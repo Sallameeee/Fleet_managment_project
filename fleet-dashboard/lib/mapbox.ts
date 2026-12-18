@@ -1,5 +1,6 @@
+import { runtimeEnv } from "@/lib/runtimeEnv";
 // Mapbox helpers. The public token is read ONLY from the env var — never hardcoded.
-export const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
+export const MAPBOX_TOKEN = runtimeEnv("NEXT_PUBLIC_MAPBOX_TOKEN") ?? "";
 export const hasMapboxToken = (): boolean => MAPBOX_TOKEN.length > 0;
 
 // Default map center: Cairo / Giza. Mapbox uses [lng, lat] order.

@@ -1,3 +1,4 @@
+import { runtimeEnv } from "@/lib/runtimeEnv";
 // Google Places — used ONLY for place SEARCH (autocomplete + details).
 // Map rendering + the road-following line stay on Mapbox. Key read from env,
 // never hardcoded.
@@ -15,7 +16,7 @@
 // "load-failed" (script/network), "request-denied" (API not enabled), "unknown".
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export const GOOGLE_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
+export const GOOGLE_KEY = runtimeEnv("NEXT_PUBLIC_GOOGLE_MAPS_API_KEY") ?? "";
 export const hasGoogleKey = (): boolean => GOOGLE_KEY.length > 0;
 
 export type GoogleErrorCode =

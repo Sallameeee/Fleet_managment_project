@@ -3,6 +3,7 @@
 
 import { DEMO_ON } from "@/lib/demo";
 import { canAccess, type ManagerProfile } from "@/lib/manager";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 // Each nav item: href, translation key, required permission(s), and — for
 // TOGGLEABLE features — a `feature` key (or `features`: any one of them).
@@ -15,7 +16,7 @@ import { canAccess, type ManagerProfile } from "@/lib/manager";
 // working by redirect: Overview → the first page here, History → Trips,
 // Logs → Alerts; the trip decision log lives inside each trip (Logs tab).
 export type NavDef = { href: string; key: string; perm?: string; anyPerm?: string[]; group: string; schoolOnly?: boolean; demoOnly?: boolean; feature?: string; features?: string[] };
-export const TRIPS_ON = process.env.NEXT_PUBLIC_TRIPS !== "0";
+export const TRIPS_ON = runtimeEnv("NEXT_PUBLIC_TRIPS") !== "0";
 
 export const MANAGER_NAV: NavDef[] = [
   // Today's operations — Today is the managers' landing page.

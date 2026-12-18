@@ -18,8 +18,9 @@ import { useT } from "@/lib/i18n";
 import { OrgLogoBadge } from "@/components/LogoUploader";
 import { DEFAULT_ROUTE_COLOR } from "@/lib/mapbox";
 import { TZ } from "@/lib/time";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+const API_URL = runtimeEnv("NEXT_PUBLIC_API_URL") ?? "http://127.0.0.1:8000";
 const POLL_MS = 10_000;
 
 type Brand = { org_name?: string | null; org_logo_url?: string | null };

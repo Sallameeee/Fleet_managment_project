@@ -2,9 +2,7 @@ name               = "fleet-management"
 aws_region         = "eu-north-1"
 vpc_cidr           = "10.42.0.0/16"
 public_subnet_cidr = "10.42.1.0/24"
-instance_type      = "t3.small"
-backend_port       = 8080
-dashboard_port     = 3000
+instance_type      = "t3.medium"
 key_name           = "test"
 ami_id             = "ami-05b026c6eac63e77b"
 
@@ -16,3 +14,7 @@ ssh_cidrs = ["197.45.244.16/32"]
 #   subnet_id         = "subnet-..."
 #   security_group_id = "sg-..."
 # }
+
+environment       = "staging"
+github_repository = "Sallameeee/Fleet_managment_project"
+deploy_branches   = ["staging"]

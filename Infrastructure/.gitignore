@@ -6,3 +6,7 @@ crash.log
 crash.*.log
 *.auto.tfvars
 *.auto.tfvars.json
+
+# Real values stay local: commit only the .example files.
+terraform.tfvars
+backend.hcl

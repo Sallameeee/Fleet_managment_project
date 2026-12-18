@@ -2,9 +2,11 @@ name: Build, test, and publish backend image
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
+    tags: ["v*.*.*"]
     paths:
       - "fleet-management/**"
+      - ".github/workflows/backend-container.yml"
   pull_request:
   workflow_dispatch:
 
@@ -22,9 +24,38 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v5
 
+      - name: Decide the version and the tags to publish
+        id: ver
+        # main -> latest, staging -> staging, a v1.2.3 git tag -> 1.2.3; always sha-<commit>.
+        run: |
+          short="${GITHUB_SHA::12}"
+          case "$GITHUB_REF" in
+            refs/tags/v*)          version="${GITHUB_REF_NAME#v}"; tags="$version" ;;
+            refs/heads/main)       version="main-$short";          tags="latest" ;;
+            refs/heads/staging)    version="staging-$short";       tags="staging" ;;
+            *)                     version="ci-$short";            tags="" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags sha-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "Version $version, tags: $tags sha-$GITHUB_SHA"
+
       - name: Build the container image
         working-directory: fleet-management
-        run: docker build --tag "$LOCAL_IMAGE" .
+        run: |
+          docker build --tag "$LOCAL_IMAGE" \
+            --build-arg APP_VERSION="${{ steps.ver.outputs.version }}" \
+            --build-arg GIT_SHA="$GITHUB_SHA" .
+
+      - name: Scan the image for critical vulnerabilities
+        # Fails the build on a CRITICAL issue that has a fix available.
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
 
       - name: Check Python source syntax in the image
         run: docker run --rm "$LOCAL_IMAGE" python -m compileall -q .
@@ -95,16 +126,27 @@ jobs:
         run: docker rm --force fleet-management-test || true
 
       - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/tags/v'))
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Tag and push verified image
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          TAGS: ${{ steps.ver.outputs.tags }}
         run: |
-          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_IMAGE:latest"
-          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_IMAGE:sha-$GITHUB_SHA"
-          docker push "$DOCKERHUB_IMAGE:latest"
-          docker push "$DOCKERHUB_IMAGE:sha-$GITHUB_SHA"
+          for tag in $TAGS; do
+            docker tag "$LOCAL_IMAGE" "$DOCKERHUB_IMAGE:$tag"
+            docker push "$DOCKERHUB_IMAGE:$tag"
+          done
+
+  deploy-staging:
+    # The verified image is on Docker Hub as :staging; roll it out.
+    needs: build-test-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-staging.yml

@@ -3,9 +3,10 @@
 
 import { apiFetch } from "@/lib/api";
 import { managerFetch } from "@/lib/manager";
+import { runtimeEnv } from "@/lib/runtimeEnv";
 
 /** Feature flag (default ON): NEXT_PUBLIC_DEMO=0 hides the demo pages and badge. */
-export const DEMO_ON = process.env.NEXT_PUBLIC_DEMO !== "0";
+export const DEMO_ON = runtimeEnv("NEXT_PUBLIC_DEMO") !== "0";
 
 export type DemoCaller = "manager" | "admin";
 
