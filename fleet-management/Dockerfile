@@ -23,6 +23,10 @@ ENV APP_VERSION=$APP_VERSION \
     GIT_SHA=$GIT_SHA
 LABEL org.opencontainers.image.version=$APP_VERSION
 
+# Compile every module now, as root: a syntax error fails the build, and the
+# unprivileged user below never needs to write __pycache__ into /app.
+RUN python -m compileall -q .
+
 # Run as an unprivileged user, not root.
 RUN useradd --system --uid 10001 --no-create-home app
 USER app

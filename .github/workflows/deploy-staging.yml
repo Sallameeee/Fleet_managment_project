@@ -35,20 +35,41 @@ jobs:
       IMAGE_TAG: staging
 
     steps:
+      - name: Is AWS set up for staging?
+        id: ready
+        # Until `terraform apply` has run and its outputs are saved as repository
+        # variables, skip the deploy (the images are still published) instead of failing.
+        run: |
+          missing=""
+          for v in AWS_REGION BUCKET INSTANCE_ID SSM_PREFIX; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          [ -n "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ] || missing="$missing AWS_DEPLOY_ROLE_ARN"
+          if [ -n "$missing" ]; then
+            echo "::notice title=Staging deploy skipped::Repository variables not set:$missing. Run terraform apply and copy 'terraform output github_actions_variables' (deploy/README.md, step 4)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out the deployed commit
+        if: steps.ready.outputs.ok == 'true'
         uses: actions/checkout@v5
 
       - name: Sign in to AWS (OIDC, no stored keys)
-        uses: aws-actions/configure-aws-credentials@v4
+        if: steps.ready.outputs.ok == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Upload the deploy bundle
+        if: steps.ready.outputs.ok == 'true'
         run: |
           aws s3 sync deploy/ "s3://$BUCKET/staging/bundle/" --delete --exclude ".env*"
 
       - name: Run deploy.sh on the host through SSM
+        if: steps.ready.outputs.ok == 'true'
         id: send
         run: |
           jq -n --arg b "$BUCKET" --arg r "$AWS_REGION" --arg p "$SSM_PREFIX" --arg t "$IMAGE_TAG" '{
@@ -70,6 +91,7 @@ jobs:
           echo "SSM command $id"
 
       - name: Wait for the deploy to finish
+        if: steps.ready.outputs.ok == 'true'
         env:
           COMMAND_ID: ${{ steps.send.outputs.command_id }}
         run: |
