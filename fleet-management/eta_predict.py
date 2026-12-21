@@ -159,7 +159,7 @@ def predict(ctx: dict, model: Optional[dict], mapbox: Optional[dict], route_acc:
             when = now + timedelta(seconds=tot["live"])
             # dwell at stop j-1 (the first stop's wait follows the schedule: not added)
             dw, dw_hist = 0.0, False
-            if j - 1 > 0:
+            if j - 1 > 0 and not stops[j - 1].get("skip_dwell"):  # skip_dwell: nobody to pick up there today
                 st = el.lookup(model, "dwell", stops[j - 1]["id"], stops[j - 1]["id"], when)
                 planned = stops[j - 1].get("dwell_s")
                 dw, dw_hist = (st["median"], True) if st else ((float(planned) if planned else DEFAULT_DWELL_S), False)

@@ -1297,6 +1297,10 @@ export interface ManagerPassenger {
   grade?: string | null;
   class_name?: string | null;
   drop_off_stop?: string | null; // stop name on the assigned route
+  // School: the trip home on another bus (riders app part 2; empty = same route both ways)
+  return_route_id?: string | null;
+  return_route_name?: string | null;
+  return_stop?: string | null;
 }
 
 export interface CreatePassengerInput {
@@ -1311,6 +1315,8 @@ export interface CreatePassengerInput {
   grade?: string;
   class_name?: string;
   drop_off_stop?: string;
+  return_route_id?: string;
+  return_stop?: string;
 }
 
 export interface PassengerCreateResult {
@@ -1368,6 +1374,8 @@ export interface UpdatePassengerInput {
   grade?: string | null;
   class_name?: string | null;
   drop_off_stop?: string | null;
+  return_route_id?: string | null; // null = same bus both ways
+  return_stop?: string | null;
 }
 
 export async function updatePassenger(id: string, input: UpdatePassengerInput): Promise<void> {

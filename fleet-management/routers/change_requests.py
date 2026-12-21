@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 import notifications_logic as notify
 from auth import require_permission, require_role
 from capacity_logic import (
+    current_route_for,
     LOCAL_TZ,
     approved_change_maps,
     base_assigned_map,
@@ -66,20 +67,12 @@ def create_change_request(
     parent_id = current_user["id"]
     require_school_org(org_id)
 
-    # The child must belong to THIS parent, in THIS org.
-    st = (
-        supabase.table("passengers")
-        .select("id, route_id, name")
-        .eq("id", body.student_id)
-        .eq("org_id", org_id)
-        .eq("parent_id", parent_id)
-        .limit(1)
-        .execute()
-        .data
-    )
-    if not st:
+    # The child must belong to THIS parent, in THIS org — or be shared with
+    # this account by the parent with permission to ask for bus changes.
+    import rider_family
+    student = rider_family.child_for(current_user, body.student_id)
+    if not student or not (student.get("permissions") or {}).get("requests"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="That child is not linked to your account.")
-    student = st[0]
 
     rr = supabase.table("routes").select("id").eq("id", body.requested_route_id).eq("org_id", org_id).limit(1).execute().data
     if not rr:
@@ -105,7 +98,8 @@ def create_change_request(
         "org_id": org_id,
         "student_id": body.student_id,
         "parent_id": parent_id,
-        "current_route_id": student.get("route_id"),
+        # The trip it replaces: the trip home when the requested bus runs in that session.
+        "current_route_id": current_route_for(org_id, student, body.requested_route_id),
         "requested_route_id": body.requested_route_id,
         "requested_stop": (body.requested_stop or "").strip() or None,
         "request_date": body.request_date.isoformat(),

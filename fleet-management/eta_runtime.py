@@ -108,8 +108,20 @@ def _live_row(trip_id: str) -> dict:
         return {}
 
 
-def _with_dwell(stops: list) -> list:
-    return [{**s, "dwell_s": s.get("dwell_s") or ((s.get("dwell_minutes") or 0) * 60) or None} for s in stops]
+def _with_dwell(stops: list, skip: Optional[set] = None) -> list:
+    """Planned wait per stop. A stop in `skip` (every rider expected there
+    today said they won't ride) gets none: the bus has no one to wait for."""
+    skip = skip or set()
+    return [{**s, "dwell_s": 0 if s.get("id") in skip else (s.get("dwell_s") or ((s.get("dwell_minutes") or 0) * 60) or None),
+             "skip_dwell": s.get("id") in skip} for s in stops]
+
+
+def _skip(trip: dict, stops: list) -> set:
+    try:
+        import rider_absence
+        return rider_absence.skip_stops(trip, stops)
+    except Exception:
+        return set()
 
 
 def on_progress(trip: dict, state: dict, stops: list, route: Optional[dict], cfg: dict, decisions: list) -> Optional[dict]:
@@ -128,7 +140,7 @@ def on_progress(trip: dict, state: dict, stops: list, route: Optional[dict], cfg
     last = row.get("computed_at")
     if last and not arrivals and not moved_stop and (now - el._parse(last)).total_seconds() < THROTTLE_S:
         return row.get("payload")
-    stops_d = _with_dwell(stops)
+    stops_d = _with_dwell(stops, _skip(trip, stops))
     ctx = ep.context_from_state(state, stops_d, route, now)
     lf = state.get("last_fix") or {}
     fix_age = (now - el._parse(lf["t"])).total_seconds() if lf.get("t") else None

@@ -35,6 +35,11 @@ DEFAULTS = {
         "default_lang": "auto",
         "student_choice": "none",         # routes and stops stay with the school
         "notify": {k: True for k in NOTIFY_KINDS},
+        "absences": True,                 # parents may say "won't ride"
+        "absence_days_ahead": 30,
+        "absence_late": True,             # accepted after the bus left, until it reaches the stop (supervisor alerted)
+        "sharing": True,                  # a parent may share a child with a second parent or guardian
+        "sharing_max": 3,                 # guardians per child, besides the parent
     },
     UNIVERSITY: {
         "visibility": "all",
@@ -45,9 +50,17 @@ DEFAULTS = {
         "default_lang": "auto",
         "student_choice": "stop",
         "notify": {**{k: True for k in NOTIFY_KINDS}, "attendance": False},
+        "absences": True,
+        "absence_days_ahead": 30,
+        "absence_late": True,
+        "sharing": False,                 # University: a student's own account, never shared
+        "sharing_max": 0,
     },
 }
-_BOOL_KEYS = ("show_other_stops", "show_supervisor_phone", "show_driver_name", "show_driver_phone")
+_BOOL_KEYS = ("show_other_stops", "show_supervisor_phone", "show_driver_name", "show_driver_phone", "absences", "absence_late",
+              "sharing")
+ABSENCE_DAYS = (7, 14, 30, 60)
+SHARING_MAX = (1, 2, 3, 4, 5)
 
 
 def module_of(value: Optional[str]) -> str:
@@ -74,11 +87,16 @@ def settings_for(saved: Optional[dict], module: str) -> dict:
     for k in NOTIFY_KINDS:
         if isinstance(n.get(k), bool):
             out["notify"][k] = n[k]
+    if s.get("absence_days_ahead") in ABSENCE_DAYS:
+        out["absence_days_ahead"] = s["absence_days_ahead"]
+    if s.get("sharing_max") in SHARING_MAX:
+        out["sharing_max"] = s["sharing_max"]
     if module == SCHOOL:
         out["student_choice"] = "none"
     else:
         out["show_supervisor_phone"] = False
         out["notify"]["attendance"] = False
+        out["sharing"], out["sharing_max"] = False, 0
     return out
 
 
@@ -104,9 +122,17 @@ def validate_settings(body: dict, module: str) -> dict:
         if k in b:
             if not isinstance(b[k], bool):
                 raise ValueError(f"'{k}' must be true or false.")
-            if k == "show_supervisor_phone" and module != SCHOOL:
+            if k in ("show_supervisor_phone", "sharing") and module != SCHOOL:
                 continue
             out[k] = b[k]
+    if "absence_days_ahead" in b:
+        if b["absence_days_ahead"] not in ABSENCE_DAYS:
+            raise ValueError("'absence_days_ahead' must be one of: 7, 14, 30, 60.")
+        out["absence_days_ahead"] = b["absence_days_ahead"]
+    if "sharing_max" in b and module == SCHOOL:
+        if b["sharing_max"] not in SHARING_MAX:
+            raise ValueError("'sharing_max' must be between 1 and 5.")
+        out["sharing_max"] = b["sharing_max"]
     if "notify" in b:
         if not isinstance(b["notify"], dict):
             raise ValueError("'notify' must be an object.")
@@ -128,7 +154,7 @@ APPROACH_MINUTES = (5, 10, 15)
 APPROACH_STOPS = (1, 2, 3)
 RIDER_KINDS = ("started", "approaching", "arrived", "late", "attendance")  # what a rider may switch off
 PREF_DEFAULTS = {"started": True, "approaching": True, "arrived": True, "late": True, "attendance": True,
-                 "approach_mode": "minutes", "approach_minutes": 10, "approach_stops": 2}
+                 "approach_mode": "minutes", "approach_minutes": 10, "approach_stops": 2, "onboarded": False}
 
 
 def prefs_for(saved: Optional[dict]) -> dict:
@@ -143,6 +169,8 @@ def prefs_for(saved: Optional[dict]) -> dict:
         out["approach_minutes"] = s["approach_minutes"]
     if s.get("approach_stops") in APPROACH_STOPS:
         out["approach_stops"] = s["approach_stops"]
+    if isinstance(s.get("onboarded"), bool):
+        out["onboarded"] = s["onboarded"]
     return out
 
 
@@ -166,6 +194,10 @@ def validate_prefs(body: dict) -> dict:
         if b["approach_stops"] not in APPROACH_STOPS:
             raise ValueError("'approach_stops' must be 1, 2 or 3.")
         out["approach_stops"] = b["approach_stops"]
+    if "onboarded" in b:
+        if not isinstance(b["onboarded"], bool):
+            raise ValueError("'onboarded' must be true or false.")
+        out["onboarded"] = b["onboarded"]
     return out
 
 
@@ -532,6 +564,208 @@ def text(kind: str, module: str, c: dict) -> dict:
         title_en = "A message from the school" if school else "A message from the transport office"
         title_ar = "رسالة من المدرسة" if school else "رسالة من مكتب النقل"
         body_en, body_ar = c.get("message_en") or "", c.get("message_ar") or ""
+    elif kind in ("absence_recorded", "absence_cancelled"):
+        day, today = c.get("date"), c.get("today")
+        d_en, d_ar = day_en(day, today), day_ar(day, today)
+        sess = c.get("session") or ("all" if not school else "both")
+        if kind == "absence_recorded":
+            if school:
+                title_en = f"Noted: {who_en} won't ride {d_en}"
+                title_ar = f"تم تسجيل عدم ركوب {who_ar} {d_ar}"
+            else:
+                title_en, title_ar = f"Noted: you're not riding {d_en}", f"تم تسجيل عدم ركوبك {d_ar}"
+            parts_en = [x for x in (session_en(sess).capitalize() if school else None, reason_en(c.get("reason")).capitalize()) if x]
+            parts_ar = [x for x in (session_ar(sess) if school else None, reason_ar(c.get("reason"))) if x]
+            body_en = " · ".join(parts_en) + ". " + ("The supervisor has been told." if school else "Your driver has been told.")
+            body_ar = " · ".join(parts_ar) + ". " + ("تم إبلاغ المشرف." if school else "تم إبلاغ السائق.")
+            if c.get("late"):
+                body_en += " The bus had already set off, so this was sent as urgent."
+                body_ar += " كانت الحافلة قد انطلقت، فأُرسل الإبلاغ عاجلًا."
+        else:
+            if school:
+                title_en = f"{who_en} will ride {d_en} after all"
+                title_ar = f"تم إلغاء إبلاغ عدم ركوب {who_ar} {d_ar}"
+                body_en = f"{session_en(sess).capitalize()}. The supervisor has been told."
+                body_ar = f"{session_ar(sess)}. تم إبلاغ المشرف."
+            else:
+                title_en, title_ar = f"Noted: you'll ride {d_en} after all", f"تم إلغاء إبلاغ عدم ركوبك {d_ar}"
+                body_en, body_ar = "Your driver has been told.", "تم إبلاغ السائق."
+    elif kind == "guardian_added":
+        g = (c.get("guardian") or "").strip()
+        title_en = (f"{g} can now follow {_poss(who_en)} bus" if g else f"Someone else can now follow {_poss(who_en)} bus")
+        title_ar = (f"تمت إضافة {g} لمتابعة حافلة {who_ar}" if g else f"تمت إضافة حساب لمتابعة حافلة {who_ar}")
+        body_en = "They see the bus live and get the same notifications. You can stop sharing any time in Account, Family and sharing."
+        body_ar = "تظهر الحافلة مباشرة لهذا الحساب مع الإشعارات نفسها. يمكنك إيقاف المشاركة في أي وقت من الحساب، العائلة والمشاركة."
+    elif kind == "guardian_removed":
+        title_en = f"You no longer follow {_poss(who_en)} bus"
+        title_ar = f"انتهت مشاركة متابعة حافلة {who_ar}"
+        body_en = "Sharing was stopped. If this is unexpected, please contact the school."
+        body_ar = "تم إيقاف المشاركة. إذا لم يكن ذلك متوقعًا، يُرجى التواصل مع المدرسة."
     else:
         raise ValueError(f"unknown notification kind: {kind}")
+    return {"title_en": title_en, "title_ar": title_ar, "body_en": body_en, "body_ar": body_ar}
+
+
+# ── part 2: two trips a day, "won't ride", sharing ──────────────────────────
+SESSIONS = ("morning", "afternoon")
+ABSENCE_REASONS = ("sick", "family", "travel", "other")
+GUARDIAN_PERMS = ("absences", "requests")
+GUARDIAN_PERM_DEFAULTS = {"absences": True, "requests": False}
+RELATIONS = ("mother", "father", "guardian", "grandparent", "sibling", "driver", "other")
+INVITE_DAYS = 7
+NOTE_MAX = 200
+
+_DAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_DAYS_AR = ("الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+_MONTHS_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTHS_AR = ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
+
+
+def session_of(v) -> Optional[str]:
+    """A start time ("06:45", "14:30:00", or a LOCAL datetime) -> its session:
+    'morning' before noon, else 'afternoon' — the rule attendance already uses."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return "morning" if v.hour < 12 else "afternoon"
+    try:
+        h = int(str(v).strip().split(":")[0])
+    except (TypeError, ValueError):
+        return None
+    return "morning" if h < 12 else "afternoon"
+
+
+def absence_sessions(module: str, session: Optional[str]) -> list:
+    """What one "won't ride" covers. University: the whole day ('all').
+    School: one trip ('morning' / 'afternoon') or both."""
+    if module_of(module) == UNIVERSITY:
+        return ["all"]
+    return [session] if session in SESSIONS else list(SESSIONS)
+
+
+def covers(absence_session: Optional[str], trip_session: Optional[str]) -> bool:
+    return absence_session == "all" or (absence_session is not None and absence_session == trip_session)
+
+
+def absence_window(module: str, session: str, trip_date, today, *, trip_status: Optional[str] = None,
+                   visited: bool = False, boarded: bool = False, days_ahead: int = 30, late_ok: bool = True) -> tuple:
+    """May a "won't ride" for this trip still be given — or taken back?
+    -> ("open" | "late" | "closed", reason). 'late' = accepted, but the bus is
+    already running: the supervisor is told at once, as urgent.
+      * a past day, or further ahead than the organisation allows: closed
+      * a later day: open
+      * today: closed once the rider is on board, the trip is over, or the bus
+        has passed the stop; School's trip home starts at the school, so it
+        closes when that bus leaves; while the bus runs towards the stop it is
+        'late' (if the organisation accepts late notices); before: open."""
+    if trip_date < today:
+        return "closed", "past"
+    if (trip_date - today).days > days_ahead:
+        return "closed", "too_far"
+    if trip_date > today:
+        return "open", None
+    if boarded:
+        return "closed", "boarded"
+    if trip_status and trip_status != "active":
+        return "closed", "ended"
+    if module_of(module) == SCHOOL and session == "afternoon" and trip_status == "active":
+        return "closed", "left"
+    if visited:
+        return "closed", "passed"
+    if trip_status == "active":
+        return ("late", None) if late_ok else ("closed", "started")
+    return "open", None
+
+
+WINDOW_MESSAGES = {
+    "past": "That day has already passed.",
+    "too_far": "That day is too far ahead.",
+    "boarded": "Already on the bus for this trip.",
+    "ended": "This trip is already over.",
+    "left": "The bus home has already left the school.",
+    "passed": "The bus has already passed the stop.",
+    "started": "The bus has already set off. Please call the supervisor.",
+}
+
+
+def guardian_perms(saved: Optional[dict]) -> dict:
+    out = dict(GUARDIAN_PERM_DEFAULTS)
+    s = saved if isinstance(saved, dict) else {}
+    for k in GUARDIAN_PERMS:
+        if isinstance(s.get(k), bool):
+            out[k] = s[k]
+    return out
+
+
+def day_en(d, today) -> str:
+    if d is None:
+        return ""
+    if today is not None and d == today:
+        return "today"
+    if today is not None and (d - today).days == 1:
+        return "tomorrow"
+    return f"on {_DAYS_EN[d.weekday()]} {d.day} {_MONTHS_EN[d.month - 1]}"
+
+
+def day_ar(d, today) -> str:
+    if d is None:
+        return ""
+    if today is not None and d == today:
+        return "اليوم"
+    if today is not None and (d - today).days == 1:
+        return "غدًا"
+    return f"يوم {_DAYS_AR[d.weekday()]} {ar_num(d.day)} {_MONTHS_AR[d.month - 1]}"
+
+
+def session_en(s: Optional[str]) -> str:
+    return {"morning": "morning trip", "afternoon": "afternoon trip", "both": "both trips"}.get(s or "", "all trips")
+
+
+def session_ar(s: Optional[str]) -> str:
+    return {"morning": "رحلة الذهاب", "afternoon": "رحلة العودة", "both": "رحلتا الذهاب والعودة"}.get(s or "", "كل الرحلات")
+
+
+def reason_en(r: Optional[str]) -> str:
+    return {"sick": "sick", "family": "family reason", "travel": "travelling"}.get(r or "", "other reason")
+
+
+def reason_ar(r: Optional[str]) -> str:
+    return {"sick": "مرض", "family": "ظرف عائلي", "travel": "سفر"}.get(r or "", "سبب آخر")
+
+
+def staff_text(kind: str, module: str, c: dict) -> dict:
+    """What the bus's own app user (supervisor in School, driver in University)
+    is told about a "won't ride". University staff never see a rider's name."""
+    school = module_of(module) == SCHOOL
+    name = (c.get("name") or "").strip()
+    stop = (c.get("stop") or "").strip()
+    late = bool(c.get("late"))
+    by = c.get("by") or "parent"
+    by_en = {"parent": "a parent", "guardian": "a guardian", "student": "the student", "office": "the office"}.get(by, "a parent")
+    by_ar = {"student": "الطالب", "office": "الإدارة"}.get(by, "ولي الأمر")
+    if kind == "absence":
+        if school:
+            title_en = f"Late notice: {name} won't ride" if late else f"{name} won't ride: {session_en(c.get('session'))}"
+            title_ar = f"إبلاغ متأخر: عدم ركوب {name}" if late else f"عدم ركوب {name}: {session_ar(c.get('session'))}"
+            body_en = f"Reported by {by_en}: {reason_en(c.get('reason'))}." + (f" Stop: {stop}." if stop else "")
+            body_ar = f"أبلغ {by_ar}: {reason_ar(c.get('reason'))}." + (f" المحطة: {stop}." if stop else "")
+        else:
+            title_en = f"One rider fewer at {stop}" if stop else "A rider won't board today"
+            title_ar = f"راكب أقل في محطة {stop}" if stop else "راكب لن يصعد اليوم"
+            body_en, body_ar = "A student reported they won't ride today.", "أبلغ أحد الطلاب بعدم الركوب اليوم."
+        if late:
+            body_en += " The bus had already set off."
+            body_ar += " وصل الإبلاغ بعد انطلاق الحافلة."
+    elif kind == "absence_cancelled":
+        if school:
+            title_en = f"{name} will ride after all: {session_en(c.get('session'))}"
+            title_ar = f"إلغاء إبلاغ عدم ركوب {name}: {session_ar(c.get('session'))}"
+            body_en = (f"Stop: {stop}." if stop else "Please expect them as usual.")
+            body_ar = (f"المحطة: {stop}." if stop else "يُرجى انتظاره كالمعتاد.")
+        else:
+            title_en = f"A rider is back at {stop}" if stop else "A rider will board after all"
+            title_ar = f"عودة راكب في محطة {stop}" if stop else "سيصعد راكب كالمعتاد"
+            body_en, body_ar = "A student took back their notice.", "ألغى أحد الطلاب إبلاغه."
+    else:
+        raise ValueError(f"unknown staff notification kind: {kind}")
     return {"title_en": title_en, "title_ar": title_ar, "body_en": body_en, "body_ar": body_ar}

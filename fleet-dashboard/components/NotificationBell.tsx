@@ -89,6 +89,8 @@ export default function NotificationBell() {
     if (!n.related_id) return null;
     if (n.type === "change_request_new") return `/manager/change-requests?focus=${n.related_id}`;
     if (n.type === "profile_request_new") return `/manager/profile-requests?focus=${n.related_id}`;
+    // A family said "won't ride" after the bus had left (riders app part 2).
+    if (n.type === "rider_absence_late") return `/manager/absences?focus=${n.related_id}`;
     if (n.type === "parent_report_new") return `/manager/parent-reports?focus=${n.related_id}`;
     // A supervisor reported a child who boarded despite an approved change —
     // related_id is that change request, so open it.

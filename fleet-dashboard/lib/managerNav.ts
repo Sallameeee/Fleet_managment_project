@@ -40,6 +40,9 @@ export const MANAGER_NAV: NavDef[] = [
   { href: "/manager/passengers", key: "nav.passengers", perm: "manage_passengers", group: "nav.grpRiders", feature: "passengers" },
   { href: "/manager/parents", key: "nav.parents", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true, feature: "parents_page" },
   { href: "/manager/attendance", key: "nav.attendance", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true, feature: "attendance" },
+  // Riders app part 2: "won't ride" notices (both modules) and family sharing (School)
+  { href: "/manager/absences", key: "nav.absences", perm: "manage_passengers", group: "nav.grpRiders" },
+  { href: "/manager/guardians", key: "nav.guardians", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true },
   { href: "/manager/change-requests", key: "nav.changeRequests", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true, feature: "change_requests" },
   { href: "/manager/profile-requests", key: "nav.profileRequests", perm: "manage_passengers", group: "nav.grpRiders", schoolOnly: true, feature: "profile_requests" },
   { href: "/manager/parent-reports", key: "nav.parentReports", perm: "manage_passengers", group: "nav.grpRiders", feature: "reports" },

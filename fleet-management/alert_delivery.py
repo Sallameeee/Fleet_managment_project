@@ -875,7 +875,13 @@ def rider_profiles(org_id: str, route_id: str, date_iso: Optional[str] = None) -
     if org_module(org_id) == "school":
         import notifications_logic as nl
         day = date_iso or datetime.now(LOCAL_TZ).date().isoformat()
-        return sorted({s["parent_id"] for s in nl._effective_students_on_route(org_id, route_id, day) if s.get("parent_id")})
+        studs = nl._effective_students_on_route(org_id, route_id, day)
+        try:  # and everyone a parent shared the child with (riders app part 2)
+            import rider_family
+            extra = {g for gs in rider_family.guardians_of([s["id"] for s in studs]).values() for g in gs}
+        except Exception:
+            extra = set()
+        return sorted({s["parent_id"] for s in studs if s.get("parent_id")} | extra)
     rows = supabase.table("passengers").select("id").eq("org_id", org_id).eq("route_id", route_id).execute().data or []
     return sorted({r["id"] for r in rows})
 

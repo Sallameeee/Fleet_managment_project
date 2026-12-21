@@ -47,6 +47,9 @@ class PassengerCreate(BaseModel):
     grade: Optional[str] = None
     class_name: Optional[str] = None
     drop_off_stop: Optional[str] = None  # stop NAME on the assigned route
+    # School: the second trip of the day (migration 068) — its route and stop.
+    return_route_id: Optional[str] = None
+    return_stop: Optional[str] = None
 
 
 class PassengerUpdate(BaseModel):
@@ -62,6 +65,8 @@ class PassengerUpdate(BaseModel):
     grade: Optional[str] = None
     class_name: Optional[str] = None
     drop_off_stop: Optional[str] = None
+    return_route_id: Optional[str] = None  # send null or "" to clear the second trip
+    return_stop: Optional[str] = None
 
 
 # The school-only student detail columns on the `passengers` table.
@@ -255,6 +260,24 @@ def _create_student_by_parent_email(org_id: str, name: str, parent_email: str, r
     return created
 
 
+def _return_trip(org_id: str, route_value: Optional[str], stop_value: Optional[str], main_route: Optional[str]) -> dict:
+    """{} or {"return_route_id", "return_stop"} — School's second trip of the
+    day, validated like the main one. Empty -> nothing is written (works
+    before migration 068 too)."""
+    if not (route_value and route_value.strip()):
+        return {}
+    from capacity_logic import org_module
+    if org_module(org_id) != "school":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A trip home is a School setting.")
+    rid = _resolve_route(org_id, route_value)
+    if not rid:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such route in your organization (trip home).")
+    if rid == main_route:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The trip home must use a different route. "
+                            "A route that runs both ways already covers both trips.")
+    return {"return_route_id": rid, "return_stop": _resolve_stop(rid, stop_value)}
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_passenger(
     body: PassengerCreate,
@@ -270,6 +293,7 @@ def create_passenger(
     extra = {f: getattr(body, f) for f in _STUDENT_FIELDS}
     # Drop-off stop must be one of the route's stops; store the canonical name.
     extra["drop_off_stop"] = _resolve_stop(route_id, body.drop_off_stop)
+    extra.update(_return_trip(org_id, body.return_route_id, body.return_stop, route_id))
 
     # School student: parent_email present → parent→student model (reuse siblings).
     if body.parent_email and body.parent_email.strip():
@@ -295,13 +319,11 @@ def create_passenger(
 @router.get("")
 def list_passengers(current_user: dict = Depends(require_permission("manage_passengers"))):
     org_id = current_user["org_id"]
-    rows = (
-        supabase.table("passengers")
-        .select("id, name, university_id, route_id, parent_phone, parent_email, student_phone, grade, class_name, drop_off_stop, created_at")
-        .eq("org_id", org_id)
-        .execute()
-        .data
-    )
+    cols = "id, name, university_id, route_id, parent_phone, parent_email, student_phone, grade, class_name, drop_off_stop, created_at"
+    try:
+        rows = supabase.table("passengers").select(cols + ", return_route_id, return_stop").eq("org_id", org_id).execute().data
+    except Exception:  # migration 068 not applied yet
+        rows = supabase.table("passengers").select(cols).eq("org_id", org_id).execute().data
     ids = [r["id"] for r in rows]
     profs, routes = {}, {}
     if ids:
@@ -311,7 +333,7 @@ def list_passengers(current_user: dict = Depends(require_permission("manage_pass
             p["id"]: p
             for p in supabase.table("profiles").select("id, name, email, is_active").in_("id", ids).execute().data
         }
-    route_ids = list({r["route_id"] for r in rows if r.get("route_id")})
+    route_ids = list({x for r in rows for x in (r.get("route_id"), r.get("return_route_id")) if x})
     if route_ids:
         routes = {r["id"]: r["name"] for r in supabase.table("routes").select("id, name").in_("id", route_ids).execute().data}
     out = []
@@ -332,6 +354,9 @@ def list_passengers(current_user: dict = Depends(require_permission("manage_pass
                 "grade": r.get("grade"),
                 "class_name": r.get("class_name"),
                 "drop_off_stop": r.get("drop_off_stop"),
+                "return_route_id": r.get("return_route_id"),
+                "return_route_name": routes.get(r.get("return_route_id")),
+                "return_stop": r.get("return_stop"),
             }
         )
     out.sort(key=lambda x: (x["name"] or "").lower())
@@ -444,6 +469,17 @@ def update_passenger(
         # Route changed but no new stop given → the old stop won't exist on the new
         # route; clear it rather than leave a stale, off-route drop-off.
         pax_update["drop_off_stop"] = None
+
+    # School: the second trip of the day (route + stop), set or cleared.
+    if "return_route_id" in body.model_fields_set:
+        if body.return_route_id and body.return_route_id.strip():
+            pax_update.update(_return_trip(org_id, body.return_route_id, body.return_stop, effective_route))
+        else:
+            pax_update["return_route_id"], pax_update["return_stop"] = None, None
+    elif "return_stop" in body.model_fields_set:
+        cur = supabase.table("passengers").select("return_route_id").eq("id", passenger_id).limit(1).execute().data
+        rr = (cur or [{}])[0].get("return_route_id")
+        pax_update["return_stop"] = _resolve_stop(rr, body.return_stop) if rr else None
 
     if pax_update:
         supabase.table("passengers").update(pax_update).eq("id", passenger_id).eq("org_id", org_id).execute()

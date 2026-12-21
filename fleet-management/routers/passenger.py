@@ -34,18 +34,9 @@ def my_children(current_user: dict = Depends(require_role("passenger"))):
     account can own several children (siblings). Feeds the upcoming parent UI's
     child picker. Derived entirely from the authenticated parent — they pass
     nothing. (For a University passenger, this simply returns their own record.)"""
-    parent_id = current_user["id"]
-    org_id = current_user["org_id"]
-
-    children = (
-        supabase.table("passengers")
-        .select("id, name, grade, class_name, route_id, drop_off_stop")
-        .eq("org_id", org_id)
-        .eq("parent_id", parent_id)
-        .execute()
-        .data
-    )
-    route_ids = list({c["route_id"] for c in children if c.get("route_id")})
+    import rider_family
+    children = rider_family.visible_children(current_user)  # own children, then those shared with this account
+    route_ids = list({r for c in children for r in (c.get("route_id"), c.get("return_route_id")) if r})
     routes = {}
     if route_ids:
         routes = {r["id"]: r["name"] for r in supabase.table("routes").select("id, name").in_("id", route_ids).execute().data}
@@ -59,10 +50,15 @@ def my_children(current_user: dict = Depends(require_role("passenger"))):
             "route_id": c.get("route_id"),
             "route_name": routes.get(c.get("route_id")),
             "drop_off_stop": c.get("drop_off_stop"),  # the child's normal drop-off stop (name)
+            "return_route_id": c.get("return_route_id"),  # School: the second trip of the day (migration 068)
+            "return_route_name": routes.get(c.get("return_route_id")),
+            "return_stop": c.get("return_stop"),
+            "access": c.get("access") or "parent",      # 'guardian' = shared with this account by the parent
+            "can_request": bool((c.get("permissions") or {}).get("requests")),
         }
         for c in children
     ]
-    out.sort(key=lambda x: (x["name"] or "").lower())
+    out.sort(key=lambda x: (x["access"] != "parent", (x["name"] or "").lower()))
     return {"count": len(out), "children": out}
 
 
@@ -126,15 +122,18 @@ def my_change_requests(current_user: dict = Depends(require_role("passenger"))):
     parent_id = current_user["id"]
     require_school_org(org_id)
 
-    reqs = (
+    import rider_family
+    q = (
         supabase.table("change_requests")
-        .select("id, student_id, current_route_id, requested_route_id, requested_stop, request_date, status, created_at, decided_at")
+        .select("id, student_id, parent_id, current_route_id, requested_route_id, requested_stop, request_date, status, created_at, decided_at")
         .eq("org_id", org_id)
-        .eq("parent_id", parent_id)
-        .order("created_at", desc=True)
-        .execute()
-        .data
     )
+    shared = [c["id"] for c in rider_family.visible_children(current_user) if c.get("access") == "guardian"]
+    # A parent sees every request for their children; a guardian, the ones for the children shared with them.
+    own = [c["id"] for c in rider_family.visible_children(current_user) if c.get("access") == "parent"]
+    ids = own + shared
+    q = q.in_("student_id", ids) if ids else q.eq("parent_id", parent_id)
+    reqs = q.order("created_at", desc=True).execute().data
     student_ids = list({r["student_id"] for r in reqs if r.get("student_id")})
     route_ids = set()
     for r in reqs:
@@ -160,6 +159,7 @@ def my_change_requests(current_user: dict = Depends(require_role("passenger"))):
             "requested_stop": r.get("requested_stop"),
             "created_at": r.get("created_at"),
             "decided_at": r.get("decided_at"),
+            "mine": r.get("parent_id") == parent_id,
         }
         for r in reqs
     ]

@@ -20,6 +20,12 @@ export type RiderSettings = {
   default_lang: RiderLang;
   student_choice: StudentChoice;
   notify: Record<RiderNotifyKind, boolean>;
+  // riders app part 2 (an older server leaves them out)
+  absences?: boolean;
+  absence_days_ahead?: number;
+  absence_late?: boolean;
+  sharing?: boolean;
+  sharing_max?: number;
 };
 
 export type RiderSettingsView = {
@@ -32,7 +38,10 @@ export type RiderSettingsView = {
     student_choice: StudentChoice[];
     notify: RiderNotifyKind[];
     nearby_km: number;
+    absence_days_ahead?: number[];
+    sharing_max?: number[];
   };
+  part2_ready?: boolean;
   updated_at: string | null;
   updated_by_name: string | null;
   ready: boolean;

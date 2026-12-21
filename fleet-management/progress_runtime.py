@@ -319,11 +319,16 @@ def stop_alerts(trip: dict, decisions: list, stops: list) -> dict:
         # required 4 min"). LAST_STOP_NO_DWELL=0 restores the old rule.
         last_order = max((int(x.get("stop_order") or 0) for x in stops), default=None) \
             if os.getenv("LAST_STOP_NO_DWELL", "1") != "0" and len(stops) > 1 else None
+        try:  # every rider expected at a stop said they won't ride today: no wait is required there
+            import rider_absence
+            empty = rider_absence.skip_stops(trip, stops)
+        except Exception:
+            empty = set()
         for d in decisions:
             s = by_id.get(d.get("stop_id"))
             if not s:
                 continue
-            req_min = float(s.get("dwell_minutes") or 0)
+            req_min = 0.0 if s["id"] in empty else float(s.get("dwell_minutes") or 0)
             if d["type"] == "stop_departed" and last_order is not None and int(s.get("stop_order") or 0) == last_order:
                 req_min = 0.0
             p = d.get("payload") or {}

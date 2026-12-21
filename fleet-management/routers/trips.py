@@ -2057,6 +2057,15 @@ def trip_students(trip_id: str, current_user: dict = Depends(require_role("drive
         supabase.table("route_stops").select("name, stop_order").eq("route_id", trip["route_id"]).order("stop_order", desc=False).execute().data
     )
     session = _trip_session(trip)
+    # "Won't ride" notices from parents for this trip (riders app part 2).
+    absent: dict = {}
+    try:
+        import rider_absence
+        if rider_absence.enabled():
+            day_local, _ = rider_absence._trip_day_session(trip)
+            absent = rider_absence.active_map(org_id, day_local, ids, session)
+    except Exception:
+        absent = {}
 
     # Route-stop order, so the roster is sorted the way the bus reaches the stops.
     stop_order = {(st.get("name") or "").strip().lower(): st.get("stop_order") for st in stops}
@@ -2089,13 +2098,26 @@ def trip_students(trip_id: str, current_user: dict = Depends(require_role("drive
                 "drop_off_stop": stop_name,
                 # True when an approved change put this child on your bus today.
                 "moved_in": bool(s.get("moved_in")),
+                # The family said this child won't take this trip (reason, by whom, late or not).
+                "absence": _absence_view(absent.get(s["id"])),
+                "leg": s.get("leg") or "main",
             }
         )
     # Sort by the route order of each student's stop, then by name.
     out.sort(key=lambda x: (stop_order.get((x["drop_off_stop"] or "").strip().lower(), _LAST) or _LAST, (x["name"] or "").lower()))
+    by_stop: dict = {}
+    for x in out:
+        k = (x["drop_off_stop"] or "").strip()
+        if k:
+            c = by_stop.setdefault(k, [0, 0])
+            c[0] += 1
+            c[1] += 1 if x["absence"] else 0
     return {
         "trip_id": trip_id,
         "count": len(out),
+        "not_riding": sum(1 for x in out if x["absence"]),
+        # Stops where every child expected today said they won't ride: no need to wait there.
+        "empty_stops": [k for k, (n, a) in by_stop.items() if n and a >= n],
         "session": session,
         "route_stops": [st.get("name") for st in stops if st.get("name")],
         "students": out,
@@ -2106,6 +2128,29 @@ def trip_students(trip_id: str, current_user: dict = Depends(require_role("drive
             for m in sorted(moved_out, key=lambda m: (m.get("name") or "").lower())
         ],
     }
+
+
+def _absence_view(a: Optional[dict]) -> Optional[dict]:
+    if not a:
+        return None
+    return {"reason": a.get("reason"), "note": a.get("note"), "by": a.get("reporter_role"), "late": bool(a.get("late")),
+            "session": a.get("session"), "at": a.get("created_at")}
+
+
+@router.get("/{trip_id}/stop-notes")
+def trip_stop_notes(trip_id: str, current_user: dict = Depends(require_role("driver"))):
+    """Both modules: per stop of the running trip, how many expected riders
+    said they won't ride, and whether nobody is left to pick up there (the
+    stop can be skipped). Counts only: no names, so University drivers see it too."""
+    trip = _load_own_active_trip(trip_id, current_user)
+    try:
+        import rider_absence
+        stops = (supabase.table("route_stops").select("id, name, stop_order").eq("route_id", trip["route_id"])
+                 .order("stop_order", desc=False).execute().data) or []
+        notes = rider_absence.stop_notes(trip, stops)
+    except Exception:
+        notes = []
+    return {"trip_id": trip_id, "stops": notes, "not_riding": sum(n["not_riding"] for n in notes)}
 
 
 @router.post("/{trip_id}/attendance", status_code=status.HTTP_200_OK, dependencies=[Depends(feature_flags.require_feature("attendance"))])

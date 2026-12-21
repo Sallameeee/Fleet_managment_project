@@ -182,16 +182,10 @@ def _effective_students_on_route(org_id: str, route_id: str, date_iso: str) -> l
     """The students actually on THIS route today: base students, minus those an
     approved one-day change moved off it, plus those it moved onto it (whose
     drop-off is the requested stop). Returns dicts: id, name, parent_id, drop_off_stop."""
-    base = (
-        supabase.table("passengers")
-        .select("id, name, parent_id, drop_off_stop")
-        .eq("org_id", org_id)
-        .eq("route_id", route_id)
-        .execute()
-        .data
-    )
+    from capacity_logic import base_on_route  # main trip + (School) the trip home, one rule for every list
+    base = base_on_route(org_id, route_id, "id, name, parent_id, drop_off_stop")
     students = {
-        s["id"]: {"id": s["id"], "name": s.get("name"), "parent_id": s.get("parent_id"), "drop_off_stop": s.get("drop_off_stop")}
+        s["id"]: {"id": s["id"], "name": s.get("name"), "parent_id": s.get("parent_id"), "drop_off_stop": s.get("effective_stop")}
         for s in base
     }
     try:

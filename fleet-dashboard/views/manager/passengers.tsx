@@ -73,7 +73,7 @@ function parseCsv(text: string): BulkPassengerRow[] {
   return rows;
 }
 
-const STUDENT_EMPTY = { name: "", email: "", university_id: "", route_id: "", parent_email: "", parent_phone: "", student_phone: "", grade: "", class_name: "", drop_off_stop: "" };
+const STUDENT_EMPTY = { name: "", email: "", university_id: "", route_id: "", parent_email: "", parent_phone: "", student_phone: "", grade: "", class_name: "", drop_off_stop: "", return_route_id: "", return_stop: "" };
 
 export default function ManagerPassengersPage() {
   const { t, tx, lang } = useT();
@@ -109,7 +109,7 @@ export default function ManagerPassengersPage() {
   const [created, setCreated] = useState<PassengerCreateResult | null>(null);
 
   const [editP, setEditP] = useState<ManagerPassenger | null>(null);
-  const [eForm, setEForm] = useState({ name: "", university_id: "", route_id: "", is_active: true, parent_email: "", parent_phone: "", student_phone: "", grade: "", class_name: "", drop_off_stop: "" });
+  const [eForm, setEForm] = useState({ name: "", university_id: "", route_id: "", is_active: true, parent_email: "", parent_phone: "", student_phone: "", grade: "", class_name: "", drop_off_stop: "", return_route_id: "", return_stop: "" });
   const [saving, setSaving] = useState(false);
   const [eError, setEError] = useState<string | null>(null);
 
@@ -157,6 +157,9 @@ export default function ManagerPassengersPage() {
             grade: form.grade.trim() || undefined,
             class_name: form.class_name.trim() || undefined,
             drop_off_stop: form.drop_off_stop.trim() || undefined,
+            // the trip home on another bus (empty = the same route both ways)
+            return_route_id: form.return_route_id || undefined,
+            return_stop: form.return_route_id ? form.return_stop.trim() || undefined : undefined,
           }
         : { name: form.name.trim(), email: form.email.trim(), university_id: form.university_id.trim() || undefined, route_id: form.route_id || undefined };
       const res = await createPassenger(payload);
@@ -183,6 +186,8 @@ export default function ManagerPassengersPage() {
       grade: p.grade ?? "",
       class_name: p.class_name ?? "",
       drop_off_stop: p.drop_off_stop ?? "",
+      return_route_id: p.return_route_id ?? "",
+      return_stop: p.return_stop ?? "",
     });
     setEError(null);
   }
@@ -204,6 +209,10 @@ export default function ManagerPassengersPage() {
             grade: eForm.grade.trim() || null,
             class_name: eForm.class_name.trim() || null,
             drop_off_stop: eForm.drop_off_stop.trim() || null,
+            // sent only when changed, so editing works before database update 068 too
+            ...(eForm.return_route_id !== (editP.return_route_id ?? "") || eForm.return_stop !== (editP.return_stop ?? "")
+              ? { return_route_id: eForm.return_route_id || null, return_stop: eForm.return_route_id ? eForm.return_stop.trim() || null : null }
+              : {}),
           }
         : { name: eForm.name.trim(), university_id: eForm.university_id.trim() || null, route_id: eForm.route_id || null, is_active: eForm.is_active };
       await updatePassenger(editP.id, patch);
@@ -331,6 +340,7 @@ export default function ManagerPassengersPage() {
                 <td className="tnum">{isSchool ? (p.class_name ?? "–") : (p.university_id ?? "–")}</td>
                 <td>
                   {p.route_name ? <bdi className="text-body">{p.route_name}</bdi> : <span className="text-muted">{t("common.notDefined")}</span>}
+                  {isSchool && p.return_route_name && <span className="sub block">{t("students.returnTitle")}: <bdi>{p.return_route_name}</bdi></span>}
                   {!p.is_active && <span className="ms-2"><StatusBadge status="inactive" /></span>}
                 </td>
                 <td>
@@ -403,6 +413,15 @@ export default function ManagerPassengersPage() {
                 <StopSelect routes={routes} routeId={form.route_id} value={form.drop_off_stop} onChange={(v) => setForm((f) => ({ ...f, drop_off_stop: v }))} />
               </label>
             )}
+            {isSchool && (
+              <ReturnTrip
+                routes={routes}
+                routeId={form.return_route_id}
+                stop={form.return_stop}
+                onRoute={(id) => setForm((f) => ({ ...f, return_route_id: id, return_stop: "" }))}
+                onStop={(v) => setForm((f) => ({ ...f, return_stop: v }))}
+              />
+            )}
             {createError && <div className="note note-bad">{createError}</div>}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={() => setOpen(false)} className="btn btn-line">{t("common.cancel")}</button>
@@ -444,6 +463,15 @@ export default function ManagerPassengersPage() {
                 <StopSelect routes={routes} routeId={eForm.route_id} value={eForm.drop_off_stop} onChange={(v) => setEForm((f) => ({ ...f, drop_off_stop: v }))} />
               </label>
             )}
+            {isSchool && (
+              <ReturnTrip
+                routes={routes}
+                routeId={eForm.return_route_id}
+                stop={eForm.return_stop}
+                onRoute={(id) => setEForm((f) => ({ ...f, return_route_id: id, return_stop: "" }))}
+                onStop={(v) => setEForm((f) => ({ ...f, return_stop: v }))}
+              />
+            )}
             <label className="flex items-center gap-2 text-sm text-body">
               <input type="checkbox" checked={eForm.is_active} onChange={(e) => setEForm((f) => ({ ...f, is_active: e.target.checked }))} className="h-4 w-4 " />
               {t("common.active")}
@@ -465,6 +493,30 @@ export default function ManagerPassengersPage() {
 // Disabled until a route is chosen; the stop belongs to that route. If an existing
 // value isn't among the route's current stops (e.g. the route was edited), it's
 // still shown as an option so the manager can see/keep or replace it.
+/** School: the trip home on a different bus (riders app part 2). Optional. */
+function ReturnTrip({ routes, routeId, stop, onRoute, onStop }: { routes: ManagerRoute[]; routeId: string; stop: string; onRoute: (id: string) => void; onStop: (v: string) => void }) {
+  const { t } = useT();
+  return (
+    <fieldset className="space-y-2 rounded-lg border border-line px-3 pb-3 pt-2">
+      <legend className="px-1 text-sm font-medium text-body">{t("students.returnTitle")} <span className="font-normal text-muted">({t("common.optional")})</span></legend>
+      <p className="text-[12px] leading-relaxed text-muted">{t("students.returnHint")}</p>
+      <label className="block">
+        <span className="mb-1.5 block text-sm text-body">{t("students.returnRoute")}</span>
+        <RouteAutocomplete routes={routes} value={routeId} onChange={onRoute} />
+      </label>
+      {routeId && (
+        <>
+          <label className="block">
+            <span className="mb-1.5 block text-sm text-body">{t("students.returnStop")}</span>
+            <StopSelect routes={routes} routeId={routeId} value={stop} onChange={onStop} />
+          </label>
+          <button type="button" onClick={() => onRoute("")} className="text-[12px] text-muted underline-offset-4 hover:text-fg hover:underline">{t("students.returnClear")}</button>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 function StopSelect({ routes, routeId, value, onChange }: { routes: ManagerRoute[]; routeId: string; value: string; onChange: (v: string) => void }) {
   const { t } = useT();
   const route = routes.find((r) => r.id === routeId);

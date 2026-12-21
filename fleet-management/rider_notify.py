@@ -59,28 +59,49 @@ def _first(trip_id: str, key: str) -> bool:
 
 
 # ── who rides this trip ─────────────────────────────────────────────────────
-def targets(org_id: str, route_id: str) -> dict:
+def trip_session(trip: Optional[dict]) -> Optional[str]:
+    """The trip's session from its LOCAL start ('morning' before noon)."""
+    dt = rl.parse_dt((trip or {}).get("started_at"))
+    return rl.session_of(dt.astimezone(LOCAL_TZ)) if dt else None
+
+
+def targets(org_id: str, route_id: str, session: Optional[str] = None) -> dict:
     """{"module", "riders": [{"user_id", "student_ids", "names", "stop_name"}], "prefs": {user_id: prefs}}
-    School: one entry per parent and stop (their children who use that stop
-    today, one-day changes applied). University: one entry per student."""
+    School: one entry per follower (the parent, and each guardian a child is
+    shared with) and stop — their children who use that stop today, one-day
+    changes and trips home applied. University: one entry per student.
+    With a session, riders who said they won't ride that trip are left out."""
     def f():
         mod = rt.module(org_id)
         riders: list = []
+        today = datetime.now(LOCAL_TZ).date().isoformat()
+        absent: set = set()
         if mod == rl.SCHOOL:
             import notifications_logic as nl
-            today = datetime.now(LOCAL_TZ).date().isoformat()
+            import rider_family as rf
+            studs = nl._effective_students_on_route(org_id, route_id, today)
+            if session:
+                import rider_absence as ra
+                absent = set(ra.active_map(org_id, today, [s["id"] for s in studs], session))
+            guards = rf.guardians_of([s["id"] for s in studs])
             groups: dict = {}
-            for s in nl._effective_students_on_route(org_id, route_id, today):
-                key = (s["parent_id"], (s.get("drop_off_stop") or "").strip().lower())
-                g = groups.setdefault(key, {"user_id": s["parent_id"], "student_ids": [], "names": [],
-                                            "stop_name": (s.get("drop_off_stop") or "").strip() or None})
-                g["student_ids"].append(s["id"])
-                g["names"].append(rl.first_name(s.get("name")) or s.get("name"))
+            for s in studs:
+                if s["id"] in absent:
+                    continue
+                for uid in dict.fromkeys([s["parent_id"], *guards.get(s["id"], [])]):
+                    key = (uid, (s.get("drop_off_stop") or "").strip().lower())
+                    g = groups.setdefault(key, {"user_id": uid, "student_ids": [], "names": [],
+                                                "stop_name": (s.get("drop_off_stop") or "").strip() or None})
+                    g["student_ids"].append(s["id"])
+                    g["names"].append(rl.first_name(s.get("name")) or s.get("name"))
             riders = list(groups.values())
         else:
             rows = supabase.table("passengers").select("id, drop_off_stop").eq("org_id", org_id).eq("route_id", route_id).execute().data or []
+            if session is not None:
+                import rider_absence as ra
+                absent = set(ra.active_map(org_id, today, [r["id"] for r in rows], "all"))
             riders = [{"user_id": r["id"], "student_ids": [], "names": [], "stop_name": (r.get("drop_off_stop") or "").strip() or None}
-                      for r in rows]
+                      for r in rows if r["id"] not in absent]
         ids = sorted({r["user_id"] for r in riders})
         prefs: dict = {}
         if ids:
@@ -90,7 +111,7 @@ def targets(org_id: str, route_id: str) -> dict:
             except Exception:
                 prefs = {}
         return {"module": mod, "riders": riders, "prefs": {u: rl.prefs_for(prefs.get(u)) for u in ids}}
-    return rt._cached(f"tg:{org_id}:{route_id}", 120, f)
+    return rt._cached(f"tg:{org_id}:{route_id}:{session or '*'}", 120, f)
 
 
 # ── writing and sending ─────────────────────────────────────────────────────
@@ -114,6 +135,14 @@ def _emit(org_id: str, module: str, rows: list) -> int:
             rt.forget(f"unread:{r['user_id']}")
             _pool.submit(_push, org_id, r)
     return len(new_keys)
+
+
+def emit_direct(org_id: str, module: str, rows: list) -> int:
+    """A message to named riders, outside a trip (a "won't ride" confirmation,
+    sharing started or stopped). Same store, same push, same no-repeat key."""
+    if not enabled():
+        return 0
+    return _emit(org_id, module, rows)
 
 
 def _push(org_id: str, r: dict) -> None:
@@ -178,7 +207,7 @@ def _safe(fn, *a) -> None:
 def _trip_started(trip: dict) -> None:
     org_id, route_id, trip_id = trip["org_id"], trip["route_id"], trip["id"]
     st = rt.settings(org_id)
-    tg = targets(org_id, route_id)
+    tg = targets(org_id, route_id, trip_session(trip))
     if not tg["riders"]:
         return
     static = rt.route_static(org_id, route_id) or {"stops": [], "route": {}}
@@ -222,7 +251,7 @@ def on_progress(trip: dict, stops: list, decisions: list, eta: Optional[dict]) -
 
 def _progress(trip: dict, stops: list, decisions: list, eta: Optional[dict]) -> None:
     org_id, route_id, trip_id = trip["org_id"], trip["route_id"], trip["id"]
-    tg = targets(org_id, route_id)
+    tg = targets(org_id, route_id, trip_session(trip))
     if not tg["riders"]:
         return
     now = _now()
@@ -313,18 +342,25 @@ def _attendance(trip: dict, student_id: str) -> None:
     st_rows = supabase.table("passengers").select("name, parent_id").eq("id", student_id).eq("org_id", org_id).limit(1).execute().data
     if not st_rows or not st_rows[0].get("parent_id"):
         return
-    parent = st_rows[0]["parent_id"]
-    settings = rt.settings(org_id)
-    if not rl.wants("attendance", settings, rt.prefs(parent)):
-        return
     boarded = bool(a.get("boarded"))
+    if not boarded:
+        import rider_absence as ra
+        if ra.active_map(org_id, datetime.now(LOCAL_TZ).date().isoformat(), [student_id], a.get("session")):
+            return  # the family said so themselves: "did not board" tells them nothing
+    import rider_family as rf
+    settings = rt.settings(org_id)
+    followers = [u for u in dict.fromkeys([st_rows[0]["parent_id"], *rf.guardians_of([student_id]).get(student_id, [])])
+                 if rl.wants("attendance", settings, rt.prefs(u))]
+    if not followers:
+        return
     name = rl.first_name(st_rows[0].get("name")) or st_rows[0].get("name")
     text = rl.text("boarded" if boarded else "absent", rl.SCHOOL,
                    {"names": [name], "at": rl.parse_dt(a.get("recorded_at")), "tz": LOCAL_TZ, "session": a.get("session"),
                     "stop": a.get("drop_off_stop")})
-    _emit(org_id, rl.SCHOOL, [{"user_id": parent, "kind": "boarded" if boarded else "absent", "text": text,
-                               "dedup_key": f"att:{trip_id}:{student_id}:{'in' if boarded else 'out'}", "trip_id": trip_id,
-                               "route_id": trip.get("route_id"), "student_id": student_id, "urgent": not boarded}])
+    _emit(org_id, rl.SCHOOL, [{"user_id": u, "kind": "boarded" if boarded else "absent", "text": text,
+                               "dedup_key": f"att:{trip_id}:{student_id}:{'in' if boarded else 'out'}" + ("" if i == 0 else f":{u}"),
+                               "trip_id": trip_id, "route_id": trip.get("route_id"), "student_id": student_id, "urgent": not boarded}
+                              for i, u in enumerate(followers)])
 
 
 # ── trip cancelled ──────────────────────────────────────────────────────────
@@ -341,7 +377,7 @@ def _cancelled(trip: dict) -> None:
     st = rt.settings(org_id)
     if not rl.wants("cancelled", st, {}):
         return
-    tg = targets(org_id, route_id)
+    tg = targets(org_id, route_id, trip_session(trip))
     route = _route_name(org_id, route_id)
     users: dict = {}
     for r in tg["riders"]:

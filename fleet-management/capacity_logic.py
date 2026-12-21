@@ -125,14 +125,38 @@ def route_vehicle_map(org_id: str, on_date: Optional[date] = None) -> dict:
 
 
 def base_assigned_map(org_id: str) -> dict:
-    """route_id -> number of students (passengers) permanently on that route."""
-    rows = supabase.table("passengers").select("route_id").eq("org_id", org_id).execute().data
+    """route_id -> number of students (passengers) permanently on that route —
+    their main trip, and (School, migration 068) their trip home."""
+    try:
+        rows = supabase.table("passengers").select("route_id, return_route_id").eq("org_id", org_id).execute().data
+    except Exception:
+        rows = supabase.table("passengers").select("route_id").eq("org_id", org_id).execute().data
     counts: dict = {}
     for r in rows:
-        rid = r.get("route_id")
-        if rid:
-            counts[rid] = counts.get(rid, 0) + 1
+        for rid in {r.get("route_id"), r.get("return_route_id")}:
+            if rid:
+                counts[rid] = counts.get(rid, 0) + 1
     return counts
+
+
+def base_on_route(org_id: str, route_id: str, cols: str) -> list:
+    """The students whose own plan puts them on this route, each with
+    `effective_stop` and `leg`:
+      * route_id = R          -> their main trip, at drop_off_stop
+      * return_route_id = R   -> (School, migration 068) their second trip of
+                                 the day, at return_stop (else drop_off_stop)
+    A student on both legs of one route appears once, as the main trip."""
+    base = supabase.table("passengers").select(cols).eq("org_id", org_id).eq("route_id", route_id).execute().data or []
+    out = {s["id"]: {**s, "effective_stop": s.get("drop_off_stop"), "leg": "main"} for s in base}
+    try:
+        back = (supabase.table("passengers").select(cols + ", return_stop").eq("org_id", org_id)
+                .eq("return_route_id", route_id).execute().data) or []
+    except Exception:
+        back = []  # migration 068 not applied: one trip a day
+    for s in back:
+        if s["id"] not in out:
+            out[s["id"]] = {**s, "effective_stop": s.get("return_stop") or s.get("drop_off_stop"), "leg": "return"}
+    return list(out.values())
 
 
 def approved_change_maps(org_id: str) -> tuple:
@@ -176,14 +200,7 @@ def effective_roster(org_id: str, route_id: str, date_iso: str) -> tuple[list, l
     This is the SAME rule the parent/student track endpoint applies per-child, kept
     here so the supervisor roster and the parent map can never disagree.
     """
-    base = (
-        supabase.table("passengers")
-        .select("id, name, student_phone, parent_phone, grade, class_name, drop_off_stop")
-        .eq("org_id", org_id)
-        .eq("route_id", route_id)
-        .execute()
-        .data
-    )
+    base = base_on_route(org_id, route_id, "id, name, student_phone, parent_phone, grade, class_name, drop_off_stop")
     try:
         crs = (
             supabase.table("change_requests")
@@ -197,10 +214,7 @@ def effective_roster(org_id: str, route_id: str, date_iso: str) -> tuple[list, l
     except Exception:
         crs = []  # not migrated / unavailable -> plain route roster
 
-    riding = {
-        s["id"]: {**s, "effective_stop": s.get("drop_off_stop"), "moved_in": False}
-        for s in base
-    }
+    riding = {s["id"]: {**s, "moved_in": False} for s in base}
     moved_out: list = []
     incoming_ids = [c["student_id"] for c in crs if c.get("requested_route_id") == route_id]
     detail = {}
@@ -230,6 +244,33 @@ def effective_roster(org_id: str, route_id: str, date_iso: str) -> tuple[list, l
                 "moved_in": True,
             }
     return list(riding.values()), moved_out
+
+
+def route_session(org_id: str, route_id: Optional[str]) -> Optional[str]:
+    """'morning' / 'afternoon' from the route's start time (before noon =
+    morning, the attendance rule). None when the route has no start time."""
+    if not route_id:
+        return None
+    try:
+        r = supabase.table("routes").select("start_time").eq("id", route_id).eq("org_id", org_id).limit(1).execute().data
+    except Exception:
+        return None
+    v = (r[0].get("start_time") if r else None) or ""
+    try:
+        return "morning" if int(str(v).split(":")[0]) < 12 else "afternoon"
+    except (TypeError, ValueError):
+        return None
+
+
+def current_route_for(org_id: str, student: dict, requested_route_id: Optional[str]) -> Optional[str]:
+    """The route a one-day change moves the child OFF: their trip home when
+    the requested bus runs in the same session as it, else their main route."""
+    ret = student.get("return_route_id")
+    if ret and requested_route_id:
+        want = route_session(org_id, requested_route_id)
+        if want and want == route_session(org_id, ret):
+            return ret
+    return student.get("route_id")
 
 
 def route_supervisor_id(org_id: str, route_id: Optional[str], date_iso: str) -> Optional[str]:

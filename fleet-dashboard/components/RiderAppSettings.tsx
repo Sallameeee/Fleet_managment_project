@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import Button from "@/components/Button";
+import { num } from "@/components/ui";
 import { fmt } from "@/components/PhoneReadiness";
 import {
   getRiderSettings,
@@ -167,6 +168,42 @@ export default function RiderAppSettings() {
             {view.options.student_choice.map((v) =>
               radio<StudentChoice>("rs-choice", v, form.student_choice, (x) => set({ student_choice: x }), t(`rs.choice.${v}`), null, view.defaults.student_choice === v))}
           </div>
+        ))}
+
+        {form.absences !== undefined && section(t("rs.abs.title"), t(`rs.abs.help.${m}`), (
+          <>
+            {view.part2_ready === false && <div className="note note-warn">{t("ab.notReady")}</div>}
+            <div className="space-y-3">
+              {toggle(!!form.absences, (v) => set({ absences: v }), t("rs.abs.on"), t(`rs.abs.onHelp.${m}`))}
+              {form.absences && toggle(!!form.absence_late, (v) => set({ absence_late: v }), t("rs.abs.late"), t("rs.abs.lateHelp"))}
+            </div>
+            {form.absences && (view.options.absence_days_ahead ?? []).length > 0 && (
+              <div>
+                <div className="mb-2 text-sm font-medium text-fg">{t("rs.abs.ahead")}</div>
+                <div className="grid gap-2 sm:grid-cols-4">
+                  {(view.options.absence_days_ahead ?? []).map((n) =>
+                    radio<string>("rs-ahead", String(n), String(form.absence_days_ahead ?? 30), (x) => set({ absence_days_ahead: Number(x) }), t(`rs.abs.days.${n}`), null, view.defaults.absence_days_ahead === n))}
+                </div>
+              </div>
+            )}
+          </>
+        ))}
+
+        {school && form.sharing !== undefined && section(t("rs.share.title"), t("rs.share.help"), (
+          <>
+            <div className="space-y-3">
+              {toggle(!!form.sharing, (v) => set({ sharing: v }), t("rs.share.on"), t("rs.share.onHelp"))}
+            </div>
+            {form.sharing && (view.options.sharing_max ?? []).length > 0 && (
+              <div>
+                <div className="mb-2 text-sm font-medium text-fg">{t("rs.share.max")}</div>
+                <div className="grid grid-cols-5 gap-2">
+                  {(view.options.sharing_max ?? []).map((n) =>
+                    radio<string>("rs-share-max", String(n), String(form.sharing_max ?? 3), (x) => set({ sharing_max: Number(x) }), num(n, lang), null, view.defaults.sharing_max === n))}
+                </div>
+              </div>
+            )}
+          </>
         ))}
 
         {section(t("rs.ntf.title"), t(`rs.ntf.help.${m}`), (

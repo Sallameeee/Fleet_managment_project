@@ -224,18 +224,28 @@ def _local(day, t: time) -> datetime:
 
 
 # ── a route: the live part (shared by every rider of the route) ─────────────
-def route_live(org_id: str, route_id: str) -> dict:
-    return _cached(f"rl:{org_id}:{route_id}", LIVE_TTL_S, lambda: _route_live(org_id, route_id))
+def route_live(org_id: str, route_id: str, session: Optional[str] = None) -> dict:
+    """session: 'morning' / 'afternoon' to look only at that trip of the day
+    (School's two trips on one route); None: whichever trip is current."""
+    return _cached(f"rl:{org_id}:{route_id}:{session or '*'}", LIVE_TTL_S, lambda: _route_live(org_id, route_id, session))
 
 
-def _route_live(org_id: str, route_id: str) -> dict:
+def _trip_session(t: dict, assigns_by_id: dict) -> Optional[str]:
+    a = assigns_by_id.get(t.get("assignment_id"))
+    if a and a.get("start_time"):
+        return rl.session_of(a.get("start_time"))
+    dt = rl.parse_dt(t.get("started_at"))
+    return rl.session_of(dt.astimezone(LOCAL_TZ)) if dt else None
+
+
+def _route_live(org_id: str, route_id: str, session: Optional[str] = None) -> dict:
     now = _now()
     today = now.astimezone(LOCAL_TZ).date()
     day_start = datetime(today.year, today.month, today.day, tzinfo=LOCAL_TZ).astimezone(timezone.utc)
     static = route_static(org_id, route_id) or {"route": {}, "stops": []}
     out: dict = {"trip": None, "pending": None, "assignment": None, "position": None, "live_state": None, "fix_age_s": None,
                  "eta": None, "visits": {}, "schedule": {}, "sched_start": None, "next_trip": None, "bus_number": None,
-                 "supervisor": None, "bus_driver": None}
+                 "supervisor": None, "bus_driver": None, "staff_id": None}
 
     assigns = (supabase.table("assignments").select("id, driver_id, vehicle_id, bus_driver_id, start_time, end_time, trip_date")
                .eq("org_id", org_id).eq("route_id", route_id).eq("trip_date", today.isoformat()).execute().data) or []
@@ -245,6 +255,10 @@ def _route_live(org_id: str, route_id: str) -> dict:
              .eq("org_id", org_id).eq("route_id", route_id).gte("started_at", day_start.isoformat())
              .order("started_at", desc=True).limit(8).execute().data) or []
     trips = [t for t in trips if not t.get("is_test")]
+    if session:
+        by_id = {a["id"]: a for a in assigns}
+        trips = [t for t in trips if _trip_session(t, by_id) in (session, None)]
+        assigns = [a for a in assigns if rl.session_of(a.get("start_time")) in (session, None)]
     active = next((t for t in trips if t.get("status") == "active"), None)
 
     ran = {t.get("assignment_id") for t in trips if t.get("assignment_id")}
@@ -278,6 +292,7 @@ def _route_live(org_id: str, route_id: str) -> dict:
     # who and which bus (the trip's own values win over the plan)
     driver_id = (trip or {}).get("driver_id") or (assignment or {}).get("driver_id")
     vehicle_id = (trip or {}).get("vehicle_id") or (assignment or {}).get("vehicle_id")
+    out["staff_id"] = driver_id
     out["supervisor"] = _person("profiles", driver_id, org_id)
     out["bus_driver"] = _person("bus_drivers", (assignment or {}).get("bus_driver_id"), org_id)
     out["bus_number"] = _bus_number(vehicle_id)
@@ -328,20 +343,83 @@ def _route_live(org_id: str, route_id: str) -> dict:
             out["eta"] = None
 
     if trip is None and not pending:
-        out["next_trip"] = _cached(f"next:{org_id}:{route_id}:{today}", 300, lambda: _next_trip(org_id, route_id, today))
+        out["next_trip"] = _cached(f"next:{org_id}:{route_id}:{today}:{session or '*'}", 300,
+                                   lambda: _next_trip(org_id, route_id, today, session))
     return out
 
 
-def _next_trip(org_id: str, route_id: str, today) -> Optional[dict]:
+def _next_trip(org_id: str, route_id: str, today, session: Optional[str] = None) -> Optional[dict]:
     try:
         rows = (supabase.table("assignments").select("trip_date, start_time").eq("org_id", org_id).eq("route_id", route_id)
                 .gt("trip_date", today.isoformat()).order("trip_date", desc=False).order("start_time", desc=False)
-                .limit(1).execute().data)
+                .limit(12).execute().data)
     except Exception:
         rows = None
+    rows = [r for r in (rows or []) if not session or rl.session_of(r.get("start_time")) in (session, None)]
     if not rows:
         return None
     return {"date": rows[0].get("trip_date"), "start_time": (str(rows[0].get("start_time") or "")[:5] or None)}
+
+
+# ── School: the child's trips of a day ──────────────────────────────────────
+def route_sessions(org_id: str, route_id: Optional[str], day) -> set:
+    """The sessions a route runs on a day: from that day's assignments, else
+    from the route's own start time."""
+    if not route_id:
+        return set()
+
+    def f():
+        try:
+            rows = (supabase.table("assignments").select("start_time").eq("org_id", org_id).eq("route_id", route_id)
+                    .eq("trip_date", day.isoformat()).execute().data) or []
+        except Exception:
+            rows = []
+        ss = {rl.session_of(a.get("start_time")) for a in rows} - {None}
+        if not ss:
+            static = route_static(org_id, route_id)
+            v = rl.session_of(((static or {}).get("route") or {}).get("start_time"))
+            ss = {v} if v else set()
+        return ss
+    return set(_cached(f"rsess:{org_id}:{route_id}:{day}", 60, f))
+
+
+def change_for(org_id: str, student_id: str, date_iso: str) -> Optional[dict]:
+    """The approved one-day bus change for a child on a day, if any."""
+    def f():
+        try:
+            rows = (supabase.table("change_requests").select("student_id, current_route_id, requested_route_id, requested_stop")
+                    .eq("org_id", org_id).eq("request_date", date_iso).eq("status", "approved").eq("student_id", student_id)
+                    .limit(1).execute().data)
+        except Exception:
+            rows = None
+        return rows[0] if rows else None
+    return _cached(f"chg:{org_id}:{student_id}:{date_iso}", 20, f)
+
+
+def school_legs(org_id: str, child: dict, day, change: Optional[dict] = None) -> list:
+    """The child's trips that day, in order: [{"session", "route_id", "stop", "changed"}].
+      * route_id rides in its route's session(s) — both, when one route runs both ways;
+      * return_route_id (migration 068) takes the session it runs in;
+      * an approved one-day change replaces the trip of the session its bus runs in."""
+    legs: dict = {}
+    main, ret = child.get("route_id"), child.get("return_route_id")
+    if main:
+        for s in (route_sessions(org_id, main, day) or {None}):
+            legs[s] = {"session": s, "route_id": main, "stop": child.get("drop_off_stop"), "changed": False}
+    if ret and ret != main:
+        for s in route_sessions(org_id, ret, day):
+            legs[s] = {"session": s, "route_id": ret, "stop": child.get("return_stop") or child.get("drop_off_stop"), "changed": False}
+    if change and change.get("requested_route_id"):
+        q = change["requested_route_id"]
+        cur = change.get("current_route_id")
+        for s in (route_sessions(org_id, q, day) or {None}):
+            if s is None:  # the bus's session is unknown: it replaces the trip it was asked against
+                s = next((k for k, v in legs.items() if v["route_id"] == cur), None) if legs else None
+            old = legs.get(s) or {}
+            legs[s] = {"session": s, "route_id": q, "stop": change.get("requested_stop") or old.get("stop") or child.get("drop_off_stop"),
+                       "changed": True}
+    order = {"morning": 0, "afternoon": 1, None: 2}
+    return sorted(legs.values(), key=lambda x: order.get(x["session"], 3))
 
 
 def late_window_min(org_id: str) -> float:
@@ -361,9 +439,12 @@ def find_stop(stops: list, name: Optional[str]) -> Optional[dict]:
 
 
 def ride(org_id: str, subject: dict, route_id: Optional[str], stop_name: Optional[str], *, changed_today: bool = False,
-         user_prefs: Optional[dict] = None, have: Optional[set] = None, student_id: Optional[str] = None) -> dict:
+         user_prefs: Optional[dict] = None, have: Optional[set] = None, student_id: Optional[str] = None,
+         session: Optional[str] = None, absent_id: Optional[str] = None) -> dict:
     """Everything one rider (a student, or one child of a parent) is shown
-    about their bus today. `have`: route versions the phone already holds."""
+    about their bus today. `have`: route versions the phone already holds.
+    `session`: one trip of the day (School's two trips); `absent_id`: whose
+    "won't ride" notice to look for (the child, or the student)."""
     now = _now()
     mod = module(org_id)
     st = settings(org_id)
@@ -376,12 +457,21 @@ def ride(org_id: str, subject: dict, route_id: Optional[str], stop_name: Optiona
         "trip": None, "state": "no_route", "stale": False, "live": None, "eta": None,
         "scheduled": {"start_at": None, "stop_at": None}, "late_min": None, "stops_before": None, "visit": None,
         "attendance": None, "next_trip": None, "server_now": now.isoformat(), "poll_s": POLL_IDLE_S,
+        "session": session, "absence": None,
     }
+    if absent_id:
+        try:
+            import rider_absence as ra
+            day = now.astimezone(LOCAL_TZ).date().isoformat()
+            a = ra.active_map(org_id, day, [absent_id], session).get(absent_id)
+            out["absence"] = ra.public(a) if a else None
+        except Exception:
+            out["absence"] = None
     static = route_static(org_id, route_id) if route_id else None
     if not static:
         return out
     route, stops = static["route"], static["stops"]
-    live = route_live(org_id, route_id)
+    live = route_live(org_id, route_id, session)
     my = find_stop(stops, stop_name)
     shown, hidden = rl.stops_view(stops, (my or {}).get("id"), bool(st.get("show_other_stops")))
     # The phone keeps a shape by version. What a rider may see depends on their
