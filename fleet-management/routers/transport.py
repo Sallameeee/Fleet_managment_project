@@ -495,7 +495,7 @@ def import_preview(kind: str, body: FileIn, request: Request, user: dict = Depen
     except Exception:
         raise tc.bad("تعذر قراءة الملف.", "The file could not be read.")
     got = imp.read(kind, blob)
-    return packed(request, {"kind": kind, "rows": imp.judge(kind, got["rows"], tc.refs(user["org_id"]))})
+    return packed(request, {"kind": kind, "rows": imp.judge(kind, got["rows"], tc.refs(user["org_id"]), see_price=_money(user))})
 
 
 class RowsIn(BaseModel):
@@ -505,7 +505,7 @@ class RowsIn(BaseModel):
 @router.post("/import/{kind}/check")
 def import_check(kind: str, body: RowsIn, request: Request, user: dict = Depends(tc.editor)):
     tc.need(kind in imp.COLS, 404, "Not found.")
-    return packed(request, {"kind": kind, "rows": imp.judge(kind, body.rows, tc.refs(user["org_id"]))})
+    return packed(request, {"kind": kind, "rows": imp.judge(kind, body.rows, tc.refs(user["org_id"]), see_price=_money(user))})
 
 
 @router.post("/import/{kind}/save")

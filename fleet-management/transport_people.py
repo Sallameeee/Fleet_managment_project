@@ -186,6 +186,9 @@ def _info(body: dict, refs: tc.Refs) -> dict:
     if f.get("licence_expiry"):
         f["licence_expiry"] = str(f["licence_expiry"])[:10]
         date.fromisoformat(f["licence_expiry"])
+    for k in ("home_lat", "home_lng"):
+        if k in f:
+            f[k] = float(f[k]) if f[k] not in (None, "") else None
     if f.get("usual_vehicle_id") and f["usual_vehicle_id"] not in refs.vehicles:
         f["usual_vehicle_id"] = None
     return f

@@ -236,7 +236,7 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
                 and _fit(by_v.get(vid, []), take, place, turn)[0] != "busy"
         if bus_now and ok(bus_now):
             return bus_now, "line"
-        own = d.get("usual_vehicle_id")
+        own = d.get("own_bus") or d.get("usual_vehicle_id")
         if own and ok(own):
             return own, "own"
         frees = [v for v in vehicles.values() if v["id"] not in by_v and ok(v["id"])]

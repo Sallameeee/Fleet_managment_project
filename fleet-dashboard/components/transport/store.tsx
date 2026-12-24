@@ -100,7 +100,9 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
   const [saving, setSaving] = useState(0);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
-  const [stacks, setStacks] = useState<{ undo: string[]; redo: string[] }>({ undo: [], redo: [] });
+  const [stacks, setShown] = useState<{ undo: string[]; redo: string[] }>({ undo: [], redo: [] });
+  const hist = useRef(stacks);
+  const setStacks = useCallback((x: typeof stacks | ((s: typeof stacks) => typeof stacks)) => { hist.current = typeof x === "function" ? x(hist.current) : x; setShown(hist.current); }, []);
   const at = useRef<Snap | null>(null);
   const dayRef = useRef(day);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -226,13 +228,14 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
         return null;
       }
     });
-  }, [day, merge, put, reload, run, toast]);
+  }, [day, merge, put, reload, run, setStacks, toast]);
 
+  // waits its turn behind the changes still being saved, so it always takes back the latest one
   const step = useCallback(async (from: "undo" | "redo") => {
-    const id = stacks[from][stacks[from].length - 1];
-    if (!id) return;
-    setStacks((x) => ({ ...x, [from]: x[from].slice(0, -1) }));
     await run(async () => {
+      const id = hist.current[from][hist.current[from].length - 1];
+      if (!id) return;
+      setStacks((x) => ({ ...x, [from]: x[from].slice(0, -1) }));
       try {
         const d = await api<DayOut>(`/plan/${day}/revert`, { method: "POST", body: { batch: id } });
         merge(d, false, true);
@@ -245,12 +248,12 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
         await reload();
       }
     });
-  }, [day, merge, reload, run, stacks, toast, tx]);
+  }, [day, merge, reload, run, setStacks, toast, tx]);
 
   const rows = useMemo(() => (snap ? [...snap.rows.values()].sort((a, b) => a.depart_min - b.depart_min) : []), [snap]);
   return {
     day, rows, byId: snap?.rows ?? new Map(), issues: snap?.issues ?? {}, counts: snap?.counts ?? null, meta: snap?.meta ?? null, loading: !snap && !error, error, saving, savedAt, fresh,
-    canUndo: stacks.undo.length > 0, canRedo: stacks.redo.length > 0, reload, change, undo: () => step("undo"), redo: () => step("redo"), take: (d) => merge(d, true, true),
+    canUndo: stacks.undo.length > 0 || saving > 0, canRedo: stacks.redo.length > 0, reload, change, undo: () => step("undo"), redo: () => step("redo"), take: (d) => merge(d, true, true),
   };
 }
 

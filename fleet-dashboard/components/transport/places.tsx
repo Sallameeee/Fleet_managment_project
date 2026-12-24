@@ -22,7 +22,7 @@ export async function findPlaces(q: string, lang: string): Promise<GeocodeResult
   if (p) return [{ name: (await nameOf(p[0], p[1], lang)) ?? `${p[1].toFixed(4)}, ${p[0].toFixed(4)}`, place: `${p[1].toFixed(5)}, ${p[0].toFixed(5)}`, center: p }];
   if (q.trim().length < 2 || !MAPBOX_TOKEN) return [];
   try {
-    const r = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q.trim())}.json?access_token=${MAPBOX_TOKEN}&country=eg&proximity=31.2357,30.0444&language=${lang},ar&limit=6`);
+    const r = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q.trim())}.json?access_token=${MAPBOX_TOKEN}&country=eg&proximity=31.2357,30.0444&language=${lang === "ar" ? "ar" : `${lang},ar`}&limit=6`);
     const d = await r.json();
     return (d.features ?? []).map((f: { text: string; place_name: string; center: [number, number] }) => ({ name: f.text, place: f.place_name, center: f.center }));
   } catch { return []; }
@@ -30,7 +30,7 @@ export async function findPlaces(q: string, lang: string): Promise<GeocodeResult
 export async function nameOf(lng: number, lat: number, lang: string): Promise<string | null> {
   if (!MAPBOX_TOKEN) return null;
   try {
-    const r = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_TOKEN}&language=${lang},ar&types=poi,address,neighborhood,locality,place&limit=1`);
+    const r = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_TOKEN}&language=${lang === "ar" ? "ar" : `${lang},ar`}&types=poi,address,neighborhood,locality,place&limit=1`);
     return (await r.json()).features?.[0]?.text ?? null;
   } catch { return null; }
 }

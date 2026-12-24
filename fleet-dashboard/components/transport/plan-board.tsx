@@ -64,7 +64,7 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
     // on to the next line that is still empty (this one stays if it still lacks its bus)
     const order = seen.length ? seen : usable;
     const i = order.findIndex((x) => x.key === g.key);
-    const own = refs.driver.get(id)?.usual_vehicle_id;
+    const own = refs.own(id);
     const full = kind === "driver" ? g.live.every((r) => r.vehicle_id) || (withBus && !!own && !busyB.has(own)) : g.live.every((r) => r.driver_id);
     if (!full) { setSide(kind === "driver" ? "bus" : "driver"); setAt(g.key); return; }
     const next = [...order.slice(i + 1), ...order.slice(0, i)].find(lacks);
@@ -135,7 +135,7 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {people.map((c) => {
             const d = side === "driver" ? refs.driver.get(c.id) : null, b = side === "bus" ? refs.bus.get(c.id) : null;
-            const own = d?.usual_vehicle_id && !busyB.has(d.usual_vehicle_id) ? refs.bus.get(d.usual_vehicle_id) : null;
+            const ownId = refs.own(d?.id), own = ownId && !busyB.has(ownId) ? refs.bus.get(ownId) : null;
             return (
               <button key={c.id} type="button" draggable onDragStart={(e) => { e.dataTransfer.setData("text/tr", JSON.stringify({ id: c.id, what: side })); e.dataTransfer.setData(`tr/${side}`, "1"); }} onClick={() => cur && place(cur, c.id, side)}
                 className={cx("tr-person", c.best && "is-best", !cur && "cursor-grab")}>

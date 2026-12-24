@@ -25,8 +25,12 @@ export function toDate(iso: string | Date | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+const made = new Map<string, Intl.DateTimeFormat>(); // making a formatter is slow: once per kind
 function fmt(d: Date, lang: string, opts: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat(localeFor(lang), { ...opts, timeZone: TZ }).format(d);
+  const loc = localeFor(lang), k = loc + JSON.stringify(opts);
+  let f = made.get(k);
+  if (!f) made.set(k, (f = new Intl.DateTimeFormat(loc, { ...opts, timeZone: TZ })));
+  return f.format(d);
 }
 
 /** "9:08 AM" / "٩:٠٨ ص" (Cairo). */

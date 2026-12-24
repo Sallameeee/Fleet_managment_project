@@ -11,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act, addDays, clock, dayName, phoneShow, shortName, today, type Absence, type Bus, type Driver, type Pref, type Row } from "@/lib/transport";
+import { PlaceSearch } from "./places";
 import { DriverRating } from "./rating";
 import { useGet, useTransport } from "./store";
 import { DirMark, LEAVE, LICENCE, delayText, linesN, offText, tripsN } from "./words";
@@ -306,7 +307,8 @@ export function CodeDialog({ ids, onClose, given }: { ids: string[]; onClose: ()
 export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () => void; onSaved?: (id: string) => void }) {
   const { tx } = useT();
   const { refs, reload } = useTransport();
-  const [v, setV] = useState<Record<string, string>>({ name: d?.name ?? "", phone: phoneShow(d?.phone).replace(/ /g, ""), licence_type: d?.licence_type ?? "", licence_expiry: d?.licence_expiry ?? "", employment: d?.employment ?? "employee", contractor: d?.contractor ?? "", usual_vehicle_id: d?.usual_vehicle_id ?? "", home_name: d?.home_name ?? "", notes: d?.notes ?? "" });
+  const [v, setV] = useState<Record<string, string>>({ name: d?.name ?? "", phone: phoneShow(d?.phone).replace(/ /g, ""), licence_type: d?.licence_type ?? "", licence_expiry: d?.licence_expiry ?? "", employment: d?.employment ?? "employee", contractor: d?.contractor ?? "", usual_vehicle_id: d?.usual_vehicle_id ?? "", home_name: d?.home_name ?? "", home_lat: d?.home_lat != null ? String(d.home_lat) : "", home_lng: d?.home_lng != null ? String(d.home_lng) : "", notes: d?.notes ?? "" });
+  const [round, setRound] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [codes, setCodes] = useState<Code | null>(null);
@@ -319,7 +321,7 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
       const r = await act("/drivers", { ...body, with_code: true });
       await reload();
       onSaved?.((r.driver as { id: string }).id);
-      if (more) { setV((x) => ({ ...x, name: "", phone: "", home_name: "", notes: "", usual_vehicle_id: "", licence_expiry: "" })); document.getElementById("dr-name")?.focus(); }
+      if (more) { setV((x) => ({ ...x, name: "", phone: "", home_name: "", home_lat: "", home_lng: "", notes: "", usual_vehicle_id: "", licence_expiry: "" })); setRound((n) => n + 1); document.getElementById("dr-name")?.focus(); }
       else if (r.code) setCodes(r.code as Code);
       else onClose();
     } catch (e) { setErr((e as Error).message); }
@@ -335,7 +337,7 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
         <Field label={tx("Licence", "نوع الرخصة")}><select className="field" value={v.licence_type} onChange={set("licence_type")}><option value="">–</option>{Object.entries(LICENCE).map(([k, w]) => <option key={k} value={k}>{tx(...w)}</option>)}</select></Field>
         <Field label={tx("Licence expires", "انتهاء الرخصة")}><input type="date" className="field" value={v.licence_expiry} onChange={set("licence_expiry")} /></Field>
         <Field label={tx("Usual bus", "الحافلة المعتادة")}><select className="field" value={v.usual_vehicle_id} onChange={set("usual_vehicle_id")}><option value="">–</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select></Field>
-        <Field label={tx("Lives in", "السكن")} hint={tx("Used to find who is nearest.", "يساعد في معرفة الأقرب.")}><input className="field" value={v.home_name} onChange={set("home_name")} /></Field>
+        <Field label={tx("Lives in", "السكن")} hint={v.home_lat ? tx("Placed on the map, used to find who is nearest.", "حُدد مكانه على الخريطة، ويُستخدم لمعرفة الأقرب.") : tx("Pick it from the list, so it counts when looking for the nearest.", "اختره من القائمة ليُحسب عند البحث عن الأقرب.")}><PlaceSearch key={round} value={v.home_name} placeholder={tx("Area or street", "المنطقة أو الشارع")} onText={(t) => setV((x) => ({ ...x, home_name: t, home_lat: "", home_lng: "" }))} onPick={(r) => setV((x) => ({ ...x, home_name: r.name, home_lat: String(r.center[1]), home_lng: String(r.center[0]) }))} /></Field>
         <Field label={tx("Works as", "جهة العمل")}><select className="field" value={v.employment} onChange={set("employment")}><option value="employee">{tx("Company driver", "سائق الشركة")}</option><option value="subcontractor">{tx("Subcontractor", "متعاقد")}</option></select></Field>
         {v.employment === "subcontractor" && <Field label={tx("Contractor", "اسم المقاول")}><input className="field" value={v.contractor} onChange={set("contractor")} /></Field>}
         <Field label={tx("Notes", "ملاحظات")} className="sm:col-span-2"><textarea className="field min-h-[60px]" value={v.notes} onChange={set("notes")} /></Field>

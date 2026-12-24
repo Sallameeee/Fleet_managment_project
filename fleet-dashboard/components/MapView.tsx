@@ -107,6 +107,8 @@ export default function MapView({
   className,
   interactive = true,
   styleSwitcher = false,
+  early = false,
+  bounds,
   onReady,
   onMapClick,
   onStyleChange,
@@ -117,6 +119,10 @@ export default function MapView({
   interactive?: boolean;
   /** Show a compact base-map style switcher (Streets/Satellite/…). */
   styleSwitcher?: boolean;
+  /** Call onReady as soon as the style can take layers, without waiting for every tile. */
+  early?: boolean;
+  /** Open on this box instead of center/zoom. */
+  bounds?: [[number, number], [number, number]] | null;
   onReady?: (map: mapboxgl.Map) => void;
   onMapClick?: (lngLat: { lng: number; lat: number }) => void;
   /** Fires after any style reload (theme OR switcher), so callers re-add layers. */
@@ -175,10 +181,11 @@ export default function MapView({
       zoom,
       interactive,
       attributionControl: true,
+      ...(bounds ? { bounds, fitBoundsOptions: { padding: 60, maxZoom: 14 } } : {}),
     });
     mapRef.current = map;
 
-    map.on("load", () => {
+    map.once(early ? "style.load" : "load", () => {
       applyLabelLanguage(map);
       onReadyRef.current?.(map);
     });

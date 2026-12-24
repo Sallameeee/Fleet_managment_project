@@ -16,7 +16,7 @@ import FleetMap, { type Fit } from "@/components/transport/map";
 import { PersonDrawer } from "@/components/transport/person";
 import { DriverMessage } from "@/components/transport/plan-tools";
 import { useTransport } from "@/components/transport/store";
-import { DirMark, LineName, linesN, tripsN, untilText } from "@/components/transport/words";
+import { agree, DirMark, LineName, linesN, tripsN, untilText } from "@/components/transport/words";
 
 type State = "all" | "need" | "running" | "late" | "upcoming" | "done" | "missed";
 const STATES: State[] = ["need", "running", "late", "upcoming", "done", "missed"];
@@ -97,7 +97,7 @@ function Lead({ s, published }: { s: Tally; published: boolean }) {
   return (
     <div className="mb-7">
       <p className="t-lead">
-        {tx(`${linesN(s.covered, "en")} covered`, `${linesN(s.covered, lang)} ${s.covered === 1 ? "مغطى" : s.covered === 2 ? "مغطيان" : "مغطاة"}`)}{s.uncovered ? <>{lang === "ar" ? "، " : ", "}<span className="text-bad">{lang === "ar" ? `و${linesN(s.uncovered, lang)} ${s.uncovered === 1 ? "يحتاجك" : s.uncovered === 2 ? "يحتاجانك" : "تحتاجك"}` : `${num(s.uncovered, "en")} need${s.uncovered === 1 ? "s" : ""} you`}</span></> : tx(". Nothing is open.", "، ولا شيء معلّق.")}
+        {tx(`${linesN(s.covered, "en")} covered`, `${linesN(s.covered, lang)} ${agree(s.covered, "مغطى", "مغطيان", "مغطاة", "مغطى")}`)}{s.uncovered ? <>{lang === "ar" ? "، " : ", "}<span className="text-bad">{lang === "ar" ? `و${linesN(s.uncovered, lang)} ${agree(s.uncovered, "يحتاجك", "يحتاجانك", "تحتاجك", "يحتاجك")}` : `${num(s.uncovered, "en")} need${s.uncovered === 1 ? "s" : ""} you`}</span></> : tx(". Nothing is open.", "، ولا شيء معلّق.")}
       </p>
       <div className="mt-3.5 flex h-[9px] w-full gap-[2px] overflow-hidden rounded-full" role="img" aria-label={seg.map((x) => `${x[1]} ${x[2]}`).join(", ")}>
         {seg.map((x, i) => x[1] > 0 && <span key={i} className={cx("h-full transition-[width] duration-700", x[0])} style={{ width: `${(x[1] / total) * 100}%` }} />)}
@@ -105,7 +105,7 @@ function Lead({ s, published }: { s: Tally; published: boolean }) {
       <p className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[13.5px]">
         {seg.map((x, i) => (x[1] > 0 || i < 2) && <span key={i} className="inline-flex items-center gap-1.5"><span className={cx("h-[9px] w-[9px] rounded-[2px]", x[0])} /><span className="font-medium tnum text-fg">{num(x[1], lang)}</span><span className="text-muted">{x[2]}</span></span>)}
         {s.late > 0 && <span className="inline-flex items-center gap-1.5"><Dot tone="warn" /><span className="font-medium tnum text-warn">{num(s.late, lang)}</span><span className="text-muted">{tx("late", "متأخرة")}</span></span>}
-        {published && s.to_confirm > 0 && <span className="inline-flex items-center gap-1.5 text-muted"><Ic n="check" size={14} />{tx(`${num(s.confirmed, "en")} of ${num(s.to_confirm + s.confirmed, "en")} trips confirmed`, `أُكدت ${num(s.confirmed, lang)} من ${num(s.to_confirm + s.confirmed, lang)} رحلة`)}</span>}
+        {published && s.to_confirm > 0 && <span className="inline-flex items-center gap-1.5 text-muted"><Ic n="check" size={14} />{tx(`${num(s.confirmed, "en")} of ${num(s.to_confirm, "en")} coming trips confirmed`, `أُكدت ${num(s.confirmed, lang)} من ${num(s.to_confirm, lang)} رحلة قادمة`)}</span>}
       </p>
     </div>
   );

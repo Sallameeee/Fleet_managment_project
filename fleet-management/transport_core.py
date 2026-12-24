@@ -346,6 +346,10 @@ class Refs:
             self.drivers[p["id"]] = {**{k: v for k, v in i.items() if k not in ("code_hash", "code_salt")},
                                      "id": p["id"], "name": p["name"], "phone": p.get("phone"), "has_code": bool(i.get("code_hash")),
                                      "status": i.get("status") or ("active" if p.get("is_active") else "suspended")}
+        # the bus that goes with a driver: the one on their page, or the bus of the line they usually drive
+        by_line = {x["default_driver_id"]: x["default_vehicle_id"] for x in got["lines"] if x.get("active") and x.get("default_driver_id") and x.get("default_vehicle_id")}
+        for did, d in self.drivers.items():
+            d["own_bus"] = d.get("usual_vehicle_id") or by_line.get(did)
         vi = {v["vehicle_id"]: v for v in got["vinfo"]}
         self.vehicles = {}
         for v in got["vehicles"]:

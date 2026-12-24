@@ -17,10 +17,14 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 
 /* ------------------------------------------------------------- numbers --- */
 
+const numerals = new Map<string, Intl.NumberFormat>(); // made once per kind: making one is slow
 /** "1,204" / "١٬٢٠٤" — one numeral style per language, everywhere. */
 export function num(v: number | null | undefined, lang: string, digits = 0): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "–";
-  return new Intl.NumberFormat(localeFor(lang), { maximumFractionDigits: digits }).format(v);
+  const k = `${localeFor(lang)}${digits}`;
+  let f = numerals.get(k);
+  if (!f) numerals.set(k, (f = new Intl.NumberFormat(localeFor(lang), { maximumFractionDigits: digits })));
+  return f.format(v);
 }
 
 /** English and Arabic counted nouns in one call.

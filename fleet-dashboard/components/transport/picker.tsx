@@ -84,9 +84,8 @@ export function giveDriver(refs: Refs, rows: Row[], take: Row[], did: string | n
   const fromBus = take.find((t) => t.vehicle_id)?.vehicle_id ?? null;
   for (const r of give) set(r, { driver_id: from });
   if (withBus) {
-    const d = refs.driver.get(did);
     const now = give[0]?.vehicle_id ?? his[0]?.vehicle_id ?? null;
-    let bus = now ?? d?.usual_vehicle_id ?? null;
+    let bus = now ?? refs.own(did);
     if (bus && refs.busOff(bus, day)) bus = null;
     if (bus && !now) {                                   // his usual bus may be out with someone else
       const used = rows.filter((r) => alive(r) && r.vehicle_id === bus && !ids.has(r.id));
@@ -194,7 +193,7 @@ const where = (r: Row | undefined, refs: Refs, lang: string) => (r ? `${r.name ?
 
 function DriverLine({ d, c, refs }: { d: Driver; c: Cand; refs: Refs }) {
   const { lang } = useT();
-  const bus = d.usual_vehicle_id ? refs.bus.get(d.usual_vehicle_id) : undefined;
+  const bus = refs.bus.get(refs.own(d.id) ?? "");
   return (
     <>
       <Avatar name={d.name} size={28} />

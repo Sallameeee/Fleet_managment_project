@@ -18,7 +18,7 @@ import { PlanBoard } from "@/components/transport/plan-board";
 import { PublishDialog } from "@/components/transport/plan-publish";
 import { CopyDialog, DriverMessage, ExtraDialog, FillDialog, HistoryDrawer, PasteDialog, Unconfirmed } from "@/components/transport/plan-tools";
 import { PersonDrawer } from "@/components/transport/person";
-import { LineName, dirWord, driversN, issueText, linesN, whyText } from "@/components/transport/words";
+import { agree, LineName, dirWord, driversN, issueText, linesN, whyText } from "@/components/transport/words";
 
 type Filter = "all" | "need" | "changed" | "waiting";
 type Open = null | "publish" | "copy" | "templates" | "extra" | "paste" | "fill" | "history" | "help" | "start" | { note: Group } | { message: string } | { person: ["driver" | "vehicle", string] } | { who: Group } | { pub: string[] };
@@ -126,7 +126,9 @@ export default function PlanPage() {
   }, [shown]);
 
   /* --------------------------------------------------------- suggestions --- */
-  const holes = need.filter((g) => g.empty).slice(0, 14).flatMap((g) => g.live.filter((r) => !r.driver_id || !r.vehicle_id).map((r) => r.id)).join(",");
+  // only for a handful of open lines: a day being filled from scratch asks for nobody's advice
+  const open14 = need.filter((g) => g.empty);
+  const holes = view === "board" || open14.length > 14 ? "" : open14.flatMap((g) => g.live.filter((r) => !r.driver_id || !r.vehicle_id).map((r) => r.id)).join(",");
   const [sug, setSug] = useState<Suggest>({});
   useEffect(() => {
     if (!holes || !edit) return;
@@ -210,7 +212,7 @@ export default function PlanPage() {
       {!plan.loading && !!groups.length && (
         <div className="mb-6">
           <p className="t-lead max-w-[62ch]">
-            {need.length ? <>{tx(`${linesN(run.length - need.length, "en")} ready, `, `${linesN(run.length - need.length, lang)} ${run.length - need.length > 10 || run.length - need.length === 1 ? "جاهز" : "جاهزة"}، و`)}<button type="button" className="text-warn underline decoration-warn-line underline-offset-4" onClick={() => { setView("list"); setFilter("need"); }}>{tx(`${num(need.length, "en")} need you`, `${linesN(need.length, lang)} ${need.length > 10 || need.length === 1 ? "يحتاج" : "تحتاج"} قرارك`)}</button></>
+            {need.length ? <>{tx(`${linesN(run.length - need.length, "en")} ready, `, `${linesN(run.length - need.length, lang)} ${agree(run.length - need.length, "جاهز", "جاهزان", "جاهزة", "جاهز")}، و`)}<button type="button" className="text-warn underline decoration-warn-line underline-offset-4" onClick={() => { setView("list"); setFilter("need"); }}>{tx(`${num(need.length, "en")} need you`, `${linesN(need.length, lang)} ${agree(need.length, "يحتاج", "يحتاجان", "تحتاج", "يحتاج")} قرارك`)}</button></>
               : tx(`All ${linesN(run.length, "en")} are ready.`, `كل الخطوط جاهزة: ${linesN(run.length, lang)}.`)}
           </p>
           <p className="mt-1 text-[13.5px] text-muted">

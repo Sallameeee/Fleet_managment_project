@@ -3,6 +3,7 @@
 // Drivers, buses or lines from an Excel file: template, preview with every
 // problem said on its row, fix it here, save. Uploading again never doubles.
 
+import { agree } from "./words";
 import { useMemo, useRef, useState } from "react";
 import { Chip, Dialog, Ic, Segmented, cx, num, type Tone } from "@/components/ui";
 import { useT } from "@/lib/i18n";
@@ -29,6 +30,7 @@ export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => voi
   const [show, setShow] = useState<"all" | "error" | "change">("all");
   const [done, setDone] = useState<{ new: number; updated: number; same: number; errors: unknown[] } | null>(null);
   const [over, setOver] = useState(false);
+  const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const n = useMemo(() => ({ new: rows?.filter((r) => r.status === "new").length ?? 0, update: rows?.filter((r) => r.status === "update").length ?? 0, same: rows?.filter((r) => r.status === "same").length ?? 0, error: rows?.filter((r) => r.status === "error").length ?? 0 }), [rows]);
   const take = async (f?: File | null) => {
@@ -47,9 +49,23 @@ export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => voi
     try { setRows((await act(`/import/${kind}/check`, { rows: next.map((r) => ({ row: r.row, values: r.values })) })).rows as R[]); } catch (e) { setErr((e as Error).message); }
     setBusy(null);
   };
+  // a few rows at a time: the count moves, and a lost connection keeps what was saved (the same file continues from there)
   const save = async () => {
-    setBusy("save"); setErr(null);
-    try { const r = await act(`/import/${kind}/save`, { rows: rows!.filter((x) => x.status !== "error").map((x) => ({ row: x.row, values: x.values })) }); await reload(); setDone(r as unknown as typeof done); } catch (e) { setErr((e as Error).message); }
+    const all = rows!.filter((x) => x.status === "new" || x.status === "update"), size = kind === "lines" ? 5 : 20;
+    const sum = { new: 0, updated: 0, same: n.same, errors: [] as unknown[] };
+    setBusy("save"); setErr(null); setAt(0);
+    try {
+      for (let i = 0; i < all.length; i += size) {
+        const r = (await act(`/import/${kind}/save`, { rows: all.slice(i, i + size).map((x) => ({ row: x.row, values: x.values })) })) as unknown as NonNullable<typeof done>;
+        sum.new += r.new; sum.updated += r.updated; sum.same += r.same; sum.errors.push(...r.errors);
+        setAt(Math.min(all.length, i + size));
+      }
+      await reload(); setDone(sum);
+    } catch (e) {
+      setErr(`${(e as Error).message} ${tx("What was saved stays saved. Press save again to continue.", "ما حُفظ محفوظ. اضغط حفظ مرة أخرى للمتابعة.")}`);
+      await reload();
+      try { setRows((await act(`/import/${kind}/check`, { rows: rows!.map((r) => ({ row: r.row, values: r.values })) })).rows as R[]); } catch { /* the message above already says it */ }
+    }
     setBusy(null);
   };
   const S: Record<R["status"], [string, Tone]> = { new: [tx("New", "جديد"), "good"], update: [tx("Changes", "تعديل"), "info"], same: [tx("No change", "بلا تغيير"), "none"], error: [tx("Needs fixing", "يحتاج تصحيحًا"), "bad"] };
@@ -59,7 +75,7 @@ export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => voi
   const good = n.new + n.update;
   return (
     <Dialog open onClose={onClose} size={rows && !done ? "xl" : "md"} title={tx(...TITLE[kind])}
-      footer={done ? <div className="flex justify-end"><button className="btn btn-primary" onClick={onClose} autoFocus>{tx("Done", "تم")}</button></div> : rows ? <div className="flex flex-wrap items-center justify-between gap-3"><button className="btn btn-quiet" onClick={() => { setRows(null); setErr(null); }}>{tx("Another file", "ملف آخر")}</button><span className="flex items-center gap-3"><span className="text-[13px] text-muted">{n.error > 0 && tx(`${n.error} rows are left out until fixed`, `${num(n.error, lang)} صفوف لن تُحفظ قبل تصحيحها`)}</span><button className="btn btn-primary" disabled={!good || !!busy} onClick={() => void save()}>{busy === "save" ? tx("Saving…", "جارٍ الحفظ…") : tx(`Save ${good}`, `حفظ ${num(good, lang)}`)}</button></span></div> : undefined}>
+      footer={done ? <div className="flex justify-end"><button className="btn btn-primary" onClick={onClose} autoFocus>{tx("Done", "تم")}</button></div> : rows ? <div className="flex flex-wrap items-center justify-between gap-3"><button className="btn btn-quiet" onClick={() => { setRows(null); setErr(null); }}>{tx("Another file", "ملف آخر")}</button><span className="flex items-center gap-3"><span className="text-[13px] text-muted">{n.error > 0 && tx(n.error === 1 ? "One row is left out until fixed" : `${n.error} rows are left out until fixed`, agree(n.error, "صف واحد لن يُحفظ قبل تصحيحه", "صفان لن يُحفظا قبل تصحيحهما", `${num(n.error, lang)} صفوف لن تُحفظ قبل تصحيحها`, `${num(n.error, lang)} صفًا لن تُحفظ قبل تصحيحها`))}</span><button className="btn btn-primary" disabled={!good || !!busy} onClick={() => void save()}>{busy === "save" ? (good > 20 || kind === "lines" ? <span className="tnum">{tx(`Saving, ${at} of ${good}`, `جارٍ الحفظ، ${num(at, lang)} من ${num(good, lang)}`)}</span> : tx("Saving…", "جارٍ الحفظ…")) : tx(`Save ${good}`, `حفظ ${num(good, lang)}`)}</button></span></div> : undefined}>
       {err && <p className="note note-bad mb-3">{err}</p>}
       {done ? <div className="py-3"><p className="flex items-center gap-2 text-[16px] font-medium text-fg"><Ic n="check" size={19} className="text-accent" />{tx("Saved", "تم الحفظ")}</p><p className="mt-1.5 text-body">{tx(`${done.new} added, ${done.updated} updated, ${done.same} unchanged.`, `أُضيف ${num(done.new, lang)}، وعُدّل ${num(done.updated, lang)}، وبقي ${num(done.same, lang)} كما هو.`)}</p>{done.errors.length > 0 && <p className="mt-1 text-warn">{tx(`${done.errors.length} were not saved.`, `لم يُحفظ ${num(done.errors.length, lang)}.`)}</p>}</div>
         : !rows ? <>
@@ -76,7 +92,7 @@ export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => voi
             <tbody>{list.slice(0, 400).map((r) => (
               <tr key={r.row} className={r.status === "error" ? "row-bad align-top" : "align-top"}>
                 <td className="tnum text-faint">{num(r.row, lang)}</td>
-                <td className="min-w-[150px] !whitespace-normal"><Chip tone={S[r.status][1]}>{S[r.status][0]}</Chip>{[...r.errors, ...r.warnings].map((e, i) => <span key={i} className={cx("mt-1 block text-[12.5px]", i < r.errors.length ? "text-bad" : "text-warn")}>{lang === "ar" ? e.ar : e.en}</span>)}{r.status === "update" && <span className="mt-1 block text-[12.5px] text-muted">{r.changes.map((c) => `${label(c.field)}: ${val(c.field, c.from)} ← ${val(c.field, c.to)}`.replace("←", lang === "ar" ? "←" : "→")).join(lang === "ar" ? "، " : ", ")}</span>}</td>
+                <td className="min-w-[150px] !whitespace-normal"><Chip tone={S[r.status][1]}>{S[r.status][0]}</Chip>{[...r.errors, ...r.warnings].map((e, i) => <span key={i} className={cx("mt-1 block text-[12.5px]", i < r.errors.length ? "text-bad" : "text-warn")}>{lang === "ar" ? e.ar : e.en}</span>)}{r.status === "update" && <span className="mt-1 block text-[12.5px] text-muted">{r.changes.map((c) => c.field === "stops" ? tx("new stops", "محطات جديدة") : `${label(c.field)}: ${val(c.field, c.from)} ← ${val(c.field, c.to)}`.replace("←", lang === "ar" ? "←" : "→")).join(lang === "ar" ? "، " : ", ")}</span>}</td>
                 {COLS[kind].map(([f]) => { const bad = r.errors.some((e) => e.field === f), v = r.values[f]; return <td key={f}>{bad || r.status === "error" ? <input className={cx("field field-sm min-w-[90px]", bad && "!border-bad-solid")} defaultValue={v == null ? "" : String(v)} onBlur={(e) => { if (e.target.value !== (v == null ? "" : String(v))) void check(rows.map((x) => (x === r ? { ...x, values: { ...x.values, [f]: e.target.value } } : x))); }} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} /> : <bdi>{v == null || v === "" ? <span className="text-faint">–</span> : String(v)}</bdi>}</td>; })}
               </tr>
             ))}</tbody>

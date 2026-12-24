@@ -295,8 +295,9 @@ LIC = {"اولي": "first", "درجه اولي": "first", "اولى": "first", "
        "second": "second", "ثالثه": "third", "درجه ثالثه": "third", "تالته": "third", "3": "third", "third": "third", "خاصه": "private", "private": "private"}
 
 
-def judge(kind: str, rows: list, refs: tc.Refs) -> list:
+def judge(kind: str, rows: list, refs: tc.Refs, *, see_price: bool = True) -> list:
     out = []
+    book = tl.stops_many([r.get("route_id") for r in refs.runs.values() if r["active"]]) if kind == "lines" and any((r.get("values") or r).get("stops") for r in rows) else {}
     seen: dict = {}
     for r in rows:
         v = {k: x for k, x in (r.get("values") or {}).items()}
@@ -378,7 +379,9 @@ def judge(kind: str, rows: list, refs: tc.Refs) -> list:
                     if n is None or not lo <= n <= hi:
                         bad(f, f"{ar} غير صحيح: «{v[f]}».", f"“{v[f]}” is not a valid number.")
                     data[f] = n
-            if v.get("price"):
+            if v.get("price") and not see_price:
+                warn.append({"field": "price", "ar": "السعر لن يُحفظ: يضيفه المالك أو المدير فقط.", "en": "The price is left out: only the owner or a manager can set it."})
+            elif v.get("price"):
                 try:
                     data["price"] = float(tc.en_digits(v["price"]).replace(",", "").replace("٫", "."))
                 except ValueError:
@@ -413,9 +416,25 @@ def judge(kind: str, rows: list, refs: tc.Refs) -> list:
         elif key:
             seen[key] = r["row"]
         change = _changes(kind, data, old, refs) if old else []
+        if old and data.get("stops") and _moved(data["stops"], old, refs, book):
+            change.append({"field": "stops", "from": None, "to": len(data["stops"])})
         out.append({"row": r["row"], "values": r.get("values"), "status": "error" if err else "new" if not old else "update" if change else "same",
                     "changes": change, "errors": err, "warnings": warn, "id": old["id"] if old else None, "data": data})
     return out
+
+
+def _moved(new: list, line: dict, refs: tc.Refs, book: dict) -> bool:
+    """The stops in the file are not the line's stops today (another name, place, order or minute)."""
+    run = next((r for w in ("in", "out") for r in refs.runs_of.get(line["id"], []) if r["active"] and r["direction"] == w and r.get("route_id")), None)
+    if not run:
+        return True
+    now = book.get(run["route_id"]) or []
+    if run["direction"] == "out":
+        total = max((s.get("at_min") or 0) for s in now) if now else 0
+        now = [{**s, "at_min": total - (s.get("at_min") or 0)} for s in reversed(now)]
+    return len(now) != len(new) or any(
+        tc.norm(a["name"]) != tc.norm(b["name"]) or abs((a.get("lat") or 0) - b["lat"]) > 1e-4 or abs((a.get("lng") or 0) - b["lng"]) > 1e-4
+        or (b.get("at_min") is not None and abs((a.get("at_min") or 0) - b["at_min"]) > 1) for a, b in zip(now, new))
 
 
 def _changes(kind: str, data: dict, old: dict, refs: tc.Refs) -> list:
@@ -437,7 +456,7 @@ def _changes(kind: str, data: dict, old: dict, refs: tc.Refs) -> list:
 
 # ── writing ─────────────────────────────────────────────────────────────────
 def save(kind: str, rows: list, refs: tc.Refs, who: dict, *, see_price: bool = True) -> dict:
-    got = judge(kind, rows, refs)
+    got = judge(kind, rows, refs, see_price=see_price)
     res = {"new": 0, "updated": 0, "same": sum(1 for g in got if g["status"] == "same"), "errors": [g for g in got if g["status"] == "error"]}
     new = [g for g in got if g["status"] == "new"]
     upd = [g for g in got if g["status"] == "update"]

@@ -104,6 +104,7 @@ export class Refs {
   shift: Map<string, Shift>;
   runsOf: Map<string, Run[]>;
   byRoute: Map<string, Run>;
+  private withBus: Map<string, string>;
   constructor(raw: RefsRaw) {
     this.raw = raw;
     const m = <T extends { id: string }>(a: T[]) => new Map(a.map((x) => [x.id, x]));
@@ -115,11 +116,15 @@ export class Refs {
     this.shift = m(raw.shifts);
     this.runsOf = new Map();
     this.byRoute = new Map();
+    this.withBus = new Map(raw.lines.filter((l) => l.active && l.default_driver_id && l.default_vehicle_id).map((l) => [l.default_driver_id!, l.default_vehicle_id!]));
+    for (const d of raw.drivers) if (d.usual_vehicle_id) this.withBus.set(d.id, d.usual_vehicle_id);
     for (const r of raw.runs) {
       this.runsOf.set(r.line_id, [...(this.runsOf.get(r.line_id) ?? []), r]);
       if (r.route_id) this.byRoute.set(r.route_id, r);
     }
   }
+  /** The bus that goes with a driver: the one on their page, or the bus of the line they usually drive. */
+  own(driverId: string | null | undefined): string | null { return driverId ? this.withBus.get(driverId) ?? null : null; }
   get drivers() { return this.raw.drivers.filter((d) => d.status !== "removed"); }
   get buses() { return this.raw.vehicles.filter((b) => b.status !== "removed"); }
   get lines() { return this.raw.lines.filter((l) => l.active); }
@@ -212,11 +217,19 @@ export function match(hay: string, q: string): number {
 }
 
 /** Minute of the working day → "6:20 AM" / "٦:٢٠ ص"; after midnight it says so. */
+/** Making a formatter is slow and the plan writes hundreds of times: each kind is made once. */
+const made = new Map<string, Intl.DateTimeFormat>();
+function df(locale: string, o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const k = locale + JSON.stringify(o);
+  let f = made.get(k);
+  if (!f) made.set(k, (f = new Intl.DateTimeFormat(locale, o)));
+  return f;
+}
 export function clock(min: number | null | undefined, lang: string): string {
   if (min === null || min === undefined) return "–";
   const m = ((Math.round(min) % 1440) + 1440) % 1440;
   const d = new Date(Date.UTC(2026, 0, 1, Math.floor(m / 60), m % 60));
-  return new Intl.DateTimeFormat(localeFor(lang), { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(d);
+  return df(localeFor(lang), { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(d);
 }
 export const toInput = (min: number) => `${String(Math.floor((min % 1440) / 60)).padStart(2, "0")}:${String(Math.round(min) % 60).padStart(2, "0")}`;
 export function fromInput(v: string, near?: number): number | null {
@@ -227,7 +240,7 @@ export function fromInput(v: string, near?: number): number | null {
 }
 export function today(offset = 0): string {
   const d = new Date(Date.now() + offset * 86400000);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return df("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 export function addDays(day: string, n: number): string {
   const d = new Date(day + "T12:00:00Z");
@@ -235,13 +248,13 @@ export function addDays(day: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 export function dayName(day: string, lang: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" }): string {
-  return new Intl.DateTimeFormat(localeFor(lang), { ...opts, timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));
+  return df(localeFor(lang), { ...opts, timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));
 }
 /** 0 = Sunday … 6 = Saturday, as stored on a line. */
 export const DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];
 export const dow = (day: string) => new Date(day + "T12:00:00Z").getUTCDay();
 export function weekday(i: number, lang: string, style: "long" | "short" | "narrow" = "long"): string {
-  return new Intl.DateTimeFormat(localeFor(lang), { weekday: style, timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + i, 12)));
+  return df(localeFor(lang), { weekday: style, timeZone: "UTC" }).format(new Date(Date.UTC(2026, 0, 4 + i, 12)));
 }
 export const shortName = (n?: string | null) => {
   const w = (n ?? "").trim().split(/\s+/);

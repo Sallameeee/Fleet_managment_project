@@ -13,6 +13,8 @@ type Tx = (en: string, ar: string) => string;
 
 export const dirWord = (d: Dir, tx: Tx) => (d === "in" ? tx("To work", "ذهاب") : tx("Return", "عودة"));
 export const minutes = (n: number, lang: string) => plural(Math.abs(Math.round(n)), lang, ["min", "min"], ["دقيقة", "دقيقتان", "دقائق", "دقيقة"]);
+/** The Arabic word that follows a counted noun: 1, 2, 3 to 10 (and 103 to 110), the rest. */
+export const agree = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n % 100 >= 3 && n % 100 <= 10 ? few : many);
 export const linesN = (n: number, lang: string) => plural(n, lang, ["line", "lines"], ["خط واحد", "خطان", "خطوط", "خطًا"]);
 export const driversN = (n: number, lang: string) => plural(n, lang, ["driver", "drivers"], ["سائق واحد", "سائقان", "سائقين", "سائقًا"]);
 export const tripsN = (n: number, lang: string) => plural(n, lang, ["trip", "trips"], ["رحلة واحدة", "رحلتان", "رحلات", "رحلة"]);

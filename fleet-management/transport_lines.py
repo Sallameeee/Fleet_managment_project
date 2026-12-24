@@ -122,6 +122,21 @@ def stops_of(route_id: Optional[str], start: Optional[str] = None) -> list:
     if not route_id:
         return []
     ss = tc.rows(supabase.table("route_stops").select("id, name, lat, lng, stop_order, arrival_time, dwell_minutes").eq("route_id", route_id).order("stop_order"))
+    return _timed(ss, start)
+
+
+def stops_many(route_ids: list) -> dict:
+    """The stops of many routes at once: {route_id: stops}."""
+    got: dict = {}
+    ids = sorted({r for r in route_ids if r})
+    for i in range(0, len(ids), 80):
+        for s in tc.all_rows(lambda part=ids[i:i + 80]: supabase.table("route_stops").select("route_id, id, name, lat, lng, stop_order, arrival_time, dwell_minutes")
+                             .in_("route_id", part).order("route_id").order("stop_order").order("id")):
+            got.setdefault(s["route_id"], []).append(s)
+    return {k: _timed(v) for k, v in got.items()}
+
+
+def _timed(ss: list, start: Optional[str] = None) -> list:
     if not ss:
         return []
     t0 = tc.parse_time((start or ss[0]["arrival_time"] or "00:00")[:5]) or 0

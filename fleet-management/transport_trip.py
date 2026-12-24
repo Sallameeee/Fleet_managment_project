@@ -27,6 +27,11 @@ _done: "OrderedDict[str, tuple]" = OrderedDict()
 _lock = threading.Lock()
 
 
+def _apart(plan: Optional[datetime], real: Optional[datetime]) -> Optional[int]:
+    """Early or late, in whole minutes of the two times as they are shown (2:18 and 2:25 are 7 apart)."""
+    return (int(real.timestamp() // 60) - int(plan.timestamp() // 60)) * 60 if plan and real else None
+
+
 def code(no) -> Optional[str]:
     return f"TR-{no}" if no else None
 
@@ -127,7 +132,7 @@ def detail(user: dict, plan_id: str, with_track: bool = True) -> dict:
         arr, dep = eng._dt(v.get("arrival_time")), eng._dt(v.get("departure_time"))
         ref = (dep or arr) if i == 0 else arr
         stops.append({"id": s["id"], "name": s["name"], "lat": s["lat"], "lng": s["lng"], "planned": _iso(plan), "arrived": _iso(arr), "left": _iso(dep),
-                      "delta_s": round((ref - plan).total_seconds()) if ref and plan else None, "stood_s": round((dep - arr).total_seconds()) if arr and dep else None,
+                      "delta_s": _apart(plan, ref), "stood_s": round((dep - arr).total_seconds()) if arr and dep else None,
                       "status": v.get("status") or ("next" if lv and not lv.ended and lv.state.get("k") == i else None), "added": s["id"] in added})
     if r["status"] == "merged" and mine:                     # carried by another line: when that bus was at these stops
         for h in mine["helpers"]:
@@ -142,7 +147,7 @@ def detail(user: dict, plan_id: str, with_track: bool = True) -> dict:
                 arr, dep = eng._dt(v.get("arrival_time")), eng._dt(v.get("departure_time"))
                 plan = eng._dt(me["planned"])
                 me.update(by=h["plan_id"], expected=_iso(tc.at(day, s["new"])), arrived=_iso(arr), left=_iso(dep), status=v.get("status"),
-                          delta_s=round((arr - plan).total_seconds()) if arr and plan else None, stood_s=round((dep - arr).total_seconds()) if arr and dep else None)
+                          delta_s=_apart(plan, arr), stood_s=round((dep - arr).total_seconds()) if arr and dep else None)
 
     out = {"trip": {**tp.row_out(r), "outcome": r.get("outcome"), "facts": r.get("facts"), "started_at": r.get("started_at"), "ended_at": r.get("ended_at"), "cover": r.get("cover"),
                     "code": code((trip or {}).get("trip_no")), "plan_date": r["plan_date"], "trip_id": r.get("trip_id"), "published_at": r.get("published_at"), "source_gps": lv.source if lv else None},
@@ -232,7 +237,8 @@ def _timeline(refs: tc.Refs, r: dict, out: dict, day: date) -> list:
             line=c.get("for_line_id"), stops=len(next((h["stops"] for h in m["helpers"] if h["plan_id"] == r["id"]), [])) or None)
         if m["status"] == "undone":
             add(m.get("undone_at"), "merge_undone")
-    add(r.get("started_at"), "started", how=f.get("started_by"), delta_s=f.get("start_delay_s"))
+    go = next((s for s in out["stops"][:1] if s.get("arrived") and s.get("left")), None)     # leaving is leaving the first stop
+    add((go or {}).get("left") or r.get("started_at"), "started", how=f.get("started_by"), delta_s=go["delta_s"] if go else f.get("start_delay_s"))
     if f.get("driver_start"):
         add(f["driver_start"], "driver_start")
     for i, s in enumerate(out["stops"]):

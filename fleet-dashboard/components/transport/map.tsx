@@ -44,6 +44,8 @@ function arrow(fill: string, halo: string): ImageData {
   return g.getImageData(0, 0, s, s);
 }
 
+const box = (pts: [number, number][]): [[number, number], [number, number]] => { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); return [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]]; };
+
 export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, glide = 5200, className = "h-full w-full", switcher = false, onReady, plates = true, onMapClick, onStopMove }: {
   buses: MapBus[]; lines?: MapLine[]; stops?: MapStop[]; fit?: Fit | null; onPick?: (id: string | null) => void; glide?: number; className?: string; switcher?: boolean; onReady?: (m: mapboxgl.Map) => void; plates?: boolean; onMapClick?: (lng: number, lat: number) => void; onStopMove?: (id: string, lng: number, lat: number) => void;
 }) {
@@ -53,6 +55,7 @@ export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, g
   now.current = { buses, lines, stops, onPick, fit, glide, plates, onMapClick, onStopMove };
   const pos = useRef(new Map<string, { fx: number; fy: number; tx: number; ty: number; t0: number; hd: number | null }>());
   const raf = useRef(0), last = useRef(0), fitted = useRef("");
+  const open = useRef(fit?.pts.length ? box(fit.pts) : null);          // the first view, when it is known from the start
 
   const src = (id: string) => map.current?.getSource(id) as mapboxgl.GeoJSONSource | undefined;
   const drawBuses = useCallback((t: number): boolean => {
@@ -80,9 +83,9 @@ export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, g
   const doFit = useCallback(() => {
     const f = now.current.fit, m = map.current;
     if (!f || !m || f.key === fitted.current || !f.pts.length) return;
+    const first = !fitted.current;
     fitted.current = f.key;
-    const xs = f.pts.map((p) => p[0]), ys = f.pts.map((p) => p[1]);
-    m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: f.pad ?? 60, maxZoom: f.max ?? 14, duration: fitted.current ? 900 : 0 });
+    m.fitBounds(box(f.pts), { padding: f.pad ?? 60, maxZoom: f.max ?? 14, duration: first ? 0 : 900 });
   }, []);
 
   const setup = useCallback((m: mapboxgl.Map) => {
@@ -157,5 +160,5 @@ export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, g
     onReady?.(m);
   };
   if (!hasMapboxToken()) return <div className={`grid place-items-center bg-sunken text-muted ${className}`}>{tx("The map is not available.", "الخريطة غير متاحة.")}</div>;
-  return <MapView className={className} zoom={9.4} center={[31.32, 30.03]} styleSwitcher={switcher} onReady={ready} onStyleChange={(m) => { if (map.current) setup(m); }} />;
+  return <MapView className={className} zoom={9.4} center={[31.32, 30.03]} styleSwitcher={switcher} early bounds={open.current} onReady={ready} onStyleChange={(m) => { if (map.current) setup(m); }} />;
 }
