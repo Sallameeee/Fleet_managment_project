@@ -12,12 +12,13 @@ Commit and push (`main`, then fast-forward `CI`) after each stage.
 | 2 Data model, separation, roles, login | done (migrations 069, 070 applied) |
 | 3 Setup, driver management, Excel import | done |
 | 4 Daily plan, fast board, publishing, confirmation | done |
-| 5 Driver app (company driver) | done, app repo `9fbf071`, 1.8.0+11 |
+| 5 Driver app (company driver) | done, app repo `9fbf071`, 1.8.0+11, published as a normal update 2026-12-24 |
 | 6 Live map, trip page, covering a line | done |
 | 7 Demo company + simulated day | done (`nawras-demo`, history 25 Nov to 23 Dec 2026) |
 | 8 Rating, reports, owner's view | done |
 | 9 GPS devices endpoint, WhatsApp channel | done, both inactive until a provider / Meta credentials exist |
 | 10 Review as owner, dispatcher, driver | done on this machine against the live database; hosted backend is stopped |
+| Report, screenshots | written 2026-12-24, kept on this machine only (`docs/transport-module-report.md`, `docs/transport-screens/`), because this repository is public |
 | Isolation, University and School | done 2026-12-24 (90 addresses refused, second company could read or change nothing, 15 + 15 pages load) |
 
 **Blocked from outside:** the hosted backend stopped on 2026-12-23 15:06 UTC because Railway's trial ended ("Please select a plan").
@@ -90,9 +91,9 @@ the row keeps what the next plan should take (`tr_trips.keep`).
 - The simulated day can start at any hour: the morning wave is moved so that the story happens now. A driver whose app was opened in the
   last 24 hours is left to the real person holding the phone.
 
-## Follow-up task (queued, NOT started)
+## Follow-up task (started 2026-12-24, after the module and its report)
 
-A product video for this module. **Start it only after everything above is finished, deployed, verified and the report is written; then start at once, without asking.**
+A product video for this module. **It was to start only after everything above is finished, deployed, verified and the report is written; then at once, without asking.** Project folder: `G:\RouteMind_VIDEO` (never committed). Screens come from the local copy of the system while the hosted server is off.
 The full brief (rules, 19-scene script word for word, craft, review, deliverables) is in the local file `docs/transport-video-brief.local.md` (gitignored: this repository is public).
 In short: real screens of the demo organisation in Arabic with the simulated day running; Egyptian male voice from free tools; about 2 minutes at 1920x1080, plus a 40-second version under 16 MB (scenes 1, 2, 6, 9 to 13, 19) and three voice samples; project folder `G:\RouteMind_VIDEO`, outside the repositories, never committed. A scene whose feature does not work is removed and reported, never faked.
 What the module must therefore have working and good-looking in Arabic: plan already filled, tap a line and pick a free driver, the fast board, the double-assignment warning, publish, driver app and exact WhatsApp text, confirmation appearing live, a line turning red, free replacements on the map, a nearby line covering the stops, one-tap cover, live map, speed chart, stops, unplanned stop, ratings, monthly client report.
