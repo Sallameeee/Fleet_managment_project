@@ -148,6 +148,7 @@ def compute(rows: list, absences: list, upto: date) -> dict:
     mean = {k: (sum(v) / len(v) if v else 0.8) for k, v in pool.items()}
     kms = sum(p["km"] for p in per.values()) or 1
     rate_all = sum(p["over_s"] for p in per.values()) / kms * 100
+    day_of = {r["id"]: str(r["plan_date"])[:10] for r in rows}
     out: dict = {}
     for did, p in per.items():
         q = {}
@@ -163,7 +164,7 @@ def compute(rows: list, absences: list, upto: date) -> dict:
         out[did] = {"status": "rated" if ok else "not_enough", "score": round(score, 1) if ok else None, "n": p["n"],
                     "parts": {k: round(q[k] * 100) for k in PARTS}, "counts": {k: p[k] for k in ("late", "late_start", "missed", "no_show", "problems", "helped", "speeding", "unseen", "own_gap", "unconfirmed")},
                     "km": round(p["km"]), "lag_h": round(statistics.median(p["lag"]), 1) if p["lag"] else None,
-                    "trips": [{"id": i, "why": w} for _, i, w in sorted(p["worst"], reverse=True)[:8]]}
+                    "trips": [{"id": i, "why": w, "day": day_of.get(i)} for _, i, w in sorted(p["worst"], reverse=True)[:6]]}
     rated = sorted((x for x in out.values() if x["score"] is not None), key=lambda x: -x["score"])
     for i, x in enumerate(rated):
         x["rank"], x["rank_of"] = i + 1, len(rated)

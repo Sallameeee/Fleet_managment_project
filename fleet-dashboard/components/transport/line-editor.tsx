@@ -105,6 +105,12 @@ export function LineEditor({ id, client, onClose, onSaved }: { id?: string; clie
   const setRun = (f: Partial<R>) => { setDirty(true); setRuns((rs) => rs.map((r) => (r.key === cur!.key ? { ...r, ...f } : r))); };
   const addRun = (d: Dir) => { setDirty(true); setRuns((rs) => [...rs, { key: k(), direction: d, depart_min: d === "in" ? 420 : 1020, stops: [], mirror: true, touched: true }]); setAt(runs.length); };
   const lines = useMemo<MapLine[]>(() => (list.length > 1 ? [{ id: "l", coords: road?.geometry?.coordinates ?? list.map((s) => [s.lng, s.lat]), tone: road?.road === false ? "old" : "main", width: 5 }] : []), [list, road]);
+  const framed = useRef(false);                                       // an opened line is framed by its road, not only its stops
+  useEffect(() => {
+    const c = road?.geometry?.coordinates;
+    if (!id || framed.current || dirty || !c || c.length < 2) return;
+    framed.current = true; setFit({ key: "road", pts: c as [number, number][], pad: 60, max: 14 });
+  }, [id, road, dirty]);
   const marks = useMemo<MapStop[]>(() => list.map((s, i) => ({ id: s.key, lat: s.lat, lng: s.lng, label: s.name || String(i + 1), tone: i === list.length - 1 ? "done" : "main", big: true })), [list]);
 
   const close = () => { if (!dirty || window.confirm(tx("Leave without saving?", "الخروج دون حفظ؟"))) onClose(); };
@@ -161,7 +167,7 @@ export function LineEditor({ id, client, onClose, onSaved }: { id?: string; clie
               <ol className="mt-2">
                 {list.map((s, i) => (
                   <li key={s.key} className="group flex items-center gap-2 border-b border-line py-1.5">
-                    <span className={cx("grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-[12px] tnum", i === 0 || i === list.length - 1 ? "bg-accent-solid text-white" : "bg-hover text-body")}>{num(i + 1, lang)}</span>
+                    <span className={cx("grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-[12px] tnum", i === 0 || i === list.length - 1 ? "bg-accent-solid text-on-accent" : "bg-hover text-body")}>{num(i + 1, lang)}</span>
                     <input className="tr-bare min-w-0 flex-1" value={s.name} placeholder={tx("Name of the stop", "اسم المحطة")} onChange={(e) => { const t = e.target.value; setDirty(true); setRuns((rs) => rs.map((r) => (r.key === owner!.key ? { ...r, stops: r.stops.map((y) => (y.key === s.key ? { ...y, name: t } : y)), touched: true } : r))); }} />
                     <span className="w-[62px] shrink-0 text-end text-[13px] tnum text-muted">{clock(cur.depart_min + (road?.minutes.length === list.length ? road.minutes[i] : s.at_min ?? 0), lang)}</span>
                     <span className="flex shrink-0 opacity-40 transition-opacity group-hover:opacity-100"><button type="button" className="btn btn-icon btn-sm !h-6 !w-6" disabled={i === 0} aria-label={tx("Earlier", "للأعلى")} onClick={() => edit((x) => { const y = [...x]; [y[i - 1], y[i]] = [y[i], y[i - 1]]; return y; })}><Ic n="chevron" size={14} className="rotate-180" /></button><button type="button" className="btn btn-icon btn-sm !h-6 !w-6" disabled={i === list.length - 1} aria-label={tx("Later", "للأسفل")} onClick={() => edit((x) => { const y = [...x]; [y[i + 1], y[i]] = [y[i], y[i + 1]]; return y; })}><Ic n="chevron" size={14} /></button><button type="button" className="btn btn-icon btn-sm !h-6 !w-6" aria-label={tx("Delete the stop", "حذف المحطة")} onClick={() => edit((x) => x.filter((_, j) => j !== i))}><Ic n="close" size={14} /></button></span>

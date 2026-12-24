@@ -9,10 +9,11 @@ import { useT } from "@/lib/i18n";
 import { useGet } from "./store";
 import { plural } from "@/components/ui";
 import { tripsN } from "./words";
+import { dayName } from "@/lib/transport";
 
 export type Rated = {
   driver_id: string; status: "rated" | "not_enough"; score: number | null; stars: number | null; rank: number | null; rank_of: number | null; period_start: string; computed_at: string; weeks: { w: string; score: number | null }[];
-  detail: { n: number; parts: Record<string, number>; counts: Record<string, number>; km: number; lag_h: number | null; trips: { id: string; why: string }[] };
+  detail: { n: number; parts: Record<string, number>; counts: Record<string, number>; km: number; lag_h: number | null; trips: { id: string; why: string; day?: string | null }[] };
 };
 export type Board = { drivers: Rated[]; min_trips: number; weights: Record<string, number> };
 export const PART: Record<string, [string, string]> = { start: ["Leaves on time", "التحرك في الموعد"], arrive: ["Arrives on time", "الوصول في الموعد"], attend: ["Comes when expected", "الحضور والالتزام"], confirm: ["Answers the plan", "تأكيد التكليف"], safe: ["Keeps to the speed limit", "الالتزام بحد السرعة"] };
@@ -64,7 +65,7 @@ export function RatingBlock({ x, min, weights }: { x?: Rated | null; min: number
       </ul>
       {c.helped > 0 && <p className="border-t border-line py-2 text-[13.5px] text-accent">{tx(`Covered ${tripsN(c.helped, "en")} for others`, `غطى ${tripsN(c.helped, lang)} بدلًا من غيره`)}</p>}
       {c.unseen > 0 && <p className="border-t border-line py-2 text-[12.5px] text-muted">{tx(`${tripsN(c.unseen, "en")} had no tracking for a reason that is not theirs, so they do not count.`, `${tripsN(c.unseen, lang)} بلا تتبع لسبب لا يخصه، فلم تُحسب عليه.`)}</p>}
-      {x.detail.trips.length > 0 && <div className="border-t border-line pt-2"><p className="text-[12.5px] text-muted">{tx("The trips that weighed most", "الرحلات الأكثر تأثيرًا")}</p><p className="mt-1 flex flex-wrap gap-1.5">{x.detail.trips.map((q) => <Link key={q.id} href={`/transport/trips/${q.id}`} className="chip hover:underline">{tx(...(WHY[q.why] ?? WHY.late))}</Link>)}</p></div>}
+      {x.detail.trips.length > 0 && <div className="border-t border-line pt-2"><p className="text-[12.5px] text-muted">{tx("The trips that weighed most", "الرحلات الأكثر تأثيرًا")}</p><ul className="mt-0.5">{x.detail.trips.map((q) => <li key={q.id}><Link href={`/transport/trips/${q.id}`} className="flex items-center justify-between gap-3 py-1 text-[13px] text-body hover:text-accent"><span>{q.day ? dayName(q.day, lang) : tx("Open the trip", "افتح الرحلة")}</span><span className="text-muted">{tx(...(WHY[q.why] ?? WHY.late))}</span></Link></li>)}</ul></div>}
     </div>
   );
 }

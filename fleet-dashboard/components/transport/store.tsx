@@ -201,6 +201,7 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
     });
   }, []);
 
+  const back = useRef<() => void>(() => undefined);                   // Undo from the message itself
   const change = useCallback<Plan["change"]>((changes, o = {}) => {
     const s = at.current;
     if (!s || !changes.length) return Promise.resolve(null);
@@ -224,8 +225,8 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
         const more = clash(d.issues) - before;
         setSavedAt(Date.now());
         if (d.batch) setStacks((x) => ({ undo: [...x.undo, d.batch!].slice(-60), redo: [] }));
-        if (o.say && more > 0) toast.error(tx(`${o.say}, but it causes a clash on ${tripsN(more, "en")}. Undo, or choose someone else.`, `${o.say}، لكن ظهر تعارض في ${tripsN(more, lang)}. تراجع أو اختر غيره.`));
-        else if (o.say) toast.success(o.say);
+        if (o.say && more > 0) toast.error(tx(`${o.say}, but it causes a clash on ${tripsN(more, "en")}. Choose someone else, or undo.`, `${o.say}، لكن ظهر تعارض في ${tripsN(more, lang)}. اختر غيره أو تراجع.`), { label: tx("Undo", "تراجع"), run: () => back.current() });
+        else if (o.say) toast.success(o.say, d.batch ? { label: tx("Undo", "تراجع"), run: () => back.current() } : undefined);
         return d.batch ?? null;
       } catch (e) {
         toast.error((e as Error).message);
@@ -254,6 +255,8 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
       }
     });
   }, [day, merge, reload, run, setStacks, toast, tx]);
+
+  useEffect(() => { back.current = () => void step("undo"); }, [step]);
 
   const rows = useMemo(() => (snap ? [...snap.rows.values()].sort((a, b) => a.depart_min - b.depart_min) : []), [snap]);
   return {

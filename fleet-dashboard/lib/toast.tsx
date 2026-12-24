@@ -18,17 +18,20 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import Icon from "@/components/Icon";
 
 type Variant = "success" | "error" | "info";
+/** One thing to do about it, such as Undo. */
+type Action = { label: string; run: () => void };
 
 interface ToastItemData {
   id: number;
   message: string;
   variant: Variant;
+  action?: Action;
 }
 
 interface ToastApi {
-  show: (message: string, variant?: Variant) => void;
-  success: (message: string) => void;
-  error: (message: string) => void;
+  show: (message: string, variant?: Variant, action?: Action) => void;
+  success: (message: string, action?: Action) => void;
+  error: (message: string, action?: Action) => void;
   info: (message: string) => void;
 }
 
@@ -51,11 +54,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const show = useCallback(
-    (message: string, variant: Variant = "info") => {
+    (message: string, variant: Variant = "info", action?: Action) => {
       if (!message) return;
       const id = ++idRef.current;
-      setToasts((ts) => [...ts, { id, message, variant }]);
-      window.setTimeout(() => remove(id), AUTO_DISMISS_MS);
+      setToasts((ts) => [...ts, { id, message, variant, action }]);
+      window.setTimeout(() => remove(id), action ? AUTO_DISMISS_MS * 2 : AUTO_DISMISS_MS);
     },
     [remove],
   );
@@ -63,8 +66,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const api = useMemo<ToastApi>(
     () => ({
       show,
-      success: (m) => show(m, "success"),
-      error: (m) => show(m, "error"),
+      success: (m, a) => show(m, "success", a),
+      error: (m, a) => show(m, "error", a),
       info: (m) => show(m, "info"),
     }),
     [show],
@@ -91,6 +94,7 @@ function ToastCard({ toast, onClose }: { toast: ToastItemData; onClose: () => vo
       <div role="status" className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-[8px] bg-[#16201A] px-4 py-3 text-[13.5px] text-[#EAF0EC] shadow-[0_12px_32px_-8px_rgb(0_0_0/0.45)] animate-[toastIn_.18s_ease-out]">
         <span className={"h-2 w-2 shrink-0 rounded-full " + mark[toast.variant]} aria-hidden />
         <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+        {toast.action && <button onClick={() => { toast.action!.run(); onClose(); }} className="shrink-0 rounded-[4px] px-2 py-1 font-medium text-[#8FD3AE] hover:bg-white/10">{toast.action.label}</button>}
         <button onClick={onClose} className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-[#92A097] hover:bg-white/10 hover:text-white" aria-label="Dismiss">
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M2.5 2.5l7 7m0-7l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
         </button>

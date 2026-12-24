@@ -12,14 +12,17 @@ Commit and push (`main`, then fast-forward `CI`) after each stage.
 | 2 Data model, separation, roles, login | done (migrations 069, 070 applied) |
 | 3 Setup, driver management, Excel import | done |
 | 4 Daily plan, fast board, publishing, confirmation | done |
-| 5 Driver app (company driver) | screens written and rendered to images; release build next |
+| 5 Driver app (company driver) | done, app repo `9fbf071`, 1.8.0+11 |
 | 6 Live map, trip page, covering a line | done |
 | 7 Demo company + simulated day | done (`nawras-demo`, history 25 Nov to 23 Dec 2026) |
 | 8 Rating, reports, owner's view | done |
 | 9 GPS devices endpoint, WhatsApp channel | done, both inactive until a provider / Meta credentials exist |
-| 10 Review as owner, dispatcher, driver | on the live system, after the first deploy |
+| 10 Review as owner, dispatcher, driver | done on this machine against the live database; hosted backend is stopped |
+| Isolation, University and School | done 2026-12-24 (90 addresses refused, second company could read or change nothing, 15 + 15 pages load) |
 
-Left after that: app release, isolation checks, `docs/transport-screens/`, `docs/transport-module-report.md`, then the product video.
+**Blocked from outside:** the hosted backend stopped on 2026-12-23 15:06 UTC because Railway's trial ended ("Please select a plan").
+Only the account's owner can choose a plan. After that: Redeploy, check `GET /` shows the commit, then try the demo day once on the live site.
+Until then everything is checked with the same code on this machine (`qa/local_demo.bat`). Never run that while the hosted server runs.
 
 ## The plan
 

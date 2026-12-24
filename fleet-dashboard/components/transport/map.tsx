@@ -61,7 +61,7 @@ export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, g
   const drawBuses = useCallback((t: number): boolean => {
     let moving = false;
     const feats = now.current.buses.map((b) => {
-      const p = pos.current.get(b.id)!;
+      const p = pos.current.get(b.id) ?? { fx: b.lng, fy: b.lat, tx: b.lng, ty: b.lat, t0: t, hd: b.hd ?? null }; // just arrived, not placed yet
       const k = Math.min(1, (t - p.t0) / now.current.glide);
       if (k < 1 && (p.fx !== p.tx || p.fy !== p.ty)) moving = true;
       return { type: "Feature" as const, geometry: { type: "Point" as const, coordinates: [p.fx + (p.tx - p.fx) * k, p.fy + (p.ty - p.fy) * k] }, properties: { id: b.id, no: b.no, tone: b.tone, hd: p.hd ?? 0, go: p.hd === null ? 0 : 1, on: b.on ? 1 : 0, dim: b.dim ? 1 : 0, rank: b.on ? 0 : { bad: 1, late: 2, best: 1, ok: 3, idle: 4 }[b.tone] } };
