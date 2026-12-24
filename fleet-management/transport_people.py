@@ -28,7 +28,8 @@ from fastapi import HTTPException
 
 import transport_core as tc
 import transport_lines as tl
-from database import SUPABASE_SERVICE_KEY, SUPABASE_URL, supabase
+import database
+from database import supabase
 from utils import synthesize_login_email
 
 log = logging.getLogger("transport_people")
@@ -38,7 +39,7 @@ WINDOW_MIN = 15
 LICENCES = ("first", "second", "third", "private")
 _auth_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="transport-auth")
 
-BAD_LOGIN = {"ar": "الرقم أو الكود غير صحيح. راجع الكود مع المكتب.", "en": "The number or the code is not right. Check the code with the office."}
+BAD_LOGIN = {"ar": "الرقم أو الرمز غير صحيح. راجع الرمز مع المكتب.", "en": "The number or the code is not right. Check the code with the office."}
 
 
 # ── codes and sessions ──────────────────────────────────────────────────────
@@ -48,7 +49,7 @@ def _hash(code: str, salt: str) -> str:
 
 def _password(profile_id: str, version: int) -> str:
     """The account's real password: only this server can work it out."""
-    key = (os.getenv("TRANSPORT_LOGIN_SECRET") or SUPABASE_SERVICE_KEY or "").encode()
+    key = (os.getenv("TRANSPORT_LOGIN_SECRET") or getattr(database, "SUPABASE_SERVICE_KEY", None) or "").encode()
     return "Tr1!" + hmac.new(key, f"transport-driver:{profile_id}:{version}".encode(), hashlib.sha256).hexdigest()
 
 
@@ -82,7 +83,7 @@ def driver_login(phone: str, code: str, address: str) -> dict:
     for r in g.values():
         if r.get("locked_until") and r["locked_until"] > now:
             mins = max(1, int((datetime.fromisoformat(r["locked_until"].replace("Z", "+00:00")) - tc.now_utc()).total_seconds() // 60) + 1)
-            raise HTTPException(429, {"ar": f"محاولات كثيرة. حاول بعد {tc.ar_digits(mins)} دقيقة أو اطلب كودًا جديدًا من المكتب.",
+            raise HTTPException(429, {"ar": f"محاولات كثيرة. حاول بعد {tc.ar_digits(mins)} دقيقة أو اطلب رمزًا جديدًا من المكتب.",
                                       "en": f"Too many tries. Try again in {mins} min, or ask the office for a new code."})
     cands = tc.rows(supabase.table("tr_drivers").select("profile_id, org_id, status, code_hash, code_salt, code_version").eq("phone_norm", p)
                     .not_.is_("code_hash", "null").limit(5)) if len(p) >= 8 else []
@@ -108,7 +109,7 @@ def driver_login(phone: str, code: str, address: str) -> dict:
 
 
 def _grant(email: str, password: str) -> httpx.Response:
-    return httpx.post(f"{SUPABASE_URL}/auth/v1/token", params={"grant_type": "password"}, timeout=15,
+    return httpx.post(f"{database.SUPABASE_URL}/auth/v1/token", params={"grant_type": "password"}, timeout=15,
                       headers={"apikey": os.getenv("SUPABASE_ANON_KEY") or "", "Content-Type": "application/json"},
                       json={"email": email, "password": password})
 
@@ -161,7 +162,7 @@ def issue_codes(refs: tc.Refs, ids: list) -> list:
             return {"driver_id": i, "error": exc.detail}
         except Exception as exc:
             log.warning("code for %s failed: %s", i, str(exc)[:120])
-            return {"driver_id": i, "error": {"ar": "تعذر إصدار الكود. حاول مرة أخرى.", "en": "The code could not be made. Try again."}}
+            return {"driver_id": i, "error": {"ar": "تعذر إصدار الرمز. حاول مرة أخرى.", "en": "The code could not be made. Try again."}}
     out = list(_auth_pool.map(one, ids))
     tc.forget(refs.org_id)
     return out
@@ -169,7 +170,7 @@ def issue_codes(refs: tc.Refs, ids: list) -> list:
 
 def code_message(refs: tc.Refs, d: dict, code: str) -> str:
     return (f"السلام عليكم {d['name'].split(' ')[0]}،\nهذه بيانات دخولك إلى تطبيق RouteMind:\nرقم الموبايل: {d.get('phone_norm') or d.get('phone')}\n"
-            f"كود الدخول: {code}\n\nافتح التطبيق واختر «سائق في شركة نقل».")
+            f"رمز الدخول: {code}\n\nافتح التطبيق واختر «سائق في شركة نقل».")
 
 
 # ── drivers ─────────────────────────────────────────────────────────────────

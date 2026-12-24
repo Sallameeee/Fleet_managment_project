@@ -65,7 +65,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
           {leave ? <button className="btn btn-line btn-sm" onClick={() => run(() => act(`/absences/${leave.id}`, undefined, "DELETE"), kind === "driver" ? tx("Back at work from today", "عاد إلى العمل من اليوم") : tx("Back in service from today", "عادت إلى الخدمة من اليوم"))}><Ic n="check" size={14} />{kind === "driver" ? tx("Back at work", "عاد إلى العمل") : tx("Back in service", "عادت إلى الخدمة")}</button>
             : x.status === "active" ? <button className="btn btn-line btn-sm" onClick={() => setPop("leave")}><Ic n="schedule" size={14} />{kind === "driver" ? tx("Leave", "إجازة") : tx("Maintenance", "صيانة")}</button>
             : <button className="btn btn-primary btn-sm" onClick={() => status("active", tx("Active again", "عاد للعمل"))}>{kind === "driver" ? tx("Reactivate", "إعادة التفعيل") : tx("Put back in service", "إعادة إلى الخدمة")}</button>}
-          {d && d.status === "active" && <button className="btn btn-line btn-sm" onClick={() => setPop("code")}><Ic n="key" size={14} />{d.has_code ? tx("New app code", "كود دخول جديد") : tx("App code", "كود الدخول")}</button>}
+          {d && d.status === "active" && <button className="btn btn-line btn-sm" onClick={() => setPop("code")}><Ic n="key" size={14} />{d.has_code ? tx("New app code", "رمز دخول جديد") : tx("App code", "رمز الدخول")}</button>}
           <Menu label={tx("More", "المزيد")} width={230} items={[
             { label: tx("Edit the details", "تعديل البيانات"), icon: "edit", onClick: () => setPop("edit") },
             holds.length > 0 && { label: tx("Hand over all lines", "نقل كل الخطوط لغيره"), icon: "refresh", onClick: () => setPop("hand") },
@@ -87,7 +87,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
           <Fact k={tx("Licence", "الرخصة")}><Exp d={d.licence_expiry} t={d.licence_type ? tx(...LICENCE[d.licence_type]) : null} /></Fact>
           <Fact k={tx("Works as", "جهة العمل")}>{d.employment === "subcontractor" ? d.contractor || tx("Subcontractor", "متعاقد") : tx("Company driver", "سائق الشركة")}</Fact>
           <Fact k={tx("Lives in", "السكن")}>{d.home_name || "–"}</Fact>
-          <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه كود ولم يدخل بعد") : <span className="text-warn">{tx("No code yet", "بلا كود بعد")}</span>}</Fact>
+          <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه رمز ولم يدخل بعد") : <span className="text-warn">{tx("No code yet", "بلا رمز بعد")}</span>}</Fact>
         </> : <>
           <Fact k={tx("Plate", "اللوحة")}><bdi>{b!.plate || "–"}</bdi></Fact>
           <Fact k={tx("Seats", "المقاعد")}>{b!.seats ? num(b!.seats, lang) : <span className="text-warn">{tx("Unknown", "غير معروفة")}</span>}</Fact>
@@ -283,9 +283,9 @@ export function CodeDialog({ ids, onClose, given }: { ids: string[]; onClose: ()
   const [err, setErr] = useState<string | null>(null);
   const go = async () => { setBusy(true); try { setCodes((await act("/drivers/codes", { ids })).codes as Code[]); } catch (e) { setErr((e as Error).message); } setBusy(false); };
   return (
-    <Dialog open onClose={onClose} size={ids.length > 1 ? "lg" : "md"} title={tx("App sign-in code", "كود دخول التطبيق")} footer={codes ? <div className="flex justify-end gap-2">{codes.length > 1 && <button className="btn btn-line" onClick={() => window.print()}><Ic n="print" size={15} />{tx("Print", "طباعة")}</button>}<button className="btn btn-primary" onClick={onClose}>{tx("Done", "تم")}</button></div> : <div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={busy} onClick={go}>{ids.length > 1 ? tx(`Issue ${ids.length} codes`, `إصدار ${num(ids.length, lang)} كودًا`) : tx("Issue a code", "إصدار كود")}</button></div>}>
+    <Dialog open onClose={onClose} size={ids.length > 1 ? "lg" : "md"} title={tx("App sign-in code", "رمز دخول التطبيق")} footer={codes ? <div className="flex justify-end gap-2">{codes.length > 1 && <button className="btn btn-line" onClick={() => window.print()}><Ic n="print" size={15} />{tx("Print", "طباعة")}</button>}<button className="btn btn-primary" onClick={onClose}>{tx("Done", "تم")}</button></div> : <div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={busy} onClick={go}>{ids.length > 1 ? tx(`Issue ${ids.length} codes`, `إصدار ${num(ids.length, lang)} رمزًا`) : tx("Issue a code", "إصدار رمز")}</button></div>}>
       {err && <p className="note note-bad mb-3">{err}</p>}
-      {!codes ? <p>{tx("The driver signs in with their mobile number and this code, once, and stays signed in. A new code stops the old one.", "يدخل السائق برقم موبايله وهذا الكود مرة واحدة، ثم يبقى داخل التطبيق. الكود الجديد يوقف القديم.")}</p> : codes.length === 1 && codes[0].code ? (
+      {!codes ? <p>{tx("The driver signs in with their mobile number and this code, once, and stays signed in. A new code stops the old one.", "يدخل السائق برقم موبايله وهذا الرمز مرة واحدة، ثم يبقى داخل التطبيق. الرمز الجديد يوقف القديم.")}</p> : codes.length === 1 && codes[0].code ? (
         <div>
           <p className="text-muted"><bdi>{codes[0].name}</bdi>{sep(lang)}<bdi dir="ltr" className="tnum">{phoneShow(codes[0].phone)}</bdi></p>
           <p className="my-3 text-[40px] font-semibold leading-none tracking-[.12em] tnum text-fg" dir="ltr">{codes[0].code}</p>
@@ -296,7 +296,7 @@ export function CodeDialog({ ids, onClose, given }: { ids: string[]; onClose: ()
           </div>
         </div>
       ) : (
-        <><p className="mb-2 text-[13px] text-muted">{tx("Shown once. Print the list or send each one now.", "تظهر مرة واحدة. اطبع القائمة أو أرسل كل كود الآن.")}</p><table className="tbl"><tbody>{codes.map((c) => <tr key={c.driver_id}><td className="main"><bdi>{c.name}</bdi></td><td className="tnum" dir="ltr">{phoneShow(c.phone)}</td><td className="text-[16px] font-semibold tracking-[.08em] tnum" dir="ltr">{c.code ?? <span className="text-[13px] font-normal tracking-normal text-bad">{typeof c.error === "string" ? c.error : c.error?.[lang as "ar" | "en"]}</span>}</td><td className="text-end print:hidden">{c.wa && <a className="link text-[13px]" href={c.wa} target="_blank" rel="noreferrer">{tx("WhatsApp", "واتساب")}</a>}</td></tr>)}</tbody></table></>
+        <><p className="mb-2 text-[13px] text-muted">{tx("Shown once. Print the list or send each one now.", "تظهر مرة واحدة. اطبع القائمة أو أرسل كل رمز الآن.")}</p><table className="tbl"><tbody>{codes.map((c) => <tr key={c.driver_id}><td className="main"><bdi>{c.name}</bdi></td><td className="tnum" dir="ltr">{phoneShow(c.phone)}</td><td className="text-[16px] font-semibold tracking-[.08em] tnum" dir="ltr">{c.code ?? <span className="text-[13px] font-normal tracking-normal text-bad">{typeof c.error === "string" ? c.error : c.error?.[lang as "ar" | "en"]}</span>}</td><td className="text-end print:hidden">{c.wa && <a className="link text-[13px]" href={c.wa} target="_blank" rel="noreferrer">{tx("WhatsApp", "واتساب")}</a>}</td></tr>)}</tbody></table></>
       )}
     </Dialog>
   );
@@ -327,7 +327,7 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
   };
   if (codes) return <CodeDialog ids={[codes.driver_id]} given={[codes]} onClose={onClose} />;
   return (
-    <Dialog open onClose={onClose} title={d ? tx("Driver's details", "بيانات السائق") : tx("New driver", "سائق جديد")} footer={<div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button>{!d && <button className="btn btn-line" disabled={busy || !v.name.trim()} onClick={() => save(true)}>{tx("Save and add another", "حفظ وإضافة آخر")}</button>}<button className="btn btn-primary" disabled={busy || !v.name.trim()} onClick={() => save(false)}>{d ? tx("Save", "حفظ") : tx("Save and issue a code", "حفظ وإصدار كوده")}</button></div>}>
+    <Dialog open onClose={onClose} title={d ? tx("Driver's details", "بيانات السائق") : tx("New driver", "سائق جديد")} footer={<div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button>{!d && <button className="btn btn-line" disabled={busy || !v.name.trim()} onClick={() => save(true)}>{tx("Save and add another", "حفظ وإضافة آخر")}</button>}<button className="btn btn-primary" disabled={busy || !v.name.trim()} onClick={() => save(false)}>{d ? tx("Save", "حفظ") : tx("Save and issue a code", "حفظ وإصدار رمزه")}</button></div>}>
       {err && <p className="note note-bad mb-3">{err}</p>}
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(!d); }}>
         <Field label={tx("Name", "الاسم")}><input id="dr-name" autoFocus className="field" value={v.name} onChange={set("name")} maxLength={120} /></Field>
