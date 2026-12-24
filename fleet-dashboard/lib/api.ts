@@ -179,7 +179,7 @@ export interface FeatureCatalog {
   toggleable: FeatureItem[];
 }
 
-export async function getFeatureCatalog(module: "university" | "school"): Promise<FeatureCatalog> {
+export async function getFeatureCatalog(module: "university" | "school" | "transport"): Promise<FeatureCatalog> {
   const res = await apiFetch(`/organizations/feature-catalog/${module}`);
   if (!res.ok) throw new Error(await extractError(res, "Failed to load feature catalog."));
   return (await res.json()) as FeatureCatalog;
@@ -200,7 +200,7 @@ export interface CreateOrgInput {
   email?: string;
   phone?: string;
   plan: "basic" | "pro" | "enterprise";
-  module: "university" | "school";
+  module: "university" | "school" | "transport";
   enabled_features?: string[]; // toggleable keys to enable (core is implicit)
   max_devices: number;
   monthly_fee: number;
@@ -260,7 +260,7 @@ export async function getOrganization(id: string): Promise<OrganizationDetail> {
 
 export interface OrgPatch {
   plan?: "basic" | "pro" | "enterprise";
-  module?: "university" | "school";
+  module?: "university" | "school" | "transport";
   enabled_features?: string[];
   max_devices?: number;
   monthly_fee?: number;

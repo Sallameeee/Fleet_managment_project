@@ -19,6 +19,7 @@ export default function SpeedChart({
   onSeek,
   height = 180,
   marks = [],
+  onHover,
 }: {
   track: TripTrack;
   cursor?: number | null;
@@ -26,6 +27,8 @@ export default function SpeedChart({
   height?: number;
   /** event moments to tick on the time axis (severity colours) */
   marks?: { at: number; color: string }[];
+  /** the moment under the pointer, null when it leaves */
+  onHover?: (ms: number | null) => void;
 }) {
   const { t, lang } = useT();
   const box = useRef<HTMLDivElement>(null);
@@ -142,12 +145,15 @@ export default function SpeedChart({
           onSeek?.(msAt(e.clientX));
         }}
         onPointerMove={(e) => {
-          setHover(msAt(e.clientX));
+          const at = msAt(e.clientX);
+          setHover(at);
+          onHover?.(at);
           if (dragging.current) onSeek?.(msAt(e.clientX));
         }}
         onPointerUp={() => (dragging.current = false)}
         onPointerLeave={() => {
           setHover(null);
+          onHover?.(null);
           dragging.current = false;
         }}
       >

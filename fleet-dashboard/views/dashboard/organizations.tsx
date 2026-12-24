@@ -152,7 +152,7 @@ export default function OrganizationsPage() {
       const res = await impersonateOrganization(org.id);
       startImpersonation(res.access_token, res.impersonation);
       // Full navigation so the manager layout reads the new session cleanly.
-      window.location.assign("/manager/today");
+      window.location.assign(org.module === "transport" ? "/transport/today" : "/manager/today");
     } catch (e) {
       alert(e instanceof Error ? e.message : t("common.failed"));
       setImpersonatingId(null);
@@ -386,7 +386,7 @@ export default function OrganizationsPage() {
             </FormSection>
 
             <ModuleFeaturesSection
-              module={form.module as "university" | "school"}
+              module={form.module as "university" | "school" | "transport"}
               features={form.enabled_features}
               onModuleChange={(m) => setForm((f) => ({ ...f, module: m, enabled_features: [] }))}
               onFeaturesChange={(keys) => setForm((f) => ({ ...f, enabled_features: keys }))}
@@ -403,7 +403,7 @@ export default function OrganizationsPage() {
 function ModuleBadge({ module }: { module?: string }) {
   const { t } = useT();
   const isSchool = module === "school";
-  const label = isSchool ? t("orgs.moduleSchool") : t("orgs.moduleUniversity");
+  const label = module === "transport" ? t("orgs.moduleTransport") : isSchool ? t("orgs.moduleSchool") : t("orgs.moduleUniversity");
   const tone = isSchool
     ? "border-accent-line bg-accent-soft text-accent"
     : "border-line-strong bg-hover text-body";

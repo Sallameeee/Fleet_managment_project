@@ -21,7 +21,7 @@ export default function AuthFrame({ title, sub, foot, children }: { title: strin
         </div>
         <RouteArt />
         <p className="max-w-[340px] text-[13px] leading-relaxed text-rail-muted">
-          {tx("University and school transport: live buses, trips, stops and alerts, in one place.", "نقل الجامعات والمدارس: الحافلات مباشرة، والرحلات، والمحطات، والتنبيهات، في مكان واحد.")}
+          {tx("Transport for universities, schools and companies: the plan, the buses live, trips and alerts, in one place.", "نقل الجامعات والمدارس والشركات: الخطة، والحافلات مباشرة، والرحلات، والتنبيهات، في مكان واحد.")}
         </p>
       </aside>
 

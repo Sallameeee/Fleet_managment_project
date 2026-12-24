@@ -23,7 +23,7 @@ const latin = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"],
 // dashboard added to the Home Screen, so the app needs to be installable.
 export const metadata: Metadata = {
   title: "RouteMind Fleet",
-  description: "University and school transport: live buses, trips, alerts and reports",
+  description: "Transport for universities, schools and companies: planning, live buses, trips and reports",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],

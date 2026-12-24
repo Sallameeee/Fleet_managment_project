@@ -1,0 +1,156 @@
+"use client";
+
+// The module's sentences. One place, so the plan, the live day, the trip page
+// and the reports always call the same thing by the same name.
+
+import type { ReactNode } from "react";
+import { Bus as Plate, Dot, cx, num, plural, type Tone } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { fmtSpan, fmtTime } from "@/lib/time";
+import { clock, dayName, shortName, type Dir, type Issue, type Off, type Refs, type Row, type Why } from "@/lib/transport";
+
+type Tx = (en: string, ar: string) => string;
+
+export const dirWord = (d: Dir, tx: Tx) => (d === "in" ? tx("To work", "ذهاب") : tx("Return", "عودة"));
+export const minutes = (n: number, lang: string) => plural(Math.abs(Math.round(n)), lang, ["min", "min"], ["دقيقة", "دقيقتان", "دقائق", "دقيقة"]);
+export const linesN = (n: number, lang: string) => plural(n, lang, ["line", "lines"], ["خط واحد", "خطان", "خطوط", "خطًا"]);
+export const driversN = (n: number, lang: string) => plural(n, lang, ["driver", "drivers"], ["سائق واحد", "سائقان", "سائقين", "سائقًا"]);
+export const tripsN = (n: number, lang: string) => plural(n, lang, ["trip", "trips"], ["رحلة واحدة", "رحلتان", "رحلات", "رحلة"]);
+export const stopsN = (n: number, lang: string) => plural(n, lang, ["stop", "stops"], ["محطة واحدة", "محطتان", "محطات", "محطة"]);
+export const busesN = (n: number, lang: string) => plural(n, lang, ["bus", "buses"], ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"]);
+
+export const LEAVE: Record<string, [string, string]> = {
+  annual: ["Annual leave", "إجازة سنوية"], sick: ["Sick leave", "إجازة مرضية"], family: ["Family circumstance", "ظرف عائلي"], no_show: ["Did not come", "لم يحضر"], other: ["Other", "سبب آخر"],
+  service: ["Service", "صيانة دورية"], repair: ["Repair", "إصلاح عطل"], accident: ["Accident", "حادث"],
+};
+export const PROBLEM: Record<string, [string, string]> = {
+  sick: ["Sick", "مريض"], cannot_come: ["Cannot come", "لا يستطيع الحضور"], late: ["Will be late", "سيتأخر"], bus: ["Problem with the bus", "مشكلة في الحافلة"], breakdown: ["The bus broke down", "تعطلت الحافلة"], accident: ["Accident", "حادث"], other: ["Another problem", "مشكلة أخرى"],
+};
+export const LICENCE: Record<string, [string, string]> = { first: ["First class", "درجة أولى"], second: ["Second class", "درجة ثانية"], third: ["Third class", "درجة ثالثة"], private: ["Private", "خاصة"] };
+
+export function offText(off: Off, tx: Tx, lang: string): string {
+  if (!off) return "";
+  const until = off.until ? tx(` until ${dayName(off.until, "en", { day: "numeric", month: "short" })}`, ` حتى ${dayName(off.until, "ar", { day: "numeric", month: "long" })}`) : "";
+  if (off.why === "leave") return (off.reason && LEAVE[off.reason] ? tx(...LEAVE[off.reason]) : tx("On leave", "في إجازة")) + until;
+  if (off.why === "sick") return tx("Ill", "مريض");
+  if (off.why === "cannot_come") return tx("Cannot come", "اعتذر عن الحضور");
+  if (off.why === "suspended") return tx("Suspended", "موقوف");
+  if (off.why === "maintenance") return tx("In maintenance", "في الصيانة") + until;
+  if (off.why === "out") return tx("Out of service", "خارج الخدمة");
+  return lang === "ar" ? "لم يعد متاحًا" : "No longer available";
+}
+
+/** What is wrong, in one short line. */
+export function issueText(i: Issue, refs: Refs, byId: Map<string, Row>, tx: Tx, lang: string): string {
+  const other = i.other ? byId.get(i.other) : undefined;
+  const on = other ? `${other.name ?? refs.line.get(other.line_id ?? "")?.name ?? ""}، ${clock(other.depart_min, lang)}`.replace("، ", lang === "ar" ? "، " : ", ") : "";
+  switch (i.code) {
+    case "no_driver": {
+      const who = i.usual ? shortName(refs.driver.get(i.usual)?.name) : "";
+      if (!i.why || !who) return tx("No driver", "بلا سائق");
+      return `${who}: ${offText(i as unknown as Off, tx, lang)}`;
+    }
+    case "no_bus": {
+      const no = i.usual ? refs.bus.get(i.usual)?.no : "";
+      return !i.why || !no ? tx("No bus", "بلا حافلة") : tx(`Bus ${no}: ${offText(i as unknown as Off, tx, lang)}`, `الحافلة ${no}: ${offText(i as unknown as Off, tx, lang)}`);
+    }
+    case "driver_twice": return tx(`The driver is on another trip at the same time: ${on}`, `السائق على رحلة أخرى في الوقت نفسه: ${on}`);
+    case "bus_twice": return tx(`The bus is on another trip at the same time: ${on}`, `الحافلة على رحلة أخرى في الوقت نفسه: ${on}`);
+    case "driver_off": return tx("The driver is off: ", "السائق غير متاح: ") + offText(i as unknown as Off, tx, lang);
+    case "bus_off": return tx("The bus is not available: ", "الحافلة غير متاحة: ") + offText(i as unknown as Off, tx, lang);
+    case "driver_licence": return tx("The driver's licence has expired", "رخصة السائق منتهية");
+    case "bus_licence": return tx("The bus licence has expired", "رخصة الحافلة منتهية");
+    case "licence_class": return tx(`The licence does not cover a ${i.seats}-seat bus`, `رخصته لا تسمح بحافلة ${num(i.seats, lang)} مقعدًا`);
+    case "bus_small": return tx(`${i.seats} seats for ${i.expected ?? i.want} people`, `${num(i.seats, lang)} مقعدًا لعدد ${num(i.expected ?? i.want, lang)}`);
+    case "driver_tight": case "bus_tight": return tx(`Only ${i.gap} min after the previous trip, needs about ${i.need}`, `${num(i.gap, lang)} دقيقة فقط بعد الرحلة السابقة، ويحتاج نحو ${num(i.need, lang)}`);
+    case "driver_long": return tx(`A ${i.hours} h day`, `يوم عمل طوله ${num(i.hours, lang)} ساعة`);
+    case "driver_rest": return tx(`Only ${i.hours} h of rest`, `راحته ${num(i.hours, lang, 1)} ساعات فقط`);
+    case "pref_never": return tx("Not allowed here", "ممنوع هنا") + (i.note ? `: ${i.note}` : "");
+    case "pref_avoid": return tx("Better avoided here", "يُفضَّل تجنبه هنا") + (i.note ? `: ${i.note}` : "");
+    default: return i.code;
+  }
+}
+export const issueTone = (i: Issue): Tone => (i.sev === "warn" ? "warn" : "bad");
+
+/** Why the system suggests someone. */
+export function whyText(w: Why, tx: Tx, lang: string): string | null {
+  const n = (k: string) => Number(w[k] ?? 0);
+  switch (w.code) {
+    case "free": return tx("Free all day", "متفرغ اليوم كله");
+    case "free_then": return tx("Free at this time", "متفرغ في هذا الوقت");
+    case "tight": return tx(`Tight: ${n("gap")} min after their trip`, `الوقت ضيق: ${num(n("gap"), lang)} دقيقة بعد رحلته`);
+    case "knows_line": return tx(`Drove this line ${n("times")} times`, `قاد هذا الخط ${plural(n("times"), lang, ["time", "times"], ["مرة", "مرتين", "مرات", "مرة"])}`);
+    case "preferred": return tx("Preferred here", "مفضَّل هنا") + (w.note ? `: ${w.note}` : "");
+    case "avoid": return tx("Better avoided here", "يُفضَّل تجنبه هنا") + (w.note ? `: ${w.note}` : "");
+    case "long_day": return tx(`The day would be ${n("hours")} h long`, `يصبح يومه ${num(n("hours"), lang)} ساعة`);
+    case "short_rest": return tx(`${n("hours")} h of rest only`, `راحته ${num(n("hours"), lang, 1)} ساعات فقط`);
+    case "near_home": return tx(`Lives ${n("km")} km from the first stop`, `يسكن على بعد ${num(n("km"), lang, 1)} كم من أول محطة`);
+    case "fewer_trips": return tx("Fewer trips than others lately", "رحلاته أقل من غيره مؤخرًا");
+    case "rating": return tx("Highly rated", "تقييمه مرتفع");
+    case "licence_expired": return tx("The licence has expired", "رخصته منتهية");
+    case "own_bus": return tx("With their own bus", "ومعه حافلته");
+    case "spare_bus": return tx("With a spare bus", "بحافلة احتياطية");
+    case "no_bus_free": return tx("No free bus for them", "لا توجد حافلة متاحة له");
+    default: return null;
+  }
+}
+
+export function delayText(s: number | null | undefined, tx: Tx, lang: string, on = 90): string {
+  if (s === null || s === undefined) return "";
+  if (Math.abs(s) < on) return tx("On time", "في الموعد");
+  const m = minutes(s / 60, lang);
+  return s > 0 ? tx(`${m} late`, `متأخر ${m}`) : tx(`${m} early`, `مبكر ${m}`);
+}
+
+export function untilText(min: number, tx: Tx, lang: string): string {
+  if (Math.abs(min) < 1) return tx("now", "الآن");
+  return min > 0 ? tx(`in ${fmtSpan(min * 60, "en")}`, `بعد ${fmtSpan(min * 60, lang)}`) : tx(`${fmtSpan(-min * 60, "en")} ago`, `منذ ${fmtSpan(-min * 60, lang)}`);
+}
+
+/* ------------------------------------------------------------ small parts --- */
+
+export function DirMark({ d, className = "" }: { d: Dir; className?: string }) {
+  const { tx } = useT();
+  return (
+    <span className={cx("inline-flex shrink-0 items-center text-faint", className)} title={dirWord(d, tx)} aria-label={dirWord(d, tx)}>
+      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={d === "in" ? "rtl:-scale-x-100" : "-scale-x-100 rtl:scale-x-100"} aria-hidden>
+        <path d="M2 7h9M7.6 3.4 11.2 7l-3.6 3.6" />
+      </svg>
+    </span>
+  );
+}
+
+export function LineName({ name, client, code, strong = true, className = "" }: { name: ReactNode; client?: string | null; code?: string | null; strong?: boolean; className?: string }) {
+  return (
+    <span className={cx("block min-w-0", className)}>
+      <span className={cx("block truncate", strong ? "font-medium text-fg" : "text-body")} title={typeof name === "string" ? name : undefined}>{name}</span>
+      {(client || code) && <span className="block truncate text-[12.5px] text-muted">{client}{client && code ? " " : ""}{code && <bdi className="text-faint">{code}</bdi>}</span>}
+    </span>
+  );
+}
+
+export function DriverTag({ refs, id, short = false }: { refs: Refs; id: string | null | undefined; short?: boolean }) {
+  const d = id ? refs.driver.get(id) : null;
+  return d ? <bdi className="truncate" title={d.name}>{short ? shortName(d.name) : d.name}</bdi> : null;
+}
+export function BusTag({ refs, id }: { refs: Refs; id: string | null | undefined }) {
+  const b = id ? refs.bus.get(id) : null;
+  return b ? <Plate n={b.no} /> : null;
+}
+
+/** sent → seen → confirmed, with the time of the last step. */
+export function Told({ r, compact = false }: { r: Row; compact?: boolean }) {
+  const { tx, lang } = useT();
+  if (!r.pub) return <span className="text-faint">{tx("Not published", "لم تُنشر")}</span>;
+  const c = r.confirmed_at, s = r.seen_at, x = r.sent_at;
+  const tone: Tone = c ? "good" : s ? "info" : "none";
+  const word = c ? tx("Confirmed", "أكّد") : s ? tx("Seen", "شاهدها") : x ? tx("Sent", "أُرسلت") : tx("Published", "نُشرت");
+  const at = c ?? s ?? x;
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <Dot tone={tone} hollow={!c && !s} />
+      <span className={c ? "text-accent" : "text-body"}>{word}</span>
+      {!compact && at && <span className="text-[12.5px] text-faint tnum">{fmtTime(at, lang)}</span>}
+    </span>
+  );
+}

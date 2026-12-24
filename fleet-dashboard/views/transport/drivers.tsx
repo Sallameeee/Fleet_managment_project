@@ -1,0 +1,130 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { Avatar, Bus as Plate, Dialog, Dot, Empty, FilterSelect, Ic, Menu, PageHeader, SearchBox, cx, num, telHref } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { useToast } from "@/lib/toast";
+import { act, fold, match, phoneShow, today, type Driver, type Line } from "@/lib/transport";
+import { ImportDialog } from "@/components/transport/import";
+import { CodeDialog, DriverForm, LeaveDialog, PersonDrawer, expiry, stateOf } from "@/components/transport/person";
+import { Score, type Board } from "@/components/transport/rating";
+import { useGet, useTransport } from "@/components/transport/store";
+import { LICENCE, driversN } from "@/components/transport/words";
+
+type F = "all" | "off" | "noline" | "expiring" | "nocode" | "suspended" | "removed";
+export default function DriversPage() {
+  const { tx, lang } = useT();
+  const { refs, me, reload } = useTransport();
+  const toast = useToast();
+  const params = useSearchParams();
+  const { data: board } = useGet<Board>("/ratings");
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const [f, setF] = useState<F>("all");
+  const [emp, setEmp] = useState("");
+  const [sort, setSort] = useState<"name" | "score">("name");
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<string | null>(params.get("driver"));
+  const [pop, setPop] = useState<null | "new" | "many" | "import" | "leave" | "codes">(null);
+  const [n, setN] = useState(120);
+  useEffect(() => { const d = params.get("driver"); if (d) setOpen(d); }, [params]);
+  const day = today();
+  const lines = useMemo(() => { const m = new Map<string, Line[]>(); for (const l of refs.lines) if (l.default_driver_id) m.set(l.default_driver_id, [...(m.get(l.default_driver_id) ?? []), l]); return m; }, [refs]);
+  const rate = useMemo(() => new Map((board?.drivers ?? []).map((d) => [d.driver_id, d])), [board]);
+  const has = (d: Driver, k: F): boolean => {
+    if (k === "removed") return d.status === "removed";
+    if (d.status === "removed") return false;
+    switch (k) { case "off": return refs.driverOff(d.id, day)?.why === "leave"; case "suspended": return d.status === "suspended"; case "noline": return d.status === "active" && !lines.has(d.id); case "expiring": return !!d.licence_expiry && Date.parse(d.licence_expiry) - Date.parse(day) <= 30 * 86400000; case "nocode": return d.status === "active" && !d.has_code; default: return true; }
+  };
+  const base = useMemo(() => { const s = fold(q); return refs.raw.drivers.filter((d) => (!emp || d.employment === emp) && (!s || match(fold(`${d.name} ${d.phone_norm ?? ""} ${phoneShow(d.phone).replace(/ /g, "")} ${refs.bus.get(d.usual_vehicle_id ?? "")?.no ?? ""} ${(lines.get(d.id) ?? []).map((l) => l.name).join(" ")} ${d.contractor ?? ""}`), s) > 0)); }, [refs, q, emp, lines]);
+  const list = useMemo(() => base.filter((d) => has(d, f)).sort((a, b) => (sort === "score" ? (rate.get(b.id)?.score ?? -1) - (rate.get(a.id)?.score ?? -1) : a.name.localeCompare(b.name, "ar"))), [base, f, sort, rate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabs: [F, string][] = [["all", tx("All", "الكل")], ["off", tx("On leave today", "في إجازة اليوم")], ["noline", tx("No line of their own", "بلا خط ثابت")], ["expiring", tx("Licence ending", "رخصة تنتهي قريبًا")], ["nocode", tx("No app code", "بلا كود دخول")], ["suspended", tx("Suspended", "موقوفون")], ["removed", tx("Removed", "تمت إزالتهم")]];
+  const ids = [...sel];
+  const suspend = async () => { let bad = 0; for (const i of ids) { try { await act(`/drivers/${i}/status`, { status: "suspended" }); } catch { bad++; } } await reload(); setSel(new Set()); if (bad) toast.error(tx(`${bad} could not be suspended`, `تعذر إيقاف ${num(bad, lang)}`)); else toast.success(tx("Suspended", "تم الإيقاف")); };
+  return (
+    <>
+      <PageHeader title={tx("Drivers and buses", "السائقون والحافلات")} meta={driversN(refs.drivers.length, lang)}
+        actions={me.can_edit && <><Menu label={tx("More", "المزيد")} width={230} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add several at once", "إضافة عدة سائقين"), icon: "people", onClick: () => setPop("many") }, { label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }]} /><button className="btn btn-primary" onClick={() => setPop("new")}><Ic n="plus" size={16} />{tx("New driver", "سائق جديد")}</button></>} />
+      {!refs.raw.drivers.length ? <Empty title={tx("No drivers yet", "لا يوجد سائقون بعد")} action={me.can_edit && <span className="flex gap-2"><button className="btn btn-primary" onClick={() => setPop("new")}>{tx("Add a driver", "أضف سائقًا")}</button><button className="btn btn-line" onClick={() => setPop("import")}>{tx("From Excel", "من Excel")}</button></span>}>{tx("A name and a mobile number are enough to start.", "يكفي الاسم ورقم الموبايل للبداية.")}</Empty> : <>
+        <div className="mb-3 flex flex-wrap items-center gap-2"><div className="seg max-w-full overflow-x-auto" role="group" aria-label={tx("Filter", "تصفية")}>{tabs.filter(([k]) => k === "all" || base.some((d) => has(d, k))).map(([k, l]) => <button key={k} aria-pressed={f === k} onClick={() => setF(k)}>{l}<span className="tnum text-faint">{num(base.filter((x) => has(x, k)).length, lang)}</span></button>)}</div><SearchBox value={q} onChange={setQ} placeholder={tx("Name, mobile, bus or line", "اسم أو موبايل أو حافلة أو خط")} className="w-full sm:w-[290px]" /><FilterSelect value={emp} onChange={(v) => setEmp(v ?? "")} all={tx("Company and subcontractors", "الشركة والمتعاقدون")} options={[{ id: "employee", label: tx("Company drivers", "سائقو الشركة") }, { id: "subcontractor", label: tx("Subcontractors", "المتعاقدون") }]} /></div>
+        <div className="tbl-wrap"><table className="tbl">
+          <thead><tr>{me.can_edit && <th className="w-[34px]"><input type="checkbox" aria-label={tx("All", "الكل")} checked={!!list.length && list.every((d) => sel.has(d.id))} onChange={(e) => setSel(e.target.checked ? new Set(list.map((d) => d.id)) : new Set())} /></th>}<th><button onClick={() => setSort("name")} className={cx(sort === "name" && "text-fg")}>{tx("Driver", "السائق")}</button></th><th>{tx("Mobile", "الموبايل")}</th><th>{tx("Today", "اليوم")}</th><th>{tx("Usual line", "الخط المعتاد")}</th><th>{tx("Bus", "الحافلة")}</th><th>{tx("Licence", "الرخصة")}</th><th><button onClick={() => setSort("score")} className={cx(sort === "score" && "text-fg")}>{tx("Rating", "التقييم")}</button></th><th /></tr></thead>
+          <tbody>{list.slice(0, n).map((d) => {
+            const st = stateOf("driver", d, refs, tx, lang), ls = lines.get(d.id) ?? [], e = expiry(d.licence_expiry, tx, lang);
+            return (
+              <tr key={d.id} className="cursor-pointer" onClick={() => setOpen(d.id)}>
+                {me.can_edit && <td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" aria-label={d.name} checked={sel.has(d.id)} onChange={(ev) => setSel((s) => { const x = new Set(s); if (ev.target.checked) x.add(d.id); else x.delete(d.id); return x; })} /></td>}
+                <td className="min-w-[210px]"><span className="flex items-center gap-2.5"><Avatar name={d.name} size={28} /><span className="min-w-0"><bdi className="block truncate font-medium text-fg">{d.name}</bdi>{d.employment === "subcontractor" && <span className="block truncate text-[12.5px] text-muted">{d.contractor || tx("Subcontractor", "متعاقد")}</span>}</span></span></td>
+                <td onClick={(ev) => ev.stopPropagation()}><Inline can={me.can_edit && d.status !== "removed"} value={phoneShow(d.phone)} ltr empty={tx("Missing", "غير مسجل")} onSave={async (v) => { await act(`/drivers/${d.id}`, { phone: v }, "PATCH"); await reload(); }} /></td>
+                <td className="whitespace-nowrap"><span className="flex items-center gap-2"><Dot tone={st.tone} /><span className={st.tone === "good" ? "" : st.tone === "warn" ? "text-warn" : "text-bad"}>{st.text}</span></span></td>
+                <td className="min-w-[170px]">{ls.length ? <><span className="block truncate">{ls[0].name}</span>{ls.length > 1 && <span className="block text-[12.5px] text-muted">{tx(`and ${ls.length - 1} more`, `و${num(ls.length - 1, lang)} غيره`)}</span>}</> : <span className="text-faint">{tx("None", "لا يوجد")}</span>}</td>
+                <td onClick={(ev) => ev.stopPropagation()}>{me.can_edit && d.status !== "removed" ? <select className="tr-pick" aria-label={tx("Usual bus", "الحافلة المعتادة")} value={d.usual_vehicle_id ?? ""} onChange={async (ev) => { try { await act(`/drivers/${d.id}`, { usual_vehicle_id: ev.target.value || null }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.bus.get(ls[0]?.default_vehicle_id ?? "")?.no ?? "–"}</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select> : <Plate n={refs.bus.get(d.usual_vehicle_id ?? ls[0]?.default_vehicle_id ?? "")?.no} />}</td>
+                <td className="whitespace-nowrap">{d.licence_type ? tx(...LICENCE[d.licence_type]) : <span className="text-faint">–</span>}{e && <span className={cx("block text-[12.5px]", e.tone === "bad" ? "text-bad" : e.tone === "warn" ? "text-warn" : "text-muted")}>{e.text}</span>}</td>
+                <td>{board ? <Score x={rate.get(d.id)} /> : null}</td>
+                <td className="!pe-0 text-end" onClick={(ev) => ev.stopPropagation()}><span className="row-act inline-flex">{telHref(d.phone) && <a className="btn btn-icon btn-sm" href={telHref(d.phone)!} aria-label={tx("Call", "اتصال")}><Ic n="phone" size={15} /></a>}</span></td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+        {!list.length && <p className="py-8 text-muted">{tx("No driver matches.", "لا يوجد سائق مطابق.")}</p>}
+        {list.length > n && <button className="btn btn-line mt-4" onClick={() => setN(n + 200)}>{tx(`Show ${list.length - n} more`, `اعرض ${num(list.length - n, lang)} غيرهم`)}</button>}
+      </>}
+      {sel.size > 0 && <div className="tr-bulk"><span className="font-medium tnum">{driversN(sel.size, lang)}</span><button className="btn btn-line btn-sm" onClick={() => setPop("leave")}>{tx("Leave", "إجازة")}</button><button className="btn btn-line btn-sm" onClick={() => setPop("codes")}>{tx("App codes", "أكواد الدخول")}</button><button className="btn btn-line btn-sm" onClick={() => void suspend()}>{tx("Suspend", "إيقاف")}</button><button className="btn btn-icon btn-sm" onClick={() => setSel(new Set())} aria-label={tx("Clear", "إلغاء التحديد")}><Ic n="close" size={16} /></button></div>}
+      {open && <PersonDrawer kind="driver" id={open} onClose={() => setOpen(null)} />}
+      {pop === "new" && <DriverForm onClose={() => setPop(null)} />}
+      {pop === "many" && <Many onClose={() => setPop(null)} />}
+      {pop === "import" && <ImportDialog kind="drivers" onClose={() => setPop(null)} />}
+      {pop === "leave" && <LeaveDialog kind="driver" ids={ids} onClose={() => setPop(null)} onDone={() => { setPop(null); setSel(new Set()); }} />}
+      {pop === "codes" && <CodeDialog ids={ids} onClose={() => { setPop(null); setSel(new Set()); void reload(); }} />}
+    </>
+  );
+}
+
+/** A value that turns into a field when tapped; Enter saves, Esc puts it back. */
+export function Inline({ value, onSave, can, ltr, empty }: { value: string; onSave: (v: string) => Promise<void>; can: boolean; ltr?: boolean; empty: string }) {
+  const [on, setOn] = useState(false);
+  const [v, setV] = useState(value);
+  const toast = useToast();
+  const { tx } = useT();
+  const done = async () => { setOn(false); if (v.trim() === value.trim()) return; try { await onSave(v.trim()); toast.success(tx("Saved", "تم الحفظ")); } catch (e) { toast.error((e as Error).message); setV(value); } };
+  if (!on) return <button className={cx("tr-cell -mx-1.5 whitespace-nowrap px-1.5 tnum", !value && "text-warn")} disabled={!can} onClick={() => { setV(value); setOn(true); }}><bdi dir={ltr ? "ltr" : undefined}>{value || empty}</bdi></button>;
+  return <input autoFocus className="field field-sm tnum !w-[136px]" dir={ltr ? "ltr" : undefined} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => void done()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(value); setOn(false); } }} />;
+}
+
+/** Many drivers: type, or paste two columns straight from a sheet. */
+function Many({ onClose }: { onClose: () => void }) {
+  const { tx, lang } = useT();
+  const { reload } = useTransport();
+  const [rows, setRows] = useState<{ name: string; phone: string; err?: string; ok?: boolean }[]>(() => Array.from({ length: 6 }, () => ({ name: "", phone: "" })));
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (i: number, k: "name" | "phone", v: string) => setRows((r) => { const x = r.map((y, j) => (j === i ? { ...y, [k]: v, err: undefined } : y)); if (i >= x.length - 1 && v) x.push({ name: "", phone: "" }); return x; });
+  const paste = (i: number, e: React.ClipboardEvent) => {
+    const t = e.clipboardData.getData("text");
+    if (!/[\n\t]/.test(t)) return;
+    e.preventDefault();
+    const got = t.split(/\r?\n/).filter((l) => l.trim()).map((l) => { const c = l.split(/\t|،|,|;/).map((x) => x.trim()).filter(Boolean), p = c.find((x) => /[\d٠-٩]{8,}/.test(x.replace(/[\s+-]/g, ""))) ?? "", m = /^(.*?)([+\d٠-٩][\d٠-٩\s-]{8,})$/.exec(l.trim()); return c.length > 1 ? { name: c.find((x) => x !== p) ?? "", phone: p } : m ? { name: m[1].trim(), phone: m[2].trim() } : { name: l.trim(), phone: "" }; });
+    setRows((r) => [...r.slice(0, i), ...got, ...r.slice(i + got.length).filter((x) => x.name || x.phone), { name: "", phone: "" }]);
+  };
+  const full = rows.filter((r) => !r.ok && (r.name.trim() || r.phone.trim()));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const got = (await act("/drivers", { items: full.map((r) => ({ name: r.name, phone: r.phone })) })).results as { ok: boolean; id?: string; error?: { ar: string; en: string } | string }[];
+      await reload();
+      const made = got.filter((g) => g.ok && g.id).map((g) => g.id!);
+      if (got.every((g) => g.ok)) { setCodes(made); return; }
+      let j = 0;
+      setRows((r) => r.map((x) => { if (x.ok || !(x.name.trim() || x.phone.trim())) return x; const g = got[j++]; return g.ok ? { ...x, ok: true } : { ...x, err: typeof g.error === "object" && g.error ? g.error[lang === "ar" ? "ar" : "en"] : String(g.error) }; }));
+    } catch (e) { setRows((r) => r.map((x, i) => (i === 0 ? { ...x, err: (e as Error).message } : x))); }
+    setBusy(false);
+  };
+  if (codes) return codes.length ? <CodeDialog ids={codes} onClose={onClose} /> : null;
+  return (
+    <Dialog open onClose={onClose} title={tx("Add several drivers", "إضافة عدة سائقين")} footer={<div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{rows.some((r) => r.ok) ? tx("Close", "إغلاق") : tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={!full.length || busy} onClick={() => void save()}>{tx(`Add ${full.length || ""}`, `إضافة ${full.length ? num(full.length, lang) : ""}`)}</button></div>}>
+      <p className="mb-3 text-[13.5px] text-muted">{tx("Type them, or copy the name and mobile columns from any sheet and paste in the first box.", "اكتبهم، أو انسخ عمودي الاسم والموبايل من أي جدول والصقهما في أول خانة.")}</p>
+      <ul className="space-y-2">{rows.map((r, i) => <li key={i}><span className="grid grid-cols-[minmax(0,1fr)_150px_20px] items-center gap-2"><input className="field field-sm" value={r.name} disabled={r.ok} placeholder={tx("Name", "الاسم")} aria-label={tx("Name", "الاسم")} onPaste={(e) => paste(i, e)} onChange={(e) => set(i, "name", e.target.value)} /><input className="field field-sm tnum" dir="ltr" inputMode="tel" value={r.phone} disabled={r.ok} placeholder="010" aria-label={tx("Mobile", "الموبايل")} onChange={(e) => set(i, "phone", e.target.value)} />{r.ok && <Ic n="check" size={16} className="text-accent" />}</span>{r.err && <span className="mt-0.5 block text-[12.5px] text-bad">{r.err}</span>}</li>)}</ul>
+    </Dialog>
+  );
+}
+

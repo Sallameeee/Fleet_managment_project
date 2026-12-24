@@ -367,6 +367,11 @@ export function Popover({ trigger, children, align = "end", width, className = "
     if (open) place();
     else setPos(null);
   }, [open, place]);
+  // the panel is hidden until it is placed, and a hidden field cannot take the cursor: hand it over now
+  const shown = !!pos;
+  useEffect(() => {
+    if (shown) box.current?.querySelector<HTMLElement>("[data-focus]")?.focus({ preventScroll: true });
+  }, [shown]);
   useEffect(() => {
     if (!open) return;
     const out = (e: Event) => !btn.current?.contains(e.target as Node) && !box.current?.contains(e.target as Node) && close();

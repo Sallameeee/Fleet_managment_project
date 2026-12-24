@@ -33,11 +33,11 @@ export function ModuleFeaturesSection({
   onModuleChange,
   onFeaturesChange,
 }: {
-  module: "university" | "school";
+  module: "university" | "school" | "transport";
   features: string[] | null;
   /** The module the org had before editing — used to warn when it's being changed. */
-  originalModule?: "university" | "school";
-  onModuleChange: (module: "university" | "school") => void;
+  originalModule?: "university" | "school" | "transport";
+  onModuleChange: (module: "university" | "school" | "transport") => void;
   onFeaturesChange: (keys: string[]) => void;
 }) {
   const { t } = useT();
@@ -53,11 +53,12 @@ export function ModuleFeaturesSection({
             value={module}
             // Switching the module RESETS the feature selection (core-only for the
             // new module). onModuleChange handles that in the parent.
-            onChange={(e) => onModuleChange(e.target.value as "university" | "school")}
+            onChange={(e) => onModuleChange(e.target.value as "university" | "school" | "transport")}
             className={selectCls}
           >
             <option value="university">{t("orgs.moduleUniversity")}</option>
             <option value="school">{t("orgs.moduleSchool")}</option>
+            <option value="transport">{t("orgs.moduleTransport")}</option>
           </select>
         </label>
         {moduleChanged ? (

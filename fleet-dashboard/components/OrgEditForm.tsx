@@ -33,9 +33,9 @@ export default function OrgEditForm({
   onSaved: () => void;
 }) {
   const { t } = useT();
-  const originalModule = ((org.module as string) ?? "university") as "university" | "school";
+  const originalModule = ((org.module as string) ?? "university") as "university" | "school" | "transport";
   const [plan, setPlan] = useState((org.plan as string) ?? "basic");
-  const [module, setModule] = useState<"university" | "school">(originalModule);
+  const [module, setModule] = useState<"university" | "school" | "transport">(originalModule);
   const [features, setFeatures] = useState<string[] | null>(org.enabled_features ?? null);
   const [maxDevices, setMaxDevices] = useState(String(org.max_devices ?? ""));
   const [monthlyFee, setMonthlyFee] = useState(String(org.monthly_fee ?? ""));

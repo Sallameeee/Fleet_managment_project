@@ -119,7 +119,7 @@ export default function OrganizationDetailPage() {
       {/* Info grid */}
       <div className="border-t border-line pt-4 grid grid-cols-2 gap-4 text-sm sm:p-5 md:grid-cols-4">
         <Info label={t("orgs.plan")} value={org.plan} />
-        <Info label={t("orgs.module")} value={org.module === "school" ? t("orgs.moduleSchool") : t("orgs.moduleUniversity")} />
+        <Info label={t("orgs.module")} value={org.module === "transport" ? t("orgs.moduleTransport") : org.module === "school" ? t("orgs.moduleSchool") : t("orgs.moduleUniversity")} />
         <Info label={t("orgs.monthlyFee")} value={money(org.monthly_fee)} />
         <Info label={t("common.maxDevices")} value={String(org.max_devices)} />
         <Info label={t("orgs.expiry")} value={org.subscription_expiry ?? "—"} />

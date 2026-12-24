@@ -12,7 +12,7 @@ export default function FeatureToggles({
   value,
   onChange,
 }: {
-  module: "university" | "school";
+  module: "university" | "school" | "transport";
   // null = LEGACY org (enabled_features unset) → treat as ALL toggleable on, so
   // opening an existing org's editor never shows features as off / disables them.
   value: string[] | null;

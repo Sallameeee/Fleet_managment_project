@@ -1,0 +1,88 @@
+"use client";
+
+// Drivers, buses or lines from an Excel file: template, preview with every
+// problem said on its row, fix it here, save. Uploading again never doubles.
+
+import { useMemo, useRef, useState } from "react";
+import { Chip, Dialog, Ic, Segmented, cx, num, type Tone } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { act, clock, dayName, download } from "@/lib/transport";
+import { useTransport } from "./store";
+
+type Kind = "drivers" | "buses" | "lines";
+type Msg = { field: string; ar: string; en: string };
+type R = { row: number; values: Record<string, unknown>; status: "new" | "update" | "same" | "error"; changes: { field: string; from: unknown; to: unknown }[]; errors: Msg[]; warnings: Msg[] };
+const COLS: Record<Kind, [string, string, string][]> = {
+  drivers: [["name", "Name", "الاسم"], ["phone", "Mobile", "الموبايل"], ["licence_type", "Licence", "الرخصة"], ["licence_expiry", "Expires", "انتهاؤها"], ["usual_bus", "Bus", "الحافلة"], ["home_name", "Lives in", "السكن"]],
+  buses: [["no", "Number", "الرقم"], ["plate", "Plate", "اللوحة"], ["seats", "Seats", "المقاعد"], ["model", "Model", "الطراز"], ["licence_expiry", "Licence expires", "انتهاء الرخصة"]],
+  lines: [["code", "Code", "الكود"], ["client", "Client", "العميل"], ["name", "Line", "الخط"], ["in_time", "To work", "الذهاب"], ["out_time", "Return", "العودة"], ["days", "Days", "الأيام"], ["expected", "People", "الموظفون"], ["driver", "Driver", "السائق"], ["bus", "Bus", "الحافلة"]],
+};
+const TITLE: Record<Kind, [string, string]> = { drivers: ["Drivers from Excel", "إضافة سائقين من Excel"], buses: ["Buses from Excel", "إضافة حافلات من Excel"], lines: ["Lines from Excel", "إضافة خطوط من Excel"] };
+
+export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => void }) {
+  const { tx, lang } = useT();
+  const { reload } = useTransport();
+  const [rows, setRows] = useState<R[] | null>(null);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<null | "read" | "check" | "save">(null);
+  const [show, setShow] = useState<"all" | "error" | "change">("all");
+  const [done, setDone] = useState<{ new: number; updated: number; same: number; errors: unknown[] } | null>(null);
+  const [over, setOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const n = useMemo(() => ({ new: rows?.filter((r) => r.status === "new").length ?? 0, update: rows?.filter((r) => r.status === "update").length ?? 0, same: rows?.filter((r) => r.status === "same").length ?? 0, error: rows?.filter((r) => r.status === "error").length ?? 0 }), [rows]);
+  const take = async (f?: File | null) => {
+    if (!f) return;
+    setErr(null); setBusy("read"); setName(f.name);
+    try {
+      const data = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error("read")); r.readAsDataURL(f); });
+      const got = await act(`/import/${kind}/preview`, { data });
+      setRows(got.rows as R[]);
+      setShow((got.rows as R[]).some((r) => r.status === "error") ? "error" : "all");
+    } catch (e) { setErr((e as Error).message === "read" ? tx("The file could not be read.", "تعذر قراءة الملف.") : (e as Error).message); }
+    setBusy(null);
+  };
+  const check = async (next: R[]) => {
+    setRows(next); setBusy("check");
+    try { setRows((await act(`/import/${kind}/check`, { rows: next.map((r) => ({ row: r.row, values: r.values })) })).rows as R[]); } catch (e) { setErr((e as Error).message); }
+    setBusy(null);
+  };
+  const save = async () => {
+    setBusy("save"); setErr(null);
+    try { const r = await act(`/import/${kind}/save`, { rows: rows!.filter((x) => x.status !== "error").map((x) => ({ row: x.row, values: x.values })) }); await reload(); setDone(r as unknown as typeof done); } catch (e) { setErr((e as Error).message); }
+    setBusy(null);
+  };
+  const S: Record<R["status"], [string, Tone]> = { new: [tx("New", "جديد"), "good"], update: [tx("Changes", "تعديل"), "info"], same: [tx("No change", "بلا تغيير"), "none"], error: [tx("Needs fixing", "يحتاج تصحيحًا"), "bad"] };
+  const val = (f: string, x: unknown) => (x === null || x === undefined || x === "" ? "–" : f === "in_time" || f === "out_time" ? clock(Number(x), lang) : f === "licence_expiry" ? dayName(String(x), lang, { day: "numeric", month: "short", year: "numeric" }) : Array.isArray(x) ? num(x.length, lang) : /_id$/.test(f) ? tx("another", "مختلف") : String(x));
+  const label = (f: string) => { const c = COLS[kind].find((x) => x[0] === f || x[0] === f.replace("default_driver_id", "driver").replace("default_vehicle_id", "bus").replace("usual_vehicle_id", "usual_bus")); return c ? tx(c[1], c[2]) : f; };
+  const list = (rows ?? []).filter((r) => show === "all" || (show === "error" ? r.status === "error" : r.status === "new" || r.status === "update"));
+  const good = n.new + n.update;
+  return (
+    <Dialog open onClose={onClose} size={rows && !done ? "xl" : "md"} title={tx(...TITLE[kind])}
+      footer={done ? <div className="flex justify-end"><button className="btn btn-primary" onClick={onClose} autoFocus>{tx("Done", "تم")}</button></div> : rows ? <div className="flex flex-wrap items-center justify-between gap-3"><button className="btn btn-quiet" onClick={() => { setRows(null); setErr(null); }}>{tx("Another file", "ملف آخر")}</button><span className="flex items-center gap-3"><span className="text-[13px] text-muted">{n.error > 0 && tx(`${n.error} rows are left out until fixed`, `${num(n.error, lang)} صفوف لن تُحفظ قبل تصحيحها`)}</span><button className="btn btn-primary" disabled={!good || !!busy} onClick={() => void save()}>{busy === "save" ? tx("Saving…", "جارٍ الحفظ…") : tx(`Save ${good}`, `حفظ ${num(good, lang)}`)}</button></span></div> : undefined}>
+      {err && <p className="note note-bad mb-3">{err}</p>}
+      {done ? <div className="py-3"><p className="flex items-center gap-2 text-[16px] font-medium text-fg"><Ic n="check" size={19} className="text-accent" />{tx("Saved", "تم الحفظ")}</p><p className="mt-1.5 text-body">{tx(`${done.new} added, ${done.updated} updated, ${done.same} unchanged.`, `أُضيف ${num(done.new, lang)}، وعُدّل ${num(done.updated, lang)}، وبقي ${num(done.same, lang)} كما هو.`)}</p>{done.errors.length > 0 && <p className="mt-1 text-warn">{tx(`${done.errors.length} were not saved.`, `لم يُحفظ ${num(done.errors.length, lang)}.`)}</p>}</div>
+        : !rows ? <>
+          <button type="button" className={cx("tr-drop", over && "is-over")} onClick={() => input.current?.click()} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]); }} disabled={!!busy}>
+            <Ic n="upload" size={22} className="text-muted" /><span className="mt-2 font-medium text-fg">{busy === "read" ? tx(`Reading ${name}…`, `جارٍ قراءة ${name}…`) : tx("Choose the Excel file, or drop it here", "اختر ملف Excel، أو اسحبه إلى هنا")}</span><span className="mt-1 text-[13px] text-muted">{tx("Nothing is saved before you see it.", "لن يُحفظ شيء قبل أن تراجعه.")}</span>
+          </button>
+          <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ""; }} />
+          <p className="mt-4 text-[14px]">{tx("Start from the template: ", "ابدأ من النموذج: ")}<button className="link" onClick={() => void download(`/import/${kind}/template`, `${kind}.xlsx`).catch((e) => setErr(e.message))}>{tx("download it", "تنزيل النموذج")}</button></p>
+          <p className="mt-1 text-[13px] text-muted">{tx("Arabic or English digits, extra spaces and any phone format are fine. Uploading the same file again only updates, it never repeats.", "تُقبل الأرقام العربية والإنجليزية والمسافات الزائدة وأي شكل لرقم الهاتف. إعادة رفع الملف نفسه تُحدّث البيانات ولا تكررها.")}</p>
+        </> : <>
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2"><Segmented value={show} onChange={setShow} options={[{ value: "all", label: tx(`All ${rows.length}`, `الكل ${num(rows.length, lang)}`) }, { value: "change", label: tx(`To save ${good}`, `ستُحفظ ${num(good, lang)}`) }, { value: "error", label: tx(`To fix ${n.error}`, `للتصحيح ${num(n.error, lang)}`) }]} /><span className="text-[13px] text-muted">{tx(`${n.new} new, ${n.update} changed, ${n.same} the same`, `${num(n.new, lang)} جديد، ${num(n.update, lang)} تعديل، ${num(n.same, lang)} بلا تغيير`)}{busy === "check" ? tx(", checking…", "، جارٍ الفحص…") : ""}</span></div>
+          <div className="tbl-wrap max-h-[54vh] overflow-auto"><table className="tbl tbl-tight">
+            <thead><tr><th>{tx("Row", "الصف")}</th><th>{tx("State", "الحالة")}</th>{COLS[kind].map((c) => <th key={c[0]}>{tx(c[1], c[2])}</th>)}</tr></thead>
+            <tbody>{list.slice(0, 400).map((r) => (
+              <tr key={r.row} className={r.status === "error" ? "row-bad align-top" : "align-top"}>
+                <td className="tnum text-faint">{num(r.row, lang)}</td>
+                <td className="min-w-[150px] !whitespace-normal"><Chip tone={S[r.status][1]}>{S[r.status][0]}</Chip>{[...r.errors, ...r.warnings].map((e, i) => <span key={i} className={cx("mt-1 block text-[12.5px]", i < r.errors.length ? "text-bad" : "text-warn")}>{lang === "ar" ? e.ar : e.en}</span>)}{r.status === "update" && <span className="mt-1 block text-[12.5px] text-muted">{r.changes.map((c) => `${label(c.field)}: ${val(c.field, c.from)} ← ${val(c.field, c.to)}`.replace("←", lang === "ar" ? "←" : "→")).join(lang === "ar" ? "، " : ", ")}</span>}</td>
+                {COLS[kind].map(([f]) => { const bad = r.errors.some((e) => e.field === f), v = r.values[f]; return <td key={f}>{bad || r.status === "error" ? <input className={cx("field field-sm min-w-[90px]", bad && "!border-bad-solid")} defaultValue={v == null ? "" : String(v)} onBlur={(e) => { if (e.target.value !== (v == null ? "" : String(v))) void check(rows.map((x) => (x === r ? { ...x, values: { ...x.values, [f]: e.target.value } } : x))); }} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} /> : <bdi>{v == null || v === "" ? <span className="text-faint">–</span> : String(v)}</bdi>}</td>; })}
+              </tr>
+            ))}</tbody>
+          </table></div>
+          {!list.length && <p className="py-6 text-muted">{tx("Nothing here.", "لا يوجد شيء هنا.")}</p>}
+        </>}
+    </Dialog>
+  );
+}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { managerLogin } from "@/lib/manager";
+import { managerLogin, managerMe } from "@/lib/manager";
 import { useT } from "@/lib/i18n";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
@@ -23,7 +23,10 @@ export default function OrgLoginPage() {
     setLoading(true);
     try {
       await managerLogin(username, slug, password);
-      router.push("/manager/today"); // Today is the landing page (it falls back to /manager without view_tracking)
+      // Each company opens its own module. Today is the landing page in all of them
+      // (in the older ones it falls back to /manager without view_tracking).
+      const me = await managerMe().catch(() => null);
+      router.push(me?.module === "transport" ? "/transport/today" : "/manager/today");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed.");
     } finally {
