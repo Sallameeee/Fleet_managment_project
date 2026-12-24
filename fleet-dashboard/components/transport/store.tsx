@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { act, api, ApiError, Refs, type Change, type Counts, type DayOut, type Insights, type Issue, type RefsRaw, type Row, type Scope } from "@/lib/transport";
+import { tripsN } from "./words";
 
 export type Me = { id: string; name: string | null; role: string; can_edit: boolean; can_admin: boolean };
 type Shared = { refs: Refs; me: Me; reload: () => Promise<void>; seen: (v: string | number | undefined) => void };
@@ -93,7 +94,7 @@ type Snap = { rows: Map<string, Row>; issues: Record<string, Issue[]>; counts: C
 
 export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): Plan {
   const { seen } = useTransport();
-  const { tx } = useT();
+  const { tx, lang } = useT();
   const toast = useToast();
   const [snap, setSnap] = useState<Snap | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -217,10 +218,14 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
     return run(async () => {
       try {
         const d = await api<DayOut>(`/plan/${day}/ops`, { method: "POST", body: { changes: send, scope: o.scope ?? "on", until: o.until, source: o.source ?? "manual", note: o.note } });
+        const clash = (m: DayOut["issues"]) => Object.values(m).filter((l) => l.some((i) => i.sev === "stop")).length;
+        const before = clash(s.issues);
         merge(d, false, true);
+        const more = clash(d.issues) - before;
         setSavedAt(Date.now());
         if (d.batch) setStacks((x) => ({ undo: [...x.undo, d.batch!].slice(-60), redo: [] }));
-        if (o.say) toast.success(o.say);
+        if (o.say && more > 0) toast.error(tx(`${o.say}, but it causes a clash on ${tripsN(more, "en")}. Undo, or choose someone else.`, `${o.say}، لكن ظهر تعارض في ${tripsN(more, lang)}. تراجع أو اختر غيره.`));
+        else if (o.say) toast.success(o.say);
         return d.batch ?? null;
       } catch (e) {
         toast.error((e as Error).message);
@@ -228,7 +233,7 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
         return null;
       }
     });
-  }, [day, merge, put, reload, run, setStacks, toast]);
+  }, [day, lang, merge, put, reload, run, setStacks, toast, tx]);
 
   // waits its turn behind the changes still being saved, so it always takes back the latest one
   const step = useCallback(async (from: "undo" | "redo") => {

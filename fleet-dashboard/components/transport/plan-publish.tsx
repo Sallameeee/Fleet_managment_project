@@ -105,7 +105,11 @@ export function PublishDialog({ plan, groups, open, onClose, onDone, only }: { p
       {error && <p className="note note-bad mb-3">{error}</p>}
       {!!left.length && (
         <div className="note note-warn mb-4"><Ic n="warn" size={17} className="mt-px" />
-          <span>{tx(`${linesN(left.length, "en")} without a driver or a bus will not be published: `, `${linesN(left.length, lang)} بلا سائق أو حافلة لن تُنشر الآن: `)}<span className="font-medium">{left.slice(0, 4).map((g) => g.name).join(lang === "ar" ? "، " : ", ")}{left.length > 4 ? "…" : ""}</span></span>
+          <span className="min-w-0">
+            {([[left.filter((g) => g.empty), tx("Not published yet, no driver or bus", "لن تُنشر الآن، بلا سائق أو حافلة")], [left.filter((g) => !g.empty), tx("Not published yet, the driver or bus is taken at that time", "لن تُنشر الآن، السائق أو الحافلة على رحلة أخرى في الوقت نفسه")]] as const).map(([gs, t]) => gs.length > 0 && (
+              <span key={t} className="block">{t} ({num(gs.length, lang)}): <span className="font-medium">{gs.slice(0, 4).map((g) => g.name).join(lang === "ar" ? "، " : ", ")}{gs.length > 4 ? "…" : ""}</span></span>
+            ))}
+          </span>
         </div>
       )}
       <Segmented value={tab} onChange={setTab} options={[{ value: "diff", label: sent ? tx("What changed since the last send", "ما تغيّر منذ آخر إرسال") : tx("Different from usual", "المختلف عن المعتاد") }, { value: "words", label: tx("What a driver reads", "ما يقرؤه السائق") }]} />

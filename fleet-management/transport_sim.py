@@ -458,21 +458,55 @@ class Run:
 
 
 def status(org_id: str) -> dict:
-    r = tc.rows(supabase.table("tr_sim").select("status, started_at, plan_date, config, updated_at").eq("org_id", org_id).limit(1))
+    r = tc.rows(supabase.table("tr_sim").select("status, started_at, plan_date, scene:config->scene, updated_at").eq("org_id", org_id).limit(1))
     x = r[0] if r else {"status": "idle"}
     if x.get("status") in ("running", "starting") and x.get("plan_date") and x["plan_date"] < (tc.today() - timedelta(days=1)).isoformat():
         x["status"] = "idle"
-    x["scene"] = (x.pop("config", None) or {}).get("scene")
+    x.setdefault("scene", None)
     return x
+
+
+# The company as it was before anyone tried things out: reset brings it back, so the same
+# day can be shown again and again. Taken once at the first start after a reset.
+BASE = {"tr_lines": ("id", ("default_driver_id", "default_vehicle_id", "days", "expected", "active", "archived_at")),
+        "tr_runs": ("id", ("default_driver_id", "default_vehicle_id", "depart_min", "duration_min", "active")),
+        "tr_drivers": ("profile_id", ("status", "status_note", "usual_vehicle_id")),
+        "tr_vehicles": ("vehicle_id", ("status", "status_note"))}
+
+
+def _base_now(org_id: str) -> dict:
+    return {"at": tc.now_utc().isoformat(),
+            **{t: {r[k]: [r[c] for c in cols] for r in tc.all_rows(lambda t=t, k=k, cols=cols: supabase.table(t).select(",".join((k, *cols))).eq("org_id", org_id).order(k))}
+               for t, (k, cols) in BASE.items()}}
+
+
+def _base_back(org_id: str, base: Optional[dict]) -> None:
+    """Undo what was tried: the coming days start from the last real plan again, and people,
+    buses and lines are as they were. Things added since then stay."""
+    _guard(org_id)
+    for r in tc.rows(supabase.table("tr_days").select("plan_date").eq("org_id", org_id).gt("plan_date", tc.today().isoformat()).limit(400)):
+        _wipe_day(org_id, date.fromisoformat(r["plan_date"]))
+    if not base:
+        return
+    for t, (k, cols) in BASE.items():
+        was = base.get(t) or {}
+        for r in tc.all_rows(lambda t=t, k=k, cols=cols: supabase.table(t).select(",".join((k, *cols))).eq("org_id", org_id).order(k)):
+            w = was.get(r[k])
+            diff = {c: v for c, v in zip(cols, w) if r[c] != v} if w else {}
+            if diff:
+                supabase.table(t).update(diff).eq("org_id", org_id).eq(k, r[k]).execute()
+    for t in ("tr_absences", "tr_overrides"):
+        supabase.table(t).delete().eq("org_id", org_id).gte("created_at", base["at"]).execute()
 
 
 def start(org_id: str) -> dict:
     """One tap. Answers at once; the day is ready a little later (status 'running')."""
     _guard(org_id)
     st = status(org_id)
+    base = _base_of(org_id) or _base_now(org_id)
     if st["status"] == "starting" and st.get("updated_at") and (tc.now_utc() - eng._dt(st["updated_at"])).total_seconds() < 240:
         return st
-    supabase.table("tr_sim").upsert({"org_id": org_id, "status": "starting", "started_at": tc.now_utc().isoformat(), "plan_date": tc.today().isoformat(), "config": {}, "state": {},
+    supabase.table("tr_sim").upsert({"org_id": org_id, "status": "starting", "started_at": tc.now_utc().isoformat(), "plan_date": tc.today().isoformat(), "config": {"base": base}, "state": {},
                                      "updated_at": tc.now_utc().isoformat()}).execute()
     threading.Thread(target=_start, args=(org_id,), daemon=True, name="transport-sim-start").start()
     return status(org_id)
@@ -503,12 +537,21 @@ def _clear(org_id: str) -> None:
     tc.forget(org_id)
 
 
+def _base_of(org_id: str) -> Optional[dict]:
+    r = tc.rows(supabase.table("tr_sim").select("base:config->base").eq("org_id", org_id).limit(1))
+    return (r[0].get("base") if r else None) or None
+
+
 def reset(org_id: str) -> dict:
-    """The simulated day disappears; today's normal plan is prepared again."""
+    """The simulated day disappears, and so does everything tried since it started."""
     _guard(org_id)
+    base = _base_of(org_id)
     _clear(org_id)
+    _base_back(org_id, base)
+    tc.forget(org_id)
     supabase.table("tr_sim").upsert({"org_id": org_id, "status": "idle", "started_at": None, "plan_date": None, "config": {}, "state": {}, "updated_at": tc.now_utc().isoformat()}).execute()
     tp.prepare(org_id, tc.today(), force=True)
+    tp.prepare(org_id, tc.today() + timedelta(days=1))
     return status(org_id)
 
 
@@ -616,7 +659,7 @@ def begin(org_id: str) -> None:
         if cand and (near or f):
             pick = sorted(cand, key=lambda x: (refs.vehicles[x["usual_vehicle_id"]]["seats"], x["name"]))[0]
             homes[pick["usual_vehicle_id"]] = near or [f["lat"] + 0.021, f["lng"] + 0.017]
-    run = {"org_id": org_id, "status": "starting", "plan_date": day.isoformat(), "shift_min": shift, "seed": int(seed), "config": {"roles": roles, "homes": homes, "scene": {k: code_of[d.rows[v]["line_id"]] for k, v in named.items() if v in d.rows}},
+    run = {"org_id": org_id, "status": "starting", "plan_date": day.isoformat(), "shift_min": shift, "seed": int(seed), "config": {"base": _base_of(org_id), "roles": roles, "homes": homes, "scene": {k: code_of[d.rows[v]["line_id"]] for k, v in named.items() if v in d.rows}},
            "state": {}, "updated_at": now_i}
     supabase.table("tr_sim").upsert(run).execute()
     R = Run(org_id, run)
@@ -626,6 +669,34 @@ def begin(org_id: str) -> None:
         _runs[org_id] = R
     supabase.table("tr_sim").update({"status": "running", "updated_at": tc.now_utc().isoformat()}).eq("org_id", org_id).execute()
     log.info("sim ready in %.0f s", time.monotonic() - t_all)
+    try:
+        _tomorrow(org_id, day + timedelta(days=1), {d.rows[v]["driver_id"] for v in named.values() if v in d.rows})
+    except Exception as exc:
+        log.warning("tomorrow's leave not set: %s", str(exc)[:200])
+
+
+def _tomorrow(org_id: str, day: date, busy: set) -> None:
+    """Two drivers off and one bus in the workshop, so tomorrow's plan has something to decide.
+    Skipped when the office already worked on that plan. Cleared with the simulated day."""
+    d = tp.prepare(org_id, day)
+    if d.meta.get("published_at") or not d.rows or any(r["source"] not in ("default",) for r in d.rows.values()):
+        return
+    picked: list = []
+    for r in sorted((r for r in d.rows.values() if r["direction"] == "in" and r["driver_id"] and r["vehicle_id"] and r["driver_id"] not in busy), key=lambda r: rng("off", day, r["run_id"]).random()):
+        if all(r["driver_id"] != p["driver_id"] and r["client_id"] != p["client_id"] for p in picked):
+            picked.append(r)
+        if len(picked) == 3:
+            break
+    if len(picked) < 3:
+        return
+    a, b, c = picked
+    end = (day + timedelta(days=2)).isoformat()
+    supabase.table("tr_absences").insert([
+        {"org_id": org_id, "kind": "driver", "subject_id": a["driver_id"], "from_date": day.isoformat(), "to_date": end, "reason": "annual", "note": "sim"},
+        {"org_id": org_id, "kind": "driver", "subject_id": b["driver_id"], "from_date": day.isoformat(), "to_date": day.isoformat(), "reason": "family", "note": "sim"},
+        {"org_id": org_id, "kind": "vehicle", "subject_id": c["vehicle_id"], "from_date": day.isoformat(), "to_date": day.isoformat(), "reason": "service", "note": "sim"}]).execute()
+    tc.forget(org_id)
+    tp.prepare(org_id, day)
 
 
 def _real_people(org_id: str) -> set:

@@ -124,7 +124,7 @@ def _route_names(org_id: str) -> dict:
 def _trip_out(r: dict, routes: dict, kind: str) -> dict:
     m = r.get("measures") or {}
     facts = r.get("facts") or []
-    own = ds.OWNERS[m.get("module") or "university"].get(kind, ds.CRITERIA)
+    own = ds.OWNERS.get(m.get("module") or "university", {}).get(kind, ds.CRITERIA)
     return {"trip_id": r["trip_id"], "date": r.get("trip_date"), "started_at": r.get("started_at"),
             "route": routes.get(r.get("route_id")), "status": r.get("status"), "excluded": r.get("excluded_reasons") or [],
             "total": (r.get("totals") or {}).get(kind),
@@ -332,7 +332,7 @@ def get_settings(current_user: dict = Depends(require_permission("view_reports")
     return {"effective": cfg, "saved": saved, "presets": ds.PRESETS, "bounds": {k: list(v) for k, v in ds.BOUNDS.items()},
             "weight_bounds": list(ds.WEIGHT_BOUNDS), "criteria": [{"key": c, "group": ds.GROUP[c],
                                                                    "name": dict(zip(("ar", "en"), tx.CRIT_NAMES[c]))} for c in ds.CRITERIA],
-            "owners": {k: list(v) for k, v in ds.OWNERS[row.get("module") or "university"].items()},
+            "owners": {k: list(v) for k, v in ds.OWNERS.get(row.get("module") or "university", {}).items()},
             "defaults": {k: v for k, v in ds.DEFAULTS.items() if k != "weights"}, "available": rt.available()}
 
 
@@ -392,7 +392,7 @@ def me(current_user: dict = Depends(require_role("driver"))):
     org_id, uid = current_user["org_id"], current_user["id"]
     module = _module(org_id)
     cfg = rt.org_cfg(org_id)
-    if not cfg["driver_sees_score"] or not rt.available():
+    if module not in ds.OWNERS or not cfg["driver_sees_score"] or not rt.available():
         return {"enabled": False}
     kind = "supervisor" if module == "school" else "driver"
     ws = _week(None)

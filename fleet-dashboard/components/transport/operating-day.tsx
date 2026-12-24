@@ -41,11 +41,11 @@ export function useOperatingDay(): { items: (MenuItem | false)[]; node: React.Re
     node: (
       <Dialog open={open} onClose={() => setOpen(false)} size="sm" title={tx("Operating day", "يوم التشغيل")} footer={
         <div className="flex justify-end gap-2">
-          {running && <button className="btn btn-line" disabled={!!busy} onClick={() => go("reset")}><Ic n="refresh" size={15} />{busy === "reset" ? tx("Putting it back…", "جارٍ الإرجاع…") : tx("Reset", "إرجاع كما كان")}</button>}
+          {!starting && <button className="btn btn-line" disabled={!!busy} onClick={() => go("reset")}><Ic n="refresh" size={15} />{busy === "reset" ? tx("Putting it back…", "جارٍ الإرجاع…") : tx("Reset", "إرجاع كما كان")}</button>}
           <button className="btn btn-primary" disabled={!!busy || starting} onClick={() => go("start")}><Ic n="play" size={15} />{busy === "start" || starting ? tx("Starting…", "جارٍ البدء…") : running ? tx("Start again", "ابدأ من جديد") : tx("Start now", "ابدأ الآن")}</button>
         </div>}>
         {err && <p className="note note-bad mb-3">{err}</p>}
-        <p>{starting ? tx("Getting the day ready. This takes about half a minute.", "جارٍ تجهيز اليوم. يستغرق ذلك نحو نصف دقيقة.") : running ? tx(`Running since ${fmtTime(s?.started_at, "en")}. Reset clears it and brings the real day back.`, `يعمل منذ ${fmtTime(s?.started_at, lang)}. الإرجاع يزيله ويعيد اليوم كما كان.`) : tx("Runs the morning wave as if it were happening now: buses on the road, some late, a driver missing. It starts at any hour and touches this company only.", "يشغّل موجة الصباح وكأنها الآن: حافلات على الطريق، وبعضها متأخر، وسائق غائب. يبدأ في أي ساعة، ولا يمس غير هذه الشركة.")}</p>
+        <p>{starting ? tx("Getting the day ready. This takes about half a minute.", "جارٍ تجهيز اليوم. يستغرق ذلك نحو نصف دقيقة.") : running ? tx(`Running since ${fmtTime(s?.started_at, "en")}. Reset clears it, and everything tried since then, tomorrow's plan included.`, `يعمل منذ ${fmtTime(s?.started_at, lang)}. الإرجاع يزيله ويعيد كل ما غيّرته منذ بدئه كما كان، ومنه خطة الغد.`) : tx("Runs the morning wave as if it were happening now: buses on the road, some late, a driver missing. It starts at any hour and touches this company only.", "يشغّل موجة الصباح وكأنها الآن: حافلات على الطريق، وبعضها متأخر، وسائق غائب. يبدأ في أي ساعة، ولا يمس غير هذه الشركة.")}</p>
       </Dialog>
     ),
   };
