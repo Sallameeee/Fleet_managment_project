@@ -35,12 +35,12 @@ def demo_actor(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme
         p = prof[0]
         org = demo_runner.demo_org(p.get("org_id"))
         may = p.get("role") == "owner" or (p.get("role") != "driver" and (p.get("permissions") or {}).get("manage_trips") is True)
-        if org and may and p.get("is_active") is not False:
+        if org and org.get("module") != "transport" and may and p.get("is_active") is not False:
             return {"name": p.get("name") or "admin", "orgs": [org], "platform": False}
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     adm = supabase.table("super_admins").select("*").eq("id", user.id).limit(1).execute().data
     if adm and adm[0].get("is_active") is not False:
-        return {"name": adm[0].get("name") or "platform", "orgs": demo_runner.orgs(), "platform": True}
+        return {"name": adm[0].get("name") or "platform", "orgs": demo_runner.own_orgs(), "platform": True}
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
 
 

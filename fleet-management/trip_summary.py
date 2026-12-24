@@ -256,11 +256,12 @@ def backfill(limit: int = 20) -> int:
     if not enabled():
         return 0
     done = 0
-    rows = (supabase.table("trips").select(SUMMARY_TRIP_COLS).neq("status", "active").is_("summary_at", "null")
+    from module_orgs import without_transport   # transport trips are measured by transport_engine.py
+    rows = (without_transport(supabase.table("trips").select(SUMMARY_TRIP_COLS).neq("status", "active").is_("summary_at", "null"))
             .order("ended_at", desc=True).limit(limit).execute().data) or []
     # ended after their summary (late fixes, reopened trips) or an older VERSION
-    rows += [r for r in (supabase.table("trips").select(SUMMARY_TRIP_COLS).neq("status", "active")
-                         .not_.is_("summary_at", "null").order("summary_at", desc=False).limit(200).execute().data or [])
+    rows += [r for r in (without_transport(supabase.table("trips").select(SUMMARY_TRIP_COLS).neq("status", "active")
+                         .not_.is_("summary_at", "null")).order("summary_at", desc=False).limit(200).execute().data or [])
              if stale(r)][:limit]
     for r in rows[:limit]:
         if ensure(r) is not None:

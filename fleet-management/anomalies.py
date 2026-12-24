@@ -253,9 +253,10 @@ def check_not_started(*, now: Optional[datetime] = None, force: bool = False) ->
     today = local_now.date()
     made = 0
     try:
-        rows = (supabase.table("assignments")
+        from module_orgs import without_transport   # the transport module watches its own departures
+        rows = (without_transport(supabase.table("assignments")
                 .select("id, org_id, driver_id, route_id, trip_date, start_time, end_time, shift_label")
-                .eq("trip_date", today.isoformat()).execute().data) or []
+                .eq("trip_date", today.isoformat())).execute().data) or []
     except Exception as exc:
         log.warning("not_started: assignments query failed: %s", str(exc)[:120])
         return 0

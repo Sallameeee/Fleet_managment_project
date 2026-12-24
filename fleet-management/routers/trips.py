@@ -514,6 +514,10 @@ def start_trip(
             detail="This assignment belongs to another driver. You can only start your own.",
         )
 
+    if _org_module(org_id) == "transport":  # the transport module opens its own trips (transport_driver.py)
+        import transport_driver
+        return _enrich_one(transport_driver.start_assignment(current_user, assignment, body.vehicle_id))
+
     # --- 2a. AUTOMATIC start (auto_trip.py, both modules): only when the org
     # switched it on, and only inside THIS assignment's window around its own
     # scheduled start — so with several assignments a day the watch can never
@@ -802,6 +806,8 @@ def end_trip(
         .limit(1)
         .execute()
     )
+    if not t_result.data and _opened_offline(trip_id, current_user):
+        t_result = supabase.table("trips").select("*").eq("id", trip_id).eq("org_id", org_id).limit(1).execute()
     if not t_result.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -818,6 +824,9 @@ def end_trip(
 
     now = datetime.now(timezone.utc)
     end_dt = _driver_end_time(trip, body, now)
+    if trip.get("tracking_source") and trip["status"] == "active":  # a transport trip (transport_engine.py)
+        import transport_engine
+        return _enrich_one(transport_engine.end_from_app(trip, end_dt))
 
     # Idempotent-ish: if it's already finished, just report that (no error).
     if trip["status"] == "completed":
@@ -1097,20 +1106,31 @@ def _load_own_active_trip(trip_id: str, current_user: dict) -> dict:
     return trip
 
 
-def _load_own_trip_for_pings(trip_id: str, current_user: dict) -> dict:
+def _opened_offline(trip_id: str, current_user: dict, at=None) -> bool:
+    """Transport module only: the driver pressed Start with no connection, under the plan's own id — open that trip now."""
+    if _org_module(current_user["org_id"]) != "transport":
+        return False
+    import transport_driver
+    return transport_driver.open_late(current_user, trip_id, at)
+
+
+def _load_own_trip_for_pings(trip_id: str, current_user: dict, began=None) -> dict:
     """Ping-path variant of _load_own_active_trip: ACTIVE trips as before, and a
     COMPLETED trip is returned too (with ended_at) so post_pings can accept the
     backlog recorded before it ended. Cancelled / other statuses stay 403."""
     org_id = current_user["org_id"]
     result = (
         supabase.table("trips")
-        .select("id, org_id, driver_id, route_id, vehicle_id, status, started_at, ended_at")
+        .select("id, org_id, driver_id, route_id, vehicle_id, status, started_at, ended_at"
+                + (", assignment_id, tracking_source, end_reason" if lifecycle.has_col("trips", "tracking_source") else ""))
         .eq("id", trip_id)
         .eq("org_id", org_id)
         .limit(1)
         .execute()
     )
     if not result.data:
+        if began is not None and _opened_offline(trip_id, current_user, began):
+            return _load_own_trip_for_pings(trip_id, current_user)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No trip with id '{trip_id}' exists in your organization.",
@@ -1215,13 +1235,17 @@ def post_pings(
     only ever sees clean fixes."""
     # Ownership + state check (one indexed lookup). org_id/driver_id are taken
     # from the trip/token below — never from the request body.
-    trip = _load_own_trip_for_pings(trip_id, current_user)
+    first = body[0] if isinstance(body, list) and body else body
+    trip = _load_own_trip_for_pings(trip_id, current_user, getattr(first, "recorded_at", None) or datetime.now(timezone.utc))
     org_id = trip["org_id"]
     driver_id = trip["driver_id"]
 
     pings = body if isinstance(body, list) else [body]
     if not pings:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pings provided.")
+    if trip.get("tracking_source"):  # a transport trip: one engine for the bus's device and the phone
+        import transport_engine
+        return transport_engine.phone_pings(trip, pings)
 
     # Normalize device timestamps to tz-aware UTC datetimes once, so the same
     # values feed both the insert and the chronological detection pass.
@@ -1495,8 +1519,8 @@ def post_heartbeat(
     the sweeper can tell "GPS weak but app+net alive" from "gone". Answers 200
     with the trip status for ANY non-cancelled trip so a phone that outlived an
     auto-close learns it and resets (and the end reason is revised to network)."""
-    trip = _load_own_trip_for_pings(trip_id, current_user)
     beats = body if isinstance(body, list) else [body]
+    trip = _load_own_trip_for_pings(trip_id, current_user, beats[0].sent_at if beats else None)
     now = datetime.now(timezone.utc)
     norm = []
     for b in beats:

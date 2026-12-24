@@ -111,7 +111,13 @@ def orgs(fresh: bool = False) -> list:
 
 
 def org_ids() -> set:
+    """Every demo organisation, the transport one included (kept out of the platform's numbers)."""
     return {o["id"] for o in orgs()}
+
+
+def own_orgs(fresh: bool = False) -> list:
+    """The ones THIS runner drives: the transport module has its own simulated day (transport_sim.py)."""
+    return [o for o in orgs(fresh) if o.get("module") != "transport"]
 
 
 def demo_org(org_id: Optional[str]) -> Optional[dict]:
@@ -586,7 +592,7 @@ def _loop() -> None:
     last_plan = last_prune = -1e9
     while True:
         try:
-            if enabled() and available() and orgs():
+            if enabled() and available() and own_orgs():
                 _claim_due()
                 if _flag("DEMO_SCHEDULE") and _time.monotonic() - last_plan > 300:
                     last_plan = _time.monotonic()
@@ -599,7 +605,7 @@ def _loop() -> None:
         except Exception as exc:  # noqa: BLE001 — never let the loop die
             _status["error"] = str(exc)[:160]
             log.warning("demo worker: %s", str(exc)[:200])
-        _wake.wait(POLL_S if orgs() else 60)
+        _wake.wait(POLL_S if own_orgs() else 60)
         _wake.clear()
 
 
@@ -637,7 +643,7 @@ def plan_days(ahead: int = 1) -> int:
     made = 0
     now = _now()
     today = now.astimezone(LOCAL_TZ).date()
-    for org in orgs():
+    for org in own_orgs():
         st = settings(org["id"])
         if not st or not st.get("schedule_enabled") or org.get("status") != "active":
             continue

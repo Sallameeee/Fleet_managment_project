@@ -376,8 +376,9 @@ def sweep(*, now: Optional[datetime] = None) -> int:
     since = (now - timedelta(days=30)).isoformat()
     until = (now - timedelta(minutes=2)).isoformat()
     done, touched = 0, set()
-    cand = _rows(supabase.table("trips").select("id, org_id").in_("status", ["completed", "cancelled"])
-                 .gte("ended_at", since).lte("ended_at", until).order("ended_at", desc=True).limit(80))
+    from module_orgs import is_transport, without_transport   # transport has its own rating (transport_rating.py)
+    cand = _rows(without_transport(supabase.table("trips").select("id, org_id").in_("status", ["completed", "cancelled"])
+                 .gte("ended_at", since).lte("ended_at", until)).order("ended_at", desc=True).limit(80))
     if cand:
         have = {r["trip_id"]: r.get("rules_version") for r in
                 _rows(supabase.table("driver_trip_scores").select("trip_id, rules_version").in_("trip_id", [c["id"] for c in cand]))}
@@ -400,7 +401,7 @@ def sweep(*, now: Optional[datetime] = None) -> int:
     # hourly refresh of every organisation (missed trips, week rollover)
     for o in _rows(supabase.table("organizations").select("id")):
         oid = o["id"]
-        if oid in touched or time.monotonic() - _last_org.get(oid, -1e9) < ORG_REFRESH_S:
+        if is_transport(oid) or oid in touched or time.monotonic() - _last_org.get(oid, -1e9) < ORG_REFRESH_S:
             continue
         try:
             ws_now = ds.week_start(now.astimezone(ds.LOCAL_TZ).date())

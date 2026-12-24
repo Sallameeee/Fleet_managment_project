@@ -745,6 +745,8 @@ def sweep_once(only_trip_ids: Optional[set] = None, now: Optional[datetime] = No
         cols += ", last_fix_at, live_state, live_state_at"
     try:
         q = supabase.table("trips").select(cols + (", " + lifecycle_cols() if full else "")).eq("status", "active")
+        if has_col("trips", "tracking_source"):  # transport trips have their own engine: transport_engine.py
+            q = q.is_("tracking_source", "null")
         if only_trip_ids:
             q = q.in_("id", list(only_trip_ids))
         trips = q.execute().data

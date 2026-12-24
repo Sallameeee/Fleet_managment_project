@@ -46,7 +46,7 @@ class OrganizationCreate(BaseModel):
     plan: Literal["basic", "pro", "enterprise"] = "basic"
     # Feature module. Defaults to 'university' so behaviour is unchanged for
     # every existing org / any caller that omits it.
-    module: Literal["university", "school"] = "university"
+    module: Literal["university", "school", "transport"] = "university"
     # Enabled TOGGLEABLE feature keys (core is always on). Omit/empty → core-only.
     enabled_features: Optional[list[str]] = None
     max_devices: int = 10
@@ -56,7 +56,7 @@ class OrganizationCreate(BaseModel):
 
 class OrgUpdate(BaseModel):
     plan: Optional[Literal["basic", "pro", "enterprise"]] = None
-    module: Optional[Literal["university", "school"]] = None
+    module: Optional[Literal["university", "school", "transport"]] = None
     enabled_features: Optional[list[str]] = None
     max_devices: Optional[int] = None
     monthly_fee: Optional[float] = None

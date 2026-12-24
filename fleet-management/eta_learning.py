@@ -208,7 +208,8 @@ def sweep(*, now: Optional[datetime] = None) -> int:
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=30)).isoformat()
     done = 0
-    cand = _rows(supabase.table("trips").select("id").in_("status", ["completed", "cancelled"]).gte("ended_at", since)
+    from module_orgs import without_transport
+    cand = _rows(without_transport(supabase.table("trips").select("id").in_("status", ["completed", "cancelled"]).gte("ended_at", since))
                  .order("ended_at", desc=True).limit(60))
     if cand:
         have = {r["trip_id"] for r in _rows(supabase.table("eta_trip_log").select("trip_id").in_("trip_id", [c["id"] for c in cand]))}

@@ -44,28 +44,44 @@ FEATURES: dict[str, dict] = {
     "notifications": {"label": "Notifications", "module": "school", "core": False},
 }
 
-_MODULES = ("university", "school")
+_MODULES = ("university", "school", "transport")
+
+
+# The transport module (employee-transport companies) has its own screens under
+# /transport; of this list it only uses the base tracking stack below. "both"
+# keeps meaning University + School, so nothing of theirs ever reaches it.
+TRANSPORT_CORE = {"tracking", "history", "drivers", "vehicles", "routes", "assignments", "settings", "driver_evaluation", "alerts"}
 
 
 def _applies(feat_module: str, org_mod: str) -> bool:
     return feat_module == "both" or feat_module == org_mod
 
 
+def _valid(key: str, org_mod: str) -> bool:
+    if org_mod == "transport":
+        return key in TRANSPORT_CORE
+    return _applies(FEATURES[key]["module"], org_mod)
+
+
+def _core(key: str, org_mod: str) -> bool:
+    return org_mod == "transport" or FEATURES[key]["core"]
+
+
 def features_for_module(org_mod: str) -> set[str]:
     """Every feature key valid for a module (core + toggleable)."""
-    return {k for k, v in FEATURES.items() if _applies(v["module"], org_mod)}
+    return {k for k in FEATURES if _valid(k, org_mod)}
 
 
 def core_features(org_mod: str) -> set[str]:
-    return {k for k, v in FEATURES.items() if v["core"] and _applies(v["module"], org_mod)}
+    return {k for k in FEATURES if _core(k, org_mod) and _valid(k, org_mod)}
 
 
 def catalog(org_mod: str) -> dict:
     """For the super-admin toggle UI: the module's core (locked-on) + toggleable
     features, each with key + label. STRICTLY module-scoped."""
     mod = org_mod if org_mod in _MODULES else "university"
-    core = [{"key": k, "label": FEATURES[k]["label"]} for k, v in FEATURES.items() if v["core"] and _applies(v["module"], mod)]
-    toggle = [{"key": k, "label": FEATURES[k]["label"]} for k, v in FEATURES.items() if not v["core"] and _applies(v["module"], mod)]
+    core = [{"key": k, "label": FEATURES[k]["label"]} for k in FEATURES if _core(k, mod) and _valid(k, mod)]
+    toggle = [{"key": k, "label": FEATURES[k]["label"]} for k in FEATURES if not _core(k, mod) and _valid(k, mod)]
     return {"module": mod, "core": core, "toggleable": toggle}
 
 
@@ -74,7 +90,7 @@ def sanitize_enabled(org_mod: str, keys) -> list[str]:
     keys valid for the module (core is implicit; cross-module keys are dropped)."""
     if not keys:
         return []
-    valid = {k for k, v in FEATURES.items() if not v["core"] and _applies(v["module"], org_mod)}
+    valid = {k for k in FEATURES if not _core(k, org_mod) and _valid(k, org_mod)}
     seen, out = set(), []
     for k in keys:
         if k in valid and k not in seen:

@@ -242,3 +242,28 @@ def _start_demo_runner() -> None:
     import demo_runner
 
     demo_runner.start()
+
+# Transport module (employee-transport companies): its own API under /transport,
+# refused for University and School. Off with TRANSPORT_MODULE=0.
+from routers import transport as _transport  # noqa: E402
+
+app.include_router(_transport.auth_router)
+app.include_router(_transport.router)
+from routers import transport_day as _transport_day  # noqa: E402
+
+app.include_router(_transport_day.router)
+
+
+@app.on_event("startup")
+def _start_transport() -> None:
+    import transport_core
+
+    # the live engine keeps running trips in memory: exactly one server may run it, so the
+    # image check on GitHub and a local copy (same database) only answer requests
+    live = os.getenv("RAILWAY_ENVIRONMENT_NAME") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("TRANSPORT_WORKERS") == "1"
+    if transport_core.enabled() and live:
+        import transport_engine
+        import transport_sim
+
+        transport_engine.start_worker()
+        transport_sim.start_worker()
