@@ -256,6 +256,8 @@ app.include_router(_transport_day.router)
 
 @app.on_event("startup")
 def _start_transport() -> None:
+    import os
+
     import transport_core
 
     # the live engine keeps running trips in memory: exactly one server may run it, so the
