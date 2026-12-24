@@ -176,6 +176,33 @@ def _fast_spot(base: dict, r: random.Random, secs: float = 80) -> Optional[tuple
     return a, a + secs, secs * 0.27
 
 
+def _over_spot(org_id: str, route_id: str, base: dict, secs: float = 64) -> Optional[tuple]:
+    """Where going a little faster really passes the road's own limit: (from, to, seconds saved)."""
+    try:
+        from log_settings_logic import effective_log_settings
+        from routers.trips import _load_active_rules
+        road = eng.road_of(org_id, route_id)
+        lim = eng._limits_of(org_id, {"route_id": route_id, "org_id": org_id}, _load_active_rules(org_id), effective_log_settings(org_id), road[3], road[0].get("speed_limit_kmh"))
+        if lim is None:
+            return None
+        t0, ps, row = tc.now_utc(), base["pts"], []
+        for p in ps:
+            row.append((p[0], (p[3] or 0) * 3.6, lim({"lat": p[1], "lng": p[2], "speed": p[3], "heading": p[4], "accuracy": 8.0, "recorded_dt": t0 + timedelta(seconds=p[0])})))
+    except Exception as exc:
+        log.warning("speeding stretch %s: %s", route_id, str(exc)[:160])
+        return None
+    best = None
+    for i in range(0, len(row), 4):
+        w = [x for x in row[i:i + 240] if x[0] - row[i][0] <= secs]
+        if row[i][0] < 300 or len(w) < 8 or w[-1][0] - w[0][0] < secs * 0.8 or w[-1][0] > base["end"] - 240 or any(x[2] is None for x in w) or min(x[1] for x in w) < 42:
+            continue
+        v, li = sorted(x[1] for x in w)[len(w) // 2], max(x[2] for x in w)
+        f = ((li + 13) / v - 0.35) / 0.65                        # a point's speed is part measured, part from the pace
+        if 1.02 <= f <= 1.72 and max(x[1] for x in w) * (0.35 + 0.65 * f) <= 112 and (best is None or f < best[0]):
+            best = (f, row[i][0])
+    return (best[1], best[1] + secs, secs * (1 - 1 / best[0])) if best else None
+
+
 def make(org_id: str, row: dict, role: Optional[str], seed: str) -> Optional[dict]:
     """How this trip will be driven: {pts: [(s after planned departure, …)]}"""
     base = drive_of(org_id, row["route_id"])
@@ -189,7 +216,7 @@ def make(org_id: str, row: dict, role: Optional[str], seed: str) -> Optional[dic
     elif role == "late_mild":
         kw.update(late=r.uniform(12, 13) * 60, jam_at=0.36)
     elif role == "rich":
-        spot = _fast_spot(base, r, 95)
+        spot = _over_spot(org_id, row["route_id"], base) or _fast_spot(base, r, 95)
         b = base["pts"]
         q = next((p[0] for p in b if p[0] > base["end"] * 0.55 and (p[3] or 0) > 9 and all(eng.dist_m(p[1], p[2], x[1], x[2]) > 500 for x in _stop_points(base))), base["end"] * 0.55)
         kw.update(begin=170, fast=spot, pause=(q, 6.6 * 60))
