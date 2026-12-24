@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { act, api, ApiError, Refs, type Change, type Counts, type DayOut, type Insights, type Issue, type RefsRaw, type Row, type Scope } from "@/lib/transport";
-import { tripsN } from "./words";
+import { after, tripsN } from "./words";
 
 export type Me = { id: string; name: string | null; role: string; can_edit: boolean; can_admin: boolean };
 type Shared = { refs: Refs; me: Me; reload: () => Promise<void>; seen: (v: string | number | undefined) => void };
@@ -225,7 +225,7 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
         const more = clash(d.issues) - before;
         setSavedAt(Date.now());
         if (d.batch) setStacks((x) => ({ undo: [...x.undo, d.batch!].slice(-60), redo: [] }));
-        if (o.say && more > 0) toast.error(tx(`${o.say}, but it causes a clash on ${tripsN(more, "en")}. Choose someone else, or undo.`, `${o.say}، لكن ظهر تعارض في ${tripsN(more, lang)}. اختر غيره أو تراجع.`), { label: tx("Undo", "تراجع"), run: () => back.current() });
+        if (o.say && more > 0) toast.error(tx(`${o.say}, but it causes a clash on ${tripsN(more, "en")}. Choose someone else, or undo.`, `${o.say}، لكن ظهر تعارض في ${after(tripsN(more, lang))}. اختر غيره أو تراجع.`), { label: tx("Undo", "تراجع"), run: () => back.current() });
         else if (o.say) toast.success(o.say, d.batch ? { label: tx("Undo", "تراجع"), run: () => back.current() } : undefined);
         return d.batch ?? null;
       } catch (e) {

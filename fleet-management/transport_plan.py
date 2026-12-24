@@ -334,6 +334,14 @@ def _new_row(refs: tc.Refs, day: date, n: dict) -> dict:
             "min_seats": line.get("min_seats"), "price": line.get("price"), "source": "extra", "note": n.get("note"), "name": n.get("name")}
 
 
+def reopened(r: dict, driver_id: Optional[str]) -> dict:
+    """What an undone cover gives back: a problem that only the cover had closed is open again for the driver who reported it."""
+    p = r.get("problem") or {}
+    if p.get("resolved_by") != "office" or not driver_id or p.get("driver_id") not in (None, driver_id):
+        return {}
+    return {"problem": {k: v for k, v in p.items() if k not in ("resolved_at", "resolved_by")}}
+
+
 def revert(org_id: str, day: date, batch: str, who: dict) -> dict:
     """Undo one batch (and, by reverting the undo, redo it)."""
     d = get_day(org_id, day)
@@ -352,6 +360,14 @@ def revert(org_id: str, day: date, batch: str, who: dict) -> dict:
             changes.append({"id": c["plan_id"], "set": c["before"], **({"was": was} if was else {})})
     res = _rpc_apply(d, changes, who, source="undo", note=batch)
     supabase.table("tr_changes").update({"reverted_by": res["batch"]}).eq("org_id", org_id).eq("batch_id", batch).execute()
+    back = []
+    for i in {c["plan_id"] for c in log_rows if c.get("source") == "cover"}:
+        r = d.rows.get(i) or {}
+        if (r.get("cover") or {}).get("from_driver_id") and r["cover"]["from_driver_id"] == r.get("driver_id"):
+            back.append({"id": i, "set": {"cover": None, **reopened(r, r["driver_id"])}})
+    if back:                                            # the first driver has the line again, and so has the office their problem
+        _rpc_apply(d, back, who, source="undo", log_it=False)
+        res = {**res, "rows": [d.rows.get(r["id"], r) for r in res["rows"]]}
     return res
 
 

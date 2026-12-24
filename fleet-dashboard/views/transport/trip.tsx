@@ -17,7 +17,7 @@ import type { TripTrack } from "@/lib/trips";
 import { CoverSheet } from "@/components/transport/cover";
 import FleetMap, { type Fit, type MapBus, type MapLine, type MapStop } from "@/components/transport/map";
 import { useGet, useTransport } from "@/components/transport/store";
-import { DirMark, PROBLEM, delayText, dirWord, minutes, stopsN } from "@/components/transport/words";
+import { DirMark, PROBLEM, after, delayText, dirWord, minutes, stopsN } from "@/components/transport/words";
 
 type Stop = { id: string; name: string; lat: number; lng: number; planned: string | null; arrived: string | null; left: string | null; delta_s: number | null; stood_s: number | null; status: string | null; added: boolean; by?: string; expected?: string | null };
 type Ep = { at: string; s: number; peak: number; limit?: number; road?: string | null; lat?: number; lng?: number; peak_at?: string };
@@ -255,7 +255,7 @@ function MergeNote({ d, undo, busy }: { d: Detail; undo?: () => void; busy: bool
     <div className={cx("note mb-6 items-start", gone ? "" : "note-info")}>
       <Ic n="route" size={18} className="mt-0.5" />
       <div className="min-w-0 flex-1 text-[14px]">
-        <p className="font-medium">{gone ? tx("A merge with a nearby line was undone.", "تم التراجع عن دمج مع خط قريب.") : mine ? tx("The stops of this line were given to a nearby line.", "أُسندت محطات هذا الخط إلى خط قريب.") : tx(`This bus also serves ${stopsN(own?.stops.length ?? 0, "en")} of another line.`, `تصل هذه الحافلة أيضًا إلى ${stopsN(own?.stops.length ?? 0, lang)} من خط آخر.`)}</p>
+        <p className="font-medium">{gone ? tx("A merge with a nearby line was undone.", "تم التراجع عن دمج مع خط قريب.") : mine ? tx("The stops of this line were given to a nearby line.", "أُسندت محطات هذا الخط إلى خط قريب.") : tx(`This bus also serves ${stopsN(own?.stops.length ?? 0, "en")} of another line.`, `تصل هذه الحافلة أيضًا إلى ${after(stopsN(own?.stops.length ?? 0, lang))} من خط آخر.`)}</p>
         {!gone && <ul className="mt-1 text-body">{m.helpers.filter((h) => mine || h.plan_id === d.trip.id).map((h) => <li key={h.plan_id}>{mine ? <Link className="link" href={`/transport/trips/${h.plan_id}`}>{refs.line.get(h.line_id)?.name}</Link> : null}{mine ? `${lang === "ar" ? "، " : ", "}` : ""}{tx(`bus ${refs.bus.get(h.vehicle_id)?.no}, `, `الحافلة ${refs.bus.get(h.vehicle_id)?.no}، `)}<bdi>{refs.driver.get(h.driver_id)?.name}</bdi>: {h.stops.map((s) => `${s.name} ${clock(s.new, lang)}`).join(lang === "ar" ? "، " : ", ")}</li>)}</ul>}
         <p className="mt-1 text-[12.5px] text-muted">{m.by}{lang === "ar" ? "، " : ", "}{fmtTime(m.at, lang)}</p>
       </div>

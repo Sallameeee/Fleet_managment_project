@@ -20,6 +20,8 @@ export const driversN = (n: number, lang: string) => plural(n, lang, ["driver", 
 export const tripsN = (n: number, lang: string) => plural(n, lang, ["trip", "trips"], ["رحلة واحدة", "رحلتان", "رحلات", "رحلة"]);
 export const stopsN = (n: number, lang: string) => plural(n, lang, ["stop", "stops"], ["محطة واحدة", "محطتان", "محطات", "محطة"]);
 export const busesN = (n: number, lang: string) => plural(n, lang, ["bus", "buses"], ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"]);
+/** A counted noun after a preposition: "في رحلتين", not "في رحلتان". */
+export const after = (counted: string) => counted.replace(/تان$/, "تين").replace(/قان$/, "قين").replace(/طان$/, "طين");
 
 export const LEAVE: Record<string, [string, string]> = {
   annual: ["Annual leave", "إجازة سنوية"], sick: ["Sick leave", "إجازة مرضية"], family: ["Family circumstance", "ظرف عائلي"], no_show: ["Did not come", "لم يحضر"], other: ["Other", "سبب آخر"],

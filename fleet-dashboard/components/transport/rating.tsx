@@ -8,7 +8,7 @@ import { Spark, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useGet } from "./store";
 import { plural } from "@/components/ui";
-import { tripsN } from "./words";
+import { after, tripsN } from "./words";
 import { dayName } from "@/lib/transport";
 
 export type Rated = {
@@ -40,7 +40,7 @@ export function Score({ x }: { x?: { score?: number | null; stars?: number | nul
 export function RatingBlock({ x, min, weights }: { x?: Rated | null; min: number; weights: Record<string, number> }) {
   const { tx, lang } = useT();
   const sep = lang === "ar" ? "، " : ", ";
-  if (!x || x.score == null) return <p className="py-2 text-[13.5px] text-muted">{tx(`Not enough data yet. A rating needs ${min} tracked trips in four weeks${x ? `; so far ${x.detail.n}` : ""}.`, `البيانات غير كافية بعد. يحتاج التقييم إلى ${tripsN(min, lang)} متتبَّعة خلال أربعة أسابيع${x ? `، ولديه ${num(x.detail.n, lang)}` : ""}.`)}</p>;
+  if (!x || x.score == null) return <p className="py-2 text-[13.5px] text-muted">{tx(`Not enough data yet. A rating needs ${min} tracked trips in four weeks${x ? `; so far ${x.detail.n}` : ""}.`, `البيانات غير كافية بعد. يحتاج التقييم إلى ${after(tripsN(min, lang))} متتبَّعة خلال أربعة أسابيع${x ? `، ولديه ${num(x.detail.n, lang)}` : ""}.`)}</p>;
   const c = x.detail.counts, t = (n: number, en: [string, string], ar: [string, string, string, string]) => plural(n, lang, en, ar);
   const facts: Record<string, string> = {
     start: c.late_start ? tx(`left more than 5 minutes late ${t(c.late_start, ["time", "times"], ["", "", "", ""])}`, `تحرك متأخرًا أكثر من ٥ دقائق ${t(c.late_start, ["", ""], ["مرة واحدة", "مرتين", "مرات", "مرة"])}`) : tx("always within 5 minutes", "دائمًا في حدود ٥ دقائق"),
@@ -52,7 +52,7 @@ export function RatingBlock({ x, min, weights }: { x?: Rated | null; min: number
   return (
     <div>
       <div className="flex items-end justify-between gap-4 py-2">
-        <div><p className="flex items-baseline gap-2.5"><span className="text-[30px] font-semibold leading-none tnum text-fg">{num(Math.round(x.score), lang)}</span><StarMark v={x.stars} size={16} /></p><p className="mt-1.5 text-[13px] text-muted">{x.rank && x.rank_of ? tx(`${num(x.rank, "en")} of ${num(x.rank_of, "en")} drivers`, `المركز ${num(x.rank, lang)} من ${num(x.rank_of, lang)} سائقًا`) : ""}{sep}{tx(`from ${tripsN(x.detail.n, "en")}`, `من ${tripsN(x.detail.n, lang)}`)}</p></div>
+        <div><p className="flex items-baseline gap-2.5"><span className="text-[30px] font-semibold leading-none tnum text-fg">{num(Math.round(x.score), lang)}</span><StarMark v={x.stars} size={16} /></p><p className="mt-1.5 text-[13px] text-muted">{x.rank && x.rank_of ? tx(`${num(x.rank, "en")} of ${num(x.rank_of, "en")} drivers`, `المركز ${num(x.rank, lang)} من ${num(x.rank_of, lang)} سائقًا`) : ""}{sep}{tx(`from ${tripsN(x.detail.n, "en")}`, `من ${after(tripsN(x.detail.n, lang))}`)}</p></div>
         {x.weeks.filter((w) => w.score != null).length > 1 && <span className="text-end"><Spark values={x.weeks.map((w) => w.score)} width={110} height={30} /><span className="block text-[12px] text-faint">{tx("Last weeks", "الأسابيع الأخيرة")}</span></span>}
       </div>
       <ul className="mt-1">

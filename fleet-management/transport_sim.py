@@ -221,7 +221,7 @@ def make(org_id: str, row: dict, role: Optional[str], seed: str) -> Optional[dic
         q = next((p[0] for p in b if p[0] > base["end"] * 0.55 and (p[3] or 0) > 9 and all(eng.dist_m(p[1], p[2], x[1], x[2]) > 500 for x in _stop_points(base))), base["end"] * 0.55)
         kw.update(begin=170, fast=spot, pause=(q, 6.6 * 60))
     elif role == "helper":
-        kw.update(begin=-60)
+        kw.update(begin=-150)                                # well inside his time, so that taking the other line's stops never tips him into being late
     elif role in (None, "history"):
         if r.random() < n["slow_start"]:
             kw["begin"] = r.uniform(240, 780)
@@ -547,12 +547,22 @@ def _start(org_id: str) -> None:
         supabase.table("tr_sim").update({"status": "idle", "state": {"error": str(exc)[:300]}, "updated_at": tc.now_utc().isoformat()}).eq("org_id", org_id).execute()
 
 
+def _still(org_id: str, rows: dict) -> None:
+    """After a server restart the engine may have read yesterday's demo trips back a moment before they were wiped."""
+    with eng._lock:
+        old = [k for k, x in eng._live.items() if x.org == org_id and x.row_id not in rows]
+    for k in old:
+        eng.drop(k)
+
+
 def _clear(org_id: str) -> None:
+    eng.load_org(org_id)
     with _lock:
         _runs.pop(org_id, None)
     rec = tc.rows(supabase.table("tr_sim").select("plan_date").eq("org_id", org_id).limit(1))
     for d in {tc.today(), date.fromisoformat(rec[0]["plan_date"]) if rec and rec[0].get("plan_date") else tc.today()}:
         _wipe_day(org_id, d)
+    _still(org_id, {})
     supabase.table("tr_absences").delete().eq("org_id", org_id).eq("note", "sim").execute()
     supabase.table("tr_positions").delete().eq("org_id", org_id).execute()
     with eng._lock:
@@ -587,6 +597,25 @@ SCENE = {                     # chosen by qa/transport_demo_scene.py from the de
 }
 
 
+def _evening(rows: list, shift: int) -> None:
+    """Only the morning moves to now. The afternoon keeps its own hours, or a late start would push the returns into the night
+    and take the drivers' rest before tomorrow; a driver whose morning now ends after his return leaves when he is free."""
+    late = [r for r in rows if r["depart_min"] - shift >= 720]
+    keep = {id(r) for r in late}
+    free: dict = {}
+    for r in rows:
+        if id(r) not in keep:
+            for k in (r["driver_id"], r["vehicle_id"], r["line_id"]):
+                if k:
+                    free[k] = max(free.get(k, 0), r["depart_min"] + r["duration_min"] + 45)
+    for r in sorted(late, key=lambda r: r["depart_min"]):
+        at = max(r["depart_min"] - shift, *[free.get(k, 0) for k in (r["driver_id"], r["vehicle_id"], r["line_id"]) if k] or [0])
+        r["depart_min"] = r["base"]["depart_min"] = int(-(-at // 5) * 5)
+        for k in (r["driver_id"], r["vehicle_id"]):
+            if k:
+                free[k] = r["depart_min"] + r["duration_min"] + 10
+
+
 def begin(org_id: str) -> None:
     t_all = time.monotonic()
     scene = {**SCENE, **((tc.rows(supabase.table("tr_settings").select("settings").eq("org_id", org_id).limit(1)) or [{}])[0].get("settings") or {}).get("sim_scene", {})}
@@ -618,6 +647,7 @@ def begin(org_id: str) -> None:
                      "route_id": run["route_id"], "name": None, "depart_min": run["depart_min"] + shift, "duration_min": run["duration_min"], "expected": ln.get("expected"), "min_seats": ln.get("min_seats"),
                      "driver_id": did, "vehicle_id": vid, "status": "planned", "source": "default", "price": ln.get("price"), "sim": True, "rev": 1, "locked": False,
                      "base": {"driver_id": did, "vehicle_id": vid, "depart_min": run["depart_min"] + shift}})
+    _evening(rows, shift)
     first_in = {}
     for r in sorted(rows, key=lambda r: r["depart_min"]):
         first_in.setdefault(code_of[r["line_id"]], r)
@@ -690,6 +720,7 @@ def begin(org_id: str) -> None:
            "state": {}, "updated_at": now_i}
     supabase.table("tr_sim").upsert(run).execute()
     R = Run(org_id, run)
+    _still(org_id, d.rows)
     _park(R, d, now, force=True)
     _catch_up(R, d, refs, now)
     with _lock:

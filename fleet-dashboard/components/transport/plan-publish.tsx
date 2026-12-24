@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n";
 import { api, clock, dayName, shortName, type DayOut, type Refs, type Row } from "@/lib/transport";
 import { useGet, useTransport, type Plan } from "./store";
 import { changedRow, unsentRow, type Group } from "./plan-row";
-import { DirMark, LineName, driversN, linesN, tripsN } from "./words";
+import { DirMark, LineName, after, driversN, linesN, tripsN } from "./words";
 
 export type WaDriver = { channel: { active: boolean; reason: string | null }; link: { phone: string | null; text: string; url: string | null }; api_text: string; log: { channel: string; kind: string; status: string; reason: string | null; created_at: string }[]; trips: number };
 
@@ -97,7 +97,7 @@ export function PublishDialog({ plan, groups, open, onClose, onDone, only }: { p
           <div className="flex gap-2">
             <button className="btn btn-quiet" onClick={onClose}>{tx("Not yet", "ليس الآن")}</button>
             <button className="btn btn-primary btn-lg !h-[38px]" disabled={busy || !drivers.size} onClick={go}>
-              {busy ? tx("Sending…", "جارٍ الإرسال…") : sent ? tx(`Send to ${driversN(drivers.size, "en")}`, `أرسل إلى ${driversN(drivers.size, lang)}`) : tx(`Publish to ${driversN(drivers.size, "en")}`, `انشر إلى ${driversN(drivers.size, lang)}`)}
+              {busy ? tx("Sending…", "جارٍ الإرسال…") : sent ? tx(`Send to ${driversN(drivers.size, "en")}`, `أرسل إلى ${after(driversN(drivers.size, lang))}`) : tx(`Publish to ${driversN(drivers.size, "en")}`, `انشر إلى ${after(driversN(drivers.size, lang))}`)}
             </button>
           </div>
         </div>

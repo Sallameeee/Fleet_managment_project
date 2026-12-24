@@ -14,7 +14,7 @@ import { useToast } from "@/lib/toast";
 import { addDays, clock, dayName, download, fold, match, today, type Dir } from "@/lib/transport";
 import { RatingBlock, Score, type Board, type Rated } from "@/components/transport/rating";
 import { useGet, useTransport } from "@/components/transport/store";
-import { DirMark, delayText, minutes, tripsN } from "@/components/transport/words";
+import { DirMark, after, delayText, minutes, tripsN } from "@/components/transport/words";
 
 type C = { planned: number; done: number; on_time: number; late: number; covered: number; merged: number; missed: number; cancelled: number; km: number; amount?: number; priced?: number; on_time_pct: number | null; covered_pct: number | null };
 type Over = { from: string; to: string; total: C; before: C; days: (C & { date: string })[]; clients: (C & { client_id: string })[]; lines: (C & { line_id: string })[]; trouble: { id: string; date: string; line_id: string; kind: "missed" | "late"; min?: number; driver_id?: string }[]; best: { driver_id: string; score: number; stars: number }[]; watch: { driver_id: string; score: number; stars: number; counts?: Record<string, number> }[] };
@@ -66,7 +66,7 @@ function Owner({ from, to, money }: { from: string; to: string; money: boolean }
   const dd = diff(t.on_time_pct, b.on_time_pct);
   return (
     <>
-      <p className="t-lead">{t.missed === 0 ? tx(`Every one of ${tripsN(t.planned, "en")} was covered.`, `تمت تغطية كل الرحلات، وعددها ${num(t.planned, lang)}.`) : tx(`${num(t.done, "en")} of ${tripsN(t.planned, "en")} were covered, ${num(t.missed, "en")} did not run.`, `تمت ${num(t.done, lang)} من ${tripsN(t.planned, lang)}، ولم تتم ${tripsN(t.missed, lang)}.`)}</p>
+      <p className="t-lead">{t.missed === 0 ? tx(`Every one of ${tripsN(t.planned, "en")} was covered.`, `تمت تغطية كل الرحلات، وعددها ${num(t.planned, lang)}.`) : tx(`${num(t.done, "en")} of ${tripsN(t.planned, "en")} were covered, ${num(t.missed, "en")} did not run.`, `تمت ${num(t.done, lang)} من ${after(tripsN(t.planned, lang))}، ولم تتم ${tripsN(t.missed, lang)}.`)}</p>
       <div className="mt-5"><StatRow cols={money ? 5 : 4}>
         <Stat label={tx("Covered", "نسبة التغطية")} value={pct(t.covered_pct, lang)} tone={(t.covered_pct ?? 100) < 99 ? "warn" : "good"} delta={tx(`${tripsN(t.done, "en")} done`, `${tripsN(t.done, lang)} تمت`)} />
         <Stat label={tx("Arrived on time", "وصلت في الموعد")} value={pct(t.on_time_pct, lang)} delta={dd == null ? undefined : dd === 0 ? tx("same as the period before", "مثل الفترة السابقة") : tx(`${Math.abs(dd)} points ${dd > 0 ? "better" : "worse"} than before`, `${dd > 0 ? "أفضل" : "أقل"} بمقدار ${num(Math.abs(dd), lang, 1)} نقطة`)} />

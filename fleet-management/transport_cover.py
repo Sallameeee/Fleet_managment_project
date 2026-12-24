@@ -826,7 +826,7 @@ def undo(org_id: str, merge_id: str, who: dict) -> dict:
         c = u.get("cover") or {}
         off = refs.driver_off(c.get("from_driver_id"), day)
         changes.append({"id": u["id"], "set": {"status": "planned", "merge_id": None, "cover": {"kind": "undone", "from_driver_id": c.get("from_driver_id"), "reason": c.get("reason")},
-                                               "driver_id": None if off or not u.get("driver_id") else u["driver_id"]}})
+                                               "driver_id": None if off or not u.get("driver_id") else u["driver_id"], **tp.reopened(u, u.get("driver_id"))}})
     res = tp._rpc_apply(d, changes, who, source="merge", note="undo")
     supabase.table("tr_merges").update({"status": "undone", "undone_at": tc.now_utc().isoformat(), "undone_by": who.get("id")}).eq("id", merge_id).execute()
     for h in m["helpers"]:

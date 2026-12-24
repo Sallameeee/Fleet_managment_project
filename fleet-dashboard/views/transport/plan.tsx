@@ -18,7 +18,7 @@ import { PlanBoard } from "@/components/transport/plan-board";
 import { PublishDialog } from "@/components/transport/plan-publish";
 import { CopyDialog, DriverMessage, ExtraDialog, FillDialog, HistoryDrawer, PasteDialog, Unconfirmed } from "@/components/transport/plan-tools";
 import { PersonDrawer } from "@/components/transport/person";
-import { agree, LineName, dirWord, driversN, issueText, linesN, tripsN, whyText } from "@/components/transport/words";
+import { after, agree, LineName, dirWord, driversN, issueText, linesN, tripsN, whyText } from "@/components/transport/words";
 
 type Filter = "all" | "need" | "changed" | "waiting";
 type Open = null | "publish" | "copy" | "templates" | "extra" | "paste" | "fill" | "history" | "help" | "start" | { note: Group } | { message: string } | { person: ["driver" | "vehicle", string] } | { who: Group } | { pub: string[] };
@@ -379,7 +379,7 @@ function Sent({ r, onClose }: { r: NonNullable<DayOut["result"]>; onClose: () =>
     <div className="note note-good rise mb-5" role="status">
       <Ic n="check" size={18} className="mt-px" />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">{r.first ? tx(`Published. ${driversN(r.drivers, "en")} have their schedule in the app.`, `تم النشر. وصل الجدول إلى ${driversN(r.drivers, lang)} في التطبيق.`) : tx(`Sent. Only ${driversN(r.drivers, "en")} were told.`, `تم الإرسال. وصل التعديل إلى ${driversN(r.drivers, lang)} فقط.`)}</span>
+        <span className="block font-medium">{r.first ? tx(`Published. ${driversN(r.drivers, "en")} have their schedule in the app.`, `تم النشر. وصل الجدول إلى ${after(driversN(r.drivers, lang))} في التطبيق.`) : tx(`Sent. Only ${driversN(r.drivers, "en")} were told.`, `تم الإرسال. وصل التعديل إلى ${after(driversN(r.drivers, lang))} فقط.`)}</span>
         <span className="block text-[13px]">
           {w.off ? tx("WhatsApp is turned off in Settings.", "واتساب متوقف من الإعدادات.") : w.active ? tx(`WhatsApp: ${w.sent} sent${w.failed ? `, ${w.failed} failed` : ""}.`, `واتساب: أُرسلت ${num(w.sent, lang)}${w.failed ? `، وتعذر إرسال ${num(w.failed, lang)}` : ""}.`) : tx("Nothing went out on WhatsApp: the company's number is not connected yet.", "لم يُرسل شيء على واتساب: رقم الشركة غير مربوط بعد.")}
           {r.left.length ? ` ${tx(`Not published, still waiting for you: ${tripsN(r.left.length, "en")}.`, `لم يُنشر، وينتظر قرارك: ${tripsN(r.left.length, lang)}.`)}` : ""}
