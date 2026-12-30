@@ -1,16 +1,20 @@
 "use client";
 
+// Each line: when it goes, who usually drives it and in which bus. Its stops,
+// people and price are inside it.
+
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Bus as Plate, Dialog, Empty, Field, FilterSelect, Ic, Menu, PageHeader, SearchBox, cx, num } from "@/components/ui";
+import { Bus as Plate, Dialog, Empty, Field, Ic, Menu, PageHeader, SearchBox, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { DAY_ORDER, act, clock, fold, match, weekday, type Line, type Refs } from "@/lib/transport";
+import { Filters, Pick } from "@/components/transport/filters";
 import { ImportDialog } from "@/components/transport/import";
 import { LineEditor } from "@/components/transport/line-editor";
 import { PersonDrawer, PrefDialog, PrefRow } from "@/components/transport/person";
 import { useTransport } from "@/components/transport/store";
-import { DirMark, LineName, linesN, stopsN } from "@/components/transport/words";
+import { DirMark, LineName, linesN } from "@/components/transport/words";
 
 export function daysText(d: number[], lang: string): string {
   if (d.length === 7) return lang === "ar" ? "كل يوم" : "Every day";
@@ -32,7 +36,7 @@ export default function LinesPage() {
   const [client, setClient] = useState(params.get("client") ?? "");
   const [f, setF] = useState<F>("all");
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [edit, setEdit] = useState<string | null>(params.get("line"));
+  const [edit, setEdit] = useState<string | null>(params.get("line") ?? (params.get("new") ? "new" : null));
   const [pop, setPop] = useState<null | "import" | "bulk" | "archive">(null);
   const [note, setNote] = useState<string | null>(null);
   const [who, setWho] = useState<["driver" | "vehicle", string] | null>(null);
@@ -46,21 +50,27 @@ export default function LinesPage() {
   const one = (id: string, on: boolean) => setSel((s) => { const x = new Set(s); if (on) x.add(id); else x.delete(id); return x; });
   return (
     <>
-      <PageHeader title={tx("Lines and clients", "الخطوط والعملاء")} meta={<>{linesN(refs.lines.length, lang)}{lang === "ar" ? "، " : ", "}{num(refs.clients.length, lang)} {tx("clients", "عملاء")}</>}
-        actions={me.can_edit && <><Menu label={tx("More", "المزيد")} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }, { label: tx("Add a note or preference", "إضافة ملاحظة أو تفضيل"), icon: "star", onClick: () => setNote("") }]} /><button className="btn btn-primary" onClick={() => setEdit("new")}><Ic n="plus" size={16} />{tx("New line", "خط جديد")}</button></>} />
-      {!refs.raw.lines.length ? <Empty title={tx("No lines yet", "لا توجد خطوط بعد")} action={me.can_edit && <span className="flex gap-2"><button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add the first line", "أضف أول خط")}</button><button className="btn btn-line" onClick={() => setPop("import")}>{tx("From Excel", "من Excel")}</button></span>}>{tx("A line has a client, days, a time and stops. The daily plan is made from them.", "لكل خط عميل وأيام وموعد ومحطات، ومنها تُبنى الخطة اليومية.")}</Empty> : <>
-        <div className="mb-3 flex flex-wrap items-center gap-2"><div className="seg max-w-full overflow-x-auto" role="group" aria-label={tx("Filter", "تصفية")}>{tabs.filter(([k]) => k === "all" || base.some((l) => has(l, k))).map(([k, l]) => <button key={k} aria-pressed={f === k} onClick={() => setF(k)}>{l}<span className="tnum text-faint">{num(base.filter((x) => has(x, k)).length, lang)}</span></button>)}</div><SearchBox value={q} onChange={setQ} placeholder={tx("Line, code, client or driver", "خط أو كود أو عميل أو سائق")} className="w-full sm:w-[290px]" /><FilterSelect value={client} onChange={(v) => setClient(v ?? "")} all={tx("All clients", "كل العملاء")} options={refs.clients.map((c) => ({ id: c.id, label: c.name }))} /></div>
+      <PageHeader title={tx("Lines and clients", "الخطوط والعملاء")} meta={refs.lines.length ? linesN(refs.lines.length, lang) : undefined}
+        actions={me.can_edit && <><Menu label={tx("More", "المزيد")} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }, { label: tx("Add a note or preference", "إضافة ملاحظة أو تفضيل"), icon: "star", onClick: () => setNote("") }]} />{refs.raw.lines.length > 0 && <button className="btn btn-primary" onClick={() => setEdit("new")}><Ic n="plus" size={16} />{tx("New line", "خط جديد")}</button>}</>} />
+      {!refs.raw.lines.length ? <Empty className="tr-none" title={tx("No lines yet", "لا توجد خطوط بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add the first line", "أضف أول خط")}</button>}>{tx("A line has a client, days, a time and stops. The daily plan is made from them.", "لكل خط عميل وأيام وموعد ومحطات، ومنها تُبنى الخطة اليومية.")}</Empty> : <>
+        <div className="tr-bar">
+          <SearchBox value={q} onChange={setQ} placeholder={tx("Line, code, client or driver", "خط أو كود أو عميل أو سائق")} className="w-full sm:w-[300px]" />
+          <Filters n={Number(f !== "all") + Number(!!client)} onClear={() => { setF("all"); setClient(""); }}>
+            <Pick label={tx("Show", "اعرض")} value={f === "all" ? "" : f} onChange={(v) => setF((v || "all") as F)} all={tx("Running lines", "الخطوط العاملة")} options={tabs.filter(([k]) => k !== "all" && (k === f || base.some((l) => has(l, k)))).map(([k, l]) => ({ id: k, label: `${l} (${num(base.filter((x) => has(x, k)).length, lang)})` }))} />
+            <Pick label={tx("Client", "العميل")} value={client} onChange={setClient} all={tx("All clients", "كل العملاء")} options={refs.clients.map((c) => ({ id: c.id, label: c.name }))} />
+          </Filters>
+          {client && <p className="text-[13.5px] text-muted"><bdi className="text-body">{refs.client.get(client)?.name}</bdi> <button className="link ms-2" onClick={() => setClient("")}>{tx("Clear", "مسح")}</button></p>}
+        </div>
         <div className="tbl-wrap"><table className="tbl">
-          <thead><tr>{me.can_edit && <th className="w-[34px]"><input type="checkbox" aria-label={tx("All", "الكل")} checked={!!list.length && list.every((l) => sel.has(l.id))} onChange={(e) => setSel(e.target.checked ? new Set(list.map((l) => l.id)) : new Set())} /></th>}<th>{tx("Line", "الخط")}</th><th>{tx("Trips", "الرحلات")}</th><th>{tx("Days", "الأيام")}</th><th className="num">{tx("People", "الموظفون")}</th><th>{tx("Usual driver", "السائق المعتاد")}</th><th>{tx("Bus", "الحافلة")}</th><th /></tr></thead>
+          <thead><tr>{me.can_edit && <th className="w-[34px]"><input type="checkbox" aria-label={tx("All", "الكل")} checked={!!list.length && list.every((l) => sel.has(l.id))} onChange={(e) => setSel(e.target.checked ? new Set(list.map((l) => l.id)) : new Set())} /></th>}<th>{tx("Line", "الخط")}</th><th>{tx("Departures", "مواعيد التحرك")}</th><th>{tx("Days", "الأيام")}</th><th>{tx("Usual driver", "السائق المعتاد")}</th><th>{tx("Bus", "الحافلة")}</th><th /></tr></thead>
           <tbody>{list.slice(0, n).map((l) => {
             const rs = [...(refs.runsOf.get(l.id) ?? [])].sort((a, b) => a.depart_min - b.depart_min), d = refs.driver.get(l.default_driver_id ?? ""), b = refs.bus.get(l.default_vehicle_id ?? ""), prefs = refs.raw.prefs.filter((p) => p.line_id === l.id).length, stops = rs.find((r) => r.stops_n > 1)?.stops_n;
             return (
               <tr key={l.id} className="cursor-pointer" onClick={() => setEdit(l.id)}>
                 {me.can_edit && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={l.name} checked={sel.has(l.id)} onChange={(e) => one(l.id, e.target.checked)} /></td>}
                 <td className="min-w-[210px]"><LineName name={l.name} client={refs.client.get(l.client_id ?? "")?.name ?? tx("No client", "بلا عميل")} code={l.code} /></td>
-                <td className="whitespace-nowrap">{rs.length ? rs.map((r) => <span key={r.id} className="flex items-center gap-1.5 tnum"><DirMark d={r.direction} />{clock(r.depart_min, lang)}</span>) : <span className="text-warn">{tx("No time", "بلا موعد")}</span>}{stops ? <span className="text-[12.5px] text-muted">{stopsN(stops, lang)}</span> : <span className="text-[12.5px] text-warn">{tx("No stops", "بلا محطات")}</span>}</td>
+                <td className="whitespace-nowrap">{rs.length ? <span className="flex items-center gap-4 tnum">{rs.slice(0, 2).map((r) => <span key={r.id} className="inline-flex items-center gap-1.5"><DirMark d={r.direction} />{clock(r.depart_min, lang)}</span>)}{rs.length > 2 && <span className="text-[13px] text-muted">{tx(`+${rs.length - 2}`, `و${num(rs.length - 2, lang)} غيرها`)}</span>}</span> : <span className="text-warn">{tx("No time", "بلا موعد")}</span>}{!stops && <span className="block text-[13px] text-warn">{tx("No stops", "بلا محطات")}</span>}</td>
                 <td className="whitespace-nowrap">{daysText(l.days, lang)}</td>
-                <td className="num tnum">{l.expected != null ? num(l.expected, lang) : <span className="text-faint" title={tx("Unknown", "غير معروف")}>–</span>}</td>
                 <td className="min-w-[150px]" onClick={(e) => e.stopPropagation()}>{d ? <button className="tr-cell -mx-1.5 px-1.5" onClick={() => setWho(["driver", d.id])}><bdi className="truncate">{d.name}</bdi></button> : <span className="text-warn">{tx("None", "لا يوجد")}</span>}</td>
                 <td onClick={(e) => e.stopPropagation()}>{b ? <button onClick={() => setWho(["vehicle", b.id])}><Plate n={b.no} /></button> : <span className="text-warn">–</span>}</td>
                 <td className="!pe-0 text-end" onClick={(e) => e.stopPropagation()}><span className="inline-flex items-center gap-1.5">{prefs > 0 && <span title={tx("Has notes or preferences", "عليه ملاحظات أو تفضيلات")} className="text-info"><Ic n="star" size={14} /></span>}{me.can_edit && <span className="row-act"><Menu label={tx("Actions", "إجراءات")} width={210} items={[{ label: tx("Edit", "تعديل"), icon: "edit", onClick: () => setEdit(l.id) }, { label: tx("Note or preference", "ملاحظة أو تفضيل"), icon: "star", onClick: () => setNote(l.id) }, { label: tx("Its trips", "رحلاته"), icon: "trips", href: `/transport/trips?line=${l.id}` }, "line", { label: l.active ? tx("Stop the line", "إيقاف الخط") : tx("Run it again", "إعادة تشغيله"), icon: "mute", onClick: async () => { try { await act(`/lines/${l.id}`, { active: !l.active }, "PATCH"); await reload(); toast.success(l.active ? tx("Stopped", "أُوقف الخط") : tx("Running again", "عاد الخط إلى العمل")); } catch (e) { toast.error((e as Error).message); } } }]} /></span>}</span></td>
@@ -111,4 +121,3 @@ function BulkDialog({ refs, count, onClose, onSave, admin }: { refs: Refs; count
     </Dialog>
   );
 }
-

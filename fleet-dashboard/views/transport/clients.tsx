@@ -1,14 +1,17 @@
 "use client";
 
+// The companies whose employees are carried: how much of the work each one is,
+// and whom to call there. Notes and bus sharing are inside the client.
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Chip, Confirm, Dialog, Empty, Field, Ic, Menu, PageHeader, SearchBox, Switch, num, telHref } from "@/components/ui";
+import { Confirm, Dialog, Empty, Field, Ic, Menu, PageHeader, SearchBox, Switch, num, plural, telHref } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { act, fold, match, phoneShow, type Client } from "@/lib/transport";
 import { PrefDialog, PrefRow } from "@/components/transport/person";
 import { useTransport } from "@/components/transport/store";
-import { linesN, tripsN } from "@/components/transport/words";
+import { linesN } from "@/components/transport/words";
 
 export default function ClientsPage() {
   const { tx, lang } = useT();
@@ -18,23 +21,23 @@ export default function ClientsPage() {
   const [edit, setEdit] = useState<Client | "new" | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [gone, setGone] = useState<Client | null>(null);
-  const rows = useMemo(() => refs.clients.filter((c) => !fold(q) || match(fold(`${c.name} ${c.contact_name ?? ""} ${c.contact_phone ?? ""}`), fold(q)) > 0).map((c) => { const ls = refs.lines.filter((l) => l.client_id === c.id); return { c, lines: ls.length, trips: ls.reduce((a, l) => a + (refs.runsOf.get(l.id)?.length ?? 0), 0), people: ls.reduce((a, l) => a + (l.expected ?? 0), 0), unknown: ls.some((l) => l.expected == null) }; }).sort((a, b) => b.lines - a.lines), [refs, q]);
+  const rows = useMemo(() => refs.clients.filter((c) => !fold(q) || match(fold(`${c.name} ${c.contact_name ?? ""} ${c.contact_phone ?? ""}`), fold(q)) > 0).map((c) => { const ls = refs.lines.filter((l) => l.client_id === c.id); return { c, lines: ls.length, people: ls.reduce((a, l) => a + (l.expected ?? 0), 0), unknown: ls.some((l) => l.expected == null) }; }).sort((a, b) => b.lines - a.lines), [refs, q]);
   const archive = async () => { try { await act(`/clients/${gone!.id}`, { archived: true }, "PATCH"); await reload(); toast.success(tx("Removed", "أُزيل العميل")); } catch (e) { toast.error((e as Error).message); } setGone(null); };
   return (
     <>
-      <PageHeader title={tx("Lines and clients", "الخطوط والعملاء")} meta={<>{linesN(refs.lines.length, lang)}{lang === "ar" ? "، " : ", "}{num(refs.clients.length, lang)} {tx("clients", "عملاء")}</>} actions={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}><Ic n="plus" size={16} />{tx("New client", "عميل جديد")}</button>} />
-      {!refs.clients.length ? <Empty title={tx("No clients yet", "لا يوجد عملاء بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add a client", "أضف عميلًا")}</button>}>{tx("A client is a company whose employees you carry.", "العميل هو الشركة التي تنقل موظفيها.")}</Empty> : <>
-        <SearchBox value={q} onChange={setQ} placeholder={tx("Search clients", "ابحث في العملاء")} className="mb-2 w-full sm:w-[290px]" />
+      <PageHeader title={tx("Lines and clients", "الخطوط والعملاء")} meta={refs.clients.length === 0 ? undefined : plural(refs.clients.length, lang, ["client", "clients"], ["عميل واحد", "عميلان", "عملاء", "عميلًا"])} actions={me.can_edit && refs.clients.length > 0 && <button className="btn btn-primary" onClick={() => setEdit("new")}><Ic n="plus" size={16} />{tx("New client", "عميل جديد")}</button>} />
+      {!refs.clients.length ? <Empty className="tr-none" title={tx("No clients yet", "لا يوجد عملاء بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add a client", "أضف عميلًا")}</button>}>{tx("A client is a company whose employees you carry.", "العميل هو الشركة التي تنقل موظفيها.")}</Empty> : <>
+        <SearchBox value={q} onChange={setQ} placeholder={tx("Search clients", "ابحث في العملاء")} className="mb-3.5 w-full sm:w-[300px]" />
         <div className="tbl-wrap"><table className="tbl">
-          <thead><tr><th>{tx("Client", "العميل")}</th><th className="num">{tx("Lines", "الخطوط")}</th><th className="num">{tx("Employees", "الموظفون")}</th><th>{tx("Contact", "المسؤول")}</th><th>{tx("Sharing a bus", "مشاركة الحافلة")}</th><th /></tr></thead>
-          <tbody>{rows.map(({ c, lines, trips, people, unknown }) => (
+          <thead><tr><th>{tx("Client", "العميل")}</th><th className="num">{tx("Lines", "الخطوط")}</th><th className="num">{tx("Employees", "الموظفون")}</th><th>{tx("Contact", "المسؤول")}</th><th>{tx("Phone", "الهاتف")}</th><th /></tr></thead>
+          <tbody>{rows.map(({ c, lines, people, unknown }) => (
             <tr key={c.id} className={me.can_edit ? "cursor-pointer" : ""} onClick={() => me.can_edit && setEdit(c)}>
-              <td className="min-w-[200px]"><span className="block font-medium text-fg">{c.name}</span>{refs.raw.prefs.filter((p) => p.client_id === c.id && !p.line_id).slice(0, 1).map((p) => <span key={p.id} className="block max-w-[320px] truncate text-[12.5px] text-info">{p.driver_id ? `${refs.driver.get(p.driver_id)?.name}: ` : ""}{p.note ?? { prefer: tx("preferred", "مفضَّل"), avoid: tx("avoid", "يُفضَّل تجنبه"), never: tx("not allowed", "ممنوع"), note: "" }[p.kind]}</span>)}</td>
-              <td className="num"><Link href={`/transport/lines?client=${c.id}`} className="link tnum" onClick={(e) => e.stopPropagation()}>{num(lines, lang)}</Link><span className="block text-[12.5px] text-muted">{tripsN(trips, lang)}</span></td>
+              <td className="min-w-[200px]"><span className="block font-medium text-fg">{c.name}</span></td>
+              <td className="num"><Link href={`/transport/lines?client=${c.id}`} className="link tnum" onClick={(e) => e.stopPropagation()}>{num(lines, lang)}</Link></td>
               <td className="num tnum">{people ? <>{num(people, lang)}{unknown && <span className="text-faint" title={tx("Some lines have no count", "بعض الخطوط بلا عدد")}>+</span>}</> : "–"}</td>
-              <td>{c.contact_name || c.contact_phone ? <><bdi className="block">{c.contact_name}</bdi>{telHref(c.contact_phone) && <a className="link text-[12.5px] tnum" dir="ltr" href={telHref(c.contact_phone)!} onClick={(e) => e.stopPropagation()}>{phoneShow(c.contact_phone)}</a>}</> : <span className="text-faint">–</span>}</td>
-              <td>{c.allow_mixing ? <Chip tone="info">{tx("Allowed", "مسموح")}</Chip> : <span className="text-muted">{tx("Own employees only", "موظفوه فقط")}</span>}</td>
-              <td className="!pe-0 text-end" onClick={(e) => e.stopPropagation()}><span className="row-act"><Menu label={tx("Actions", "إجراءات")} width={210} items={[me.can_edit && { label: tx("Edit", "تعديل"), icon: "edit", onClick: () => setEdit(c) }, me.can_edit && { label: tx("Notes and preferences", "الملاحظات والتفضيلات"), icon: "star", onClick: () => setNote(c.id) }, { label: tx("Monthly report", "التقرير الشهري"), icon: "report", href: `/transport/reports?client=${c.id}` }, me.can_edit && "line", me.can_edit && { label: tx("Remove", "إزالة"), icon: "trash", danger: true, onClick: () => setGone(c) }]} /></span></td>
+              <td>{c.contact_name ? <bdi>{c.contact_name}</bdi> : <span className="text-faint">–</span>}</td>
+              <td className="whitespace-nowrap">{telHref(c.contact_phone) ? <a className="link tnum" dir="ltr" href={telHref(c.contact_phone)!} onClick={(e) => e.stopPropagation()}>{phoneShow(c.contact_phone)}</a> : <span className="text-faint">–</span>}</td>
+              <td className="!pe-0 text-end" onClick={(e) => e.stopPropagation()}><span className="inline-flex items-center gap-1.5">{refs.raw.prefs.some((p) => p.client_id === c.id && !p.line_id) && <button className="text-info" title={tx("Has notes or preferences", "عليه ملاحظات أو تفضيلات")} aria-label={tx("Notes and preferences", "الملاحظات والتفضيلات")} onClick={() => setNote(c.id)}><Ic n="star" size={14} /></button>}<span className="row-act"><Menu label={tx("Actions", "إجراءات")} width={210} items={[me.can_edit && { label: tx("Edit", "تعديل"), icon: "edit", onClick: () => setEdit(c) }, me.can_edit && { label: tx("Notes and preferences", "الملاحظات والتفضيلات"), icon: "star", onClick: () => setNote(c.id) }, { label: tx("Monthly report", "التقرير الشهري"), icon: "report", href: `/transport/reports?client=${c.id}` }, me.can_edit && "line", me.can_edit && { label: tx("Remove", "إزالة"), icon: "trash", danger: true, onClick: () => setGone(c) }]} /></span></span></td>
             </tr>
           ))}</tbody>
         </table></div>

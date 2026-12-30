@@ -1,13 +1,14 @@
 "use client";
 
 // One trip, live and afterwards: what was planned, what happened, where, and
-// who changed what. The speed chart, the stops, the timeline and the map all
-// point at the same moment: touch one and the others follow.
+// who changed what. The result comes first, then the map beside the stops; the
+// speed, the log and the rest open when asked for. All of them point at the
+// same moment: touch one and the map follows.
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bus as Plate, Chip, Dot, ErrorNote, Ic, PageHeader, Section, Sk, cx, num, telHref, type Tone } from "@/components/ui";
+import { Bus as Plate, Chip, Dot, ErrorNote, Ic, Menu, PageHeader, Sk, cx, num, telHref, type Tone } from "@/components/ui";
 import SpeedChart from "@/components/trips/SpeedChart";
 import { useT } from "@/lib/i18n";
 import { fmtSpan, fmtTime } from "@/lib/time";
@@ -16,8 +17,10 @@ import { act, clock, dayName, phoneShow, type LiveState, type Row } from "@/lib/
 import type { TripTrack } from "@/lib/trips";
 import { CoverSheet } from "@/components/transport/cover";
 import FleetMap, { type Fit, type MapBus, type MapLine, type MapStop } from "@/components/transport/map";
+import { busTone } from "@/components/transport/live";
+import { PACE_TONE, gapText, paceOf, paceOfDelay, paceOfTrip, paceText } from "@/components/transport/pace";
 import { useGet, useTransport } from "@/components/transport/store";
-import { DirMark, PROBLEM, after, delayText, dirWord, minutes, stopsN } from "@/components/transport/words";
+import { PROBLEM, after, dirWord, minutes, stopsN } from "@/components/transport/words";
 
 type Stop = { id: string; name: string; lat: number; lng: number; planned: string | null; arrived: string | null; left: string | null; delta_s: number | null; stood_s: number | null; status: string | null; added: boolean; by?: string; expected?: string | null };
 type Ep = { at: string; s: number; peak: number; limit?: number; road?: string | null; lat?: number; lng?: number; peak_at?: string };
@@ -87,7 +90,7 @@ export default function TripPage() {
   const buses = useMemo<MapBus[]>(() => {
     if (!d || !track) return [];
     const p = spot(cur ?? track.t[track.t.length - 1]);
-    return p ? [{ id: "me", no: bus?.no ?? "", lat: p.lat, lng: p.lng, hd: p.kmh > 2 ? p.hd : null, tone: "ok", on: true }] : [];
+    return p ? [{ id: "me", no: bus?.no ?? "", lat: p.lat, lng: p.lng, hd: p.kmh > 2 ? p.hd : null, tone: d.running && d.live ? busTone(d.live) : d.trip.outcome === "late" ? "late" : "ok", on: true }] : [];
   }, [d, track, cur, spot, bus]);
   const lines = useMemo<MapLine[]>(() => {
     if (!d) return [];
@@ -120,6 +123,14 @@ export default function TripPage() {
     setBusy(false);
   };
 
+  // the printed page is the whole record, opened
+  useEffect(() => {
+    let shut: HTMLDetailsElement[] = [];
+    const a = () => { shut = [...document.querySelectorAll<HTMLDetailsElement>("details.tr-more:not([open])")]; for (const x of shut) x.open = true; }, z = () => { for (const x of shut) x.open = false; };
+    window.addEventListener("beforeprint", a); window.addEventListener("afterprint", z);
+    return () => { window.removeEventListener("beforeprint", a); window.removeEventListener("afterprint", z); };
+  }, []);
+
   if (error && !d) return <><PageHeader title={tx("Trip", "الرحلة")} back={{ href: "/transport/trips", label: tx("Trips", "الرحلات") }} /><ErrorNote onRetry={() => void reload()}>{error}</ErrorNote></>;
   if (!d || !r) return <div className="space-y-6 pt-4"><Sk w={320} h={26} /><Sk w={480} /><div className="grid gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]"><Sk w="100%" h={420} /><Sk w="100%" h={420} /></div></div>;
 
@@ -127,89 +138,100 @@ export default function TripPage() {
   const res = result(d, tx, lang);
   const T = d.totals, comma = lang === "ar" ? "، " : ", ";
   const planEnd = r.depart_min + r.duration_min;
-  const near = (x: { id: string; plan_date: string } | null | undefined, label: string, back: boolean) => <Link href={x ? `/transport/trips/${x.id}` : "#"} aria-disabled={!x} title={x ? dayName(x.plan_date, lang) : undefined} className={cx("btn btn-line", !x && "pointer-events-none opacity-40")}>{back && <Ic n="back" size={15} />}{label}{!back && <Ic n="next" size={15} />}</Link>;
+  const lateMin = refs.raw.settings.late_min;
+  const near = (x: { id: string; plan_date: string } | null | undefined, label: string, back: boolean) => x && { label: <>{label}<span className="ms-auto text-[13px] text-muted">{dayName(x.plan_date, lang, { day: "numeric", month: "short" })}</span></>, icon: back ? "back" as const : "next" as const, href: `/transport/trips/${x.id}` };
+  const replay = () => { if (!track) return; if (play) { setPlay(false); return; } const end = track.t[track.t.length - 1]; if (at === null || at >= end - 1000) setAt(track.t[0]); setPlay(true); };
+  const source = d.live?.source === "device" || r.source_gps === "device" ? tx("Bus device", "جهاز الحافلة") : r.source_gps ? tx("Driver's phone", "هاتف السائق") : "";
+  const count = (n: number, none: string) => <span className="text-[13.5px] text-muted tnum">{n ? num(n, lang) : none}</span>;
   return (
     <>
       <PageHeader back={{ href: "/transport/trips", label: tx("Trips", "الرحلات") }}
-        title={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">{r.name ?? line?.name}<Chip tone={res.tone} live={d.running}>{res.word}</Chip></span>}
+        title={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">{r.name ?? line?.name}<Chip tone={res.tone} live={d.running && !d.live?.lost}>{res.word}</Chip></span>}
         meta={<>{dirWord(r.direction, tx)}{comma}{day ? dayName(day, lang) : ""}{client ? <>{comma}{client.name}</> : null}{r.code ? <>{comma}<bdi className="tnum">{r.code}</bdi></> : null}</>}
-        actions={<span className="flex flex-wrap items-center gap-2 print:hidden">{near(d.near.prev, tx("Day before", "اليوم السابق"), true)}{near(d.near.next, tx("Day after", "اليوم التالي"), false)}<button className="btn btn-icon btn-line" onClick={() => window.print()} aria-label={tx("Print", "طباعة")} title={tx("Print", "طباعة")}><Ic n="print" size={16} /></button>
+        actions={<span className="flex flex-wrap items-center gap-2 print:hidden">
+          <Menu label={tx("More", "المزيد")} width={250} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[near(d.near.prev, tx("The day before", "اليوم السابق"), true), near(d.near.next, tx("The day after", "اليوم التالي"), false), (d.near.prev || d.near.next) && "line", { label: tx("Print", "طباعة"), icon: "print", onClick: () => window.print() }]} />
           {me.can_edit && r.status === "planned" && !r.ended_at && !r.outcome && <button className="btn btn-line" onClick={() => setCover(true)}>{tx("Replace the driver", "استبدال السائق")}</button>}</span>} />
 
-      <p className="t-lead mb-4 !text-[21px]">{res.sentence}</p>
+      <p className="t-lead mb-6 !text-[21px]">{res.sentence}</p>
 
-      <dl className="mb-6 grid grid-cols-2 gap-x-7 gap-y-4 border-y border-line py-4 text-[14px] sm:grid-cols-3 xl:grid-cols-6">
-        <Kv k={tx("Driver", "السائق")}>{driver ? <><bdi className="block truncate">{driver.name}</bdi>{telHref(driver.phone) ? <a className="link block text-[12.5px] tnum" dir="ltr" href={telHref(driver.phone)!}>{phoneShow(driver.phone)}</a> : null}</> : tx("No driver", "بلا سائق")}</Kv>
-        <Kv k={tx("Bus", "الحافلة")}>{bus ? <span className="flex items-center gap-2"><Plate n={bus.no} /><bdi className="truncate text-[12.5px] text-muted">{bus.plate}</bdi></span> : tx("No bus", "بلا حافلة")}<span className="block text-[12.5px] text-muted">{d.live?.source === "device" || r.source_gps === "device" ? tx("Tracked by the bus device", "التتبع من جهاز الحافلة") : r.source_gps ? tx("Tracked by the driver's phone", "التتبع من هاتف السائق") : ""}</span></Kv>
+      <dl className="mb-8 grid grid-cols-2 gap-x-7 gap-y-5 border-y border-line py-5 text-[14.5px] lg:grid-cols-4">
         <Kv k={tx("Departure", "التحرك")}><Two plan={clock(r.depart_min, lang)} real={r.started_at ? fmtTime((d.stops[0]?.arrived && d.stops[0].left) || r.started_at, lang) : null} /></Kv>
         <Kv k={tx("Arrival", "الوصول")}><Two plan={clock(planEnd, lang)} real={r.ended_at ? fmtTime(d.stops[d.stops.length - 1]?.arrived ?? r.ended_at, lang) : d.live?.end_eta ? fmtTime(d.live.end_eta, lang) : null} soon={!r.ended_at && !!d.live?.end_eta} /></Kv>
-        <Kv k={tx("Time and distance", "المدة والمسافة")}>{T ? <span className="tnum">{fmtSpan(T.dur_s, lang)}<span className="block text-[12.5px] text-muted">{num(T.km, lang, 1)} {tx("km", "كم")}{T.avg_kmh ? `${comma}${tx(`average ${T.avg_kmh} km/h`, `بمتوسط ${num(T.avg_kmh, lang)} كم/س`)}` : ""}</span></span> : <span className="text-muted">{minutes(r.duration_min, lang)} {tx("planned", "في الخطة")}</span>}</Kv>
-        <Kv k={tx("Top speed", "أعلى سرعة")}>{T ? <button className="text-start tnum hover:underline" onClick={() => { const p = spot(new Date(T.top_at).getTime()); show(T.top_at, p?.lat, p?.lng); }}>{num(T.top_kmh, lang)} {tx("km/h", "كم/س")}<span className="block text-[12.5px] text-muted">{fmtTime(T.top_at, lang)}</span></button> : "–"}</Kv>
+        <Kv k={tx("Driver", "السائق")}>{driver ? <><bdi className="block truncate">{driver.name}</bdi>{telHref(driver.phone) ? <a className="link block w-fit text-[13px] tnum" href={telHref(driver.phone)!}><bdi dir="ltr">{phoneShow(driver.phone)}</bdi></a> : null}</> : tx("No driver", "بلا سائق")}</Kv>
+        <Kv k={tx("Bus", "الحافلة")}>{bus ? <><Plate n={bus.no} /><bdi className="mt-0.5 block truncate text-[13px] text-muted">{bus.plate}</bdi></> : tx("No bus", "بلا حافلة")}</Kv>
       </dl>
 
       {d.merge && <MergeNote d={d} undo={me.can_edit ? undo : undefined} busy={busy} />}
 
-      <div className="grid gap-x-7 gap-y-8 xl:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
+      <div className="grid gap-x-9 gap-y-8 xl:grid-cols-[minmax(0,1.6fr)_minmax(330px,1fr)]">
         <div className="min-w-0">
-          <div ref={mapBox} className="relative h-[430px] scroll-mt-4 overflow-hidden rounded-[8px] border border-line print:h-[320px]">
+          <div ref={mapBox} className="relative h-[460px] scroll-mt-4 overflow-hidden rounded-[8px] border border-line print:h-[320px]">
             <FleetMap buses={buses} lines={lines} stops={marks} fit={fit} glide={d.running && at === null && hover === null ? 5500 : 0.001} switcher />
-            {focus && <button className="map-card absolute start-3 top-3 z-10 px-2.5 py-1.5 text-[12.5px] text-body hover:text-fg print:hidden" onClick={() => setFocus({ ...(fit as Fit), key: `all${Date.now()}`, pts: d.stops.map((s) => [s.lng, s.lat]), pad: 50, max: 14 })}>{tx("Whole line", "الخط كاملًا")}</button>}
-            {track && cur != null && <div className="map-card absolute bottom-3 start-3 z-10 px-3 py-2 text-[13px] print:hidden"><span className="font-medium tnum text-fg">{fmtTime(new Date(cur), lang, true)}</span><span className="mx-2 text-line-strong">|</span><span className="tnum">{num(Math.round(spot(cur)?.kmh ?? 0), lang)} {tx("km/h", "كم/س")}</span></div>}
+            {focus && <button className="map-card absolute start-3 top-3 z-10 px-3 py-1.5 text-[13px] text-body hover:text-fg print:hidden" onClick={() => setFocus({ ...(fit as Fit), key: `all${Date.now()}`, pts: d.stops.map((s) => [s.lng, s.lat]), pad: 50, max: 14 })}>{tx("Whole line", "الخط كاملًا")}</button>}
+            {track && <div className="map-card absolute bottom-3 start-3 z-10 flex items-center gap-1 p-1 text-[13px] print:hidden">
+              <button className="btn btn-quiet btn-sm" onClick={replay}><Ic n="play" size={14} />{play ? tx("Pause", "إيقاف مؤقت") : tx("Replay", "إعادة العرض")}</button>
+              {cur != null && <span className="flex items-center gap-2.5 border-s border-line px-2.5"><span className="font-medium tnum text-fg">{fmtTime(new Date(cur), lang, true)}</span><span className="tnum text-muted">{num(Math.round(spot(cur)?.kmh ?? 0), lang)} {tx("km/h", "كم/س")}</span></span>}
+              {at !== null && !play && <button className="btn btn-quiet btn-sm" onClick={() => setAt(null)}>{d.running ? tx("Back to now", "العودة إلى الآن") : tx("Clear", "مسح")}</button>}
+            </div>}
           </div>
-          {track ? (
-            <div className="mt-4">
-              <div className="mb-1 flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                <h2 className="t-sec">{tx("Speed", "السرعة")}</h2>
-                <button className="btn btn-line btn-sm print:hidden" onClick={() => { if (play) { setPlay(false); return; } const end = track.t[track.t.length - 1]; if (at === null || at >= end - 1000) setAt(track.t[0]); setPlay(true); }}><Ic n="play" size={14} />{play ? tx("Pause", "إيقاف مؤقت") : tx("Replay the trip", "إعادة عرض الرحلة")}</button>
-                {at !== null && !play && <button className="link text-[12.5px] print:hidden" onClick={() => setAt(null)}>{d.running ? tx("Back to now", "العودة إلى الآن") : tx("Clear", "مسح")}</button>}
-                <span className="ms-auto flex flex-wrap gap-x-4 text-[12.5px] text-muted"><Key c="bg-accent-solid" t={tx("Speed", "السرعة")} /><Key c="bg-bad-solid" t={tx("Above the limit", "أعلى من الحد")} /><Key c="bg-warn-solid" dash t={d.has_limits ? tx("Road limit", "حد الطريق") : tx("Road limit unknown here", "حد الطريق غير معروف هنا")} /></span>
-              </div>
-              <SpeedChart track={track} cursor={hover ?? at} onSeek={(ms) => { setPlay(false); setAt(ms); }} onHover={(ms) => !play && setHover(ms)} height={190} marks={d.stops.filter((s) => s.arrived).map((s) => ({ at: new Date(s.arrived!).getTime(), color: "rgb(var(--accent-solid))" }))} />
-            </div>
-          ) : <p className="mt-4 border-y border-line py-5 text-muted">{noTrack(d, tx)}</p>}
+          {!track && <p className="mt-4 text-muted">{noTrack(d, tx)}</p>}
         </div>
 
-        <aside className="min-w-0"><Timeline ev={d.timeline} onShow={(e) => show(e.at, e.lat as number | undefined, e.lng as number | undefined)} hasTrack={!!track} /></aside>
+        <section className="min-w-0">
+          <h2 className="t-sec mb-2">{tx("Stops", "المحطات")}</h2>
+          <ol className="xl:max-h-[430px] xl:overflow-y-auto print:max-h-none">{d.stops.map((s, i) => {
+            const eta = !s.arrived && d.live?.next && i >= d.live.next.k ? (d.live.next.id === s.id ? d.live.next.eta : null) : null;
+            const late = !!s.arrived && paceOfDelay(s.delta_s, lateMin) === "late", lost = s.status === "skipped" && !d.running;
+            return (
+              <li key={s.id} className="border-t border-line last:border-b">
+                <button type="button" disabled={!s.arrived || !track} onClick={() => show(s.arrived, s.lat, s.lng)} className="grid w-full grid-cols-[20px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 py-2.5 text-start text-[14px] enabled:hover:bg-hover">
+                  <span className="text-[13px] tnum text-faint">{num(i + 1, lang)}</span>
+                  <span className="min-w-0"><span className={cx("block truncate", s.arrived ? "text-fg" : "text-body")}>{s.name}</span>
+                    {(s.added || s.by) && <span className="block text-[13px] text-info">{s.added ? tx("added from another line", "أُضيفت من خط آخر") : tx("by the other bus", "بالحافلة الأخرى")}</span>}</span>
+                  <span className="text-end tnum">
+                    <span className={cx("block", s.arrived ? "text-fg" : lost ? "text-bad" : "text-muted")}>{s.arrived ? fmtTime(s.arrived, lang) : eta ? <>{tx("about ", "نحو ")}{fmtTime(eta, lang)}</> : lost ? tx("Not served", "لم تصل إليها") : s.planned ? fmtTime(s.planned, lang) : "–"}</span>
+                    {s.arrived && s.delta_s != null && <span className={cx("block text-[13px]", late ? "text-warn" : "text-muted")} title={s.planned ? tx(`Planned ${fmtTime(s.planned, "en")}`, `المخطط ${fmtTime(s.planned, lang)}`) : undefined}>{gapText(s.delta_s, tx, lang)}</span>}
+                  </span>
+                </button>
+                {s.by && <Link className="link mb-2 ms-[30px] block text-[13px]" href={`/transport/trips/${s.by}`}>{tx("Open that trip", "افتح تلك الرحلة")}</Link>}
+              </li>
+            );
+          })}</ol>
+        </section>
       </div>
 
-      <Section title={tx("Stops", "المحطات")} count={d.stops.length} className="mt-9">
-        <div className="tbl-wrap"><table className="tbl">
-          <thead><tr><th className="w-[30px]" /><th>{tx("Stop", "المحطة")}</th><th>{tx("Planned", "المخطط")}</th><th>{tx("Arrived", "الوصول الفعلي")}</th><th>{tx("Difference", "الفرق")}</th><th>{tx("Stood there", "مدة الوقوف")}</th></tr></thead>
-          <tbody>{d.stops.map((s, i) => {
-            const eta = !s.arrived && d.live?.next && i >= d.live.next.k ? (d.live.next.id === s.id ? d.live.next.eta : null) : null;
-            const tone: Tone = s.arrived ? ((s.delta_s ?? 0) > 600 ? "bad" : (s.delta_s ?? 0) > 300 ? "warn" : "good") : s.status === "skipped" ? "bad" : "none";
-            return (
-              <tr key={s.id} className={s.arrived && track ? "cursor-pointer" : ""} onClick={() => s.arrived && show(s.arrived, s.lat, s.lng)}>
-                <td className="tnum text-faint">{num(i + 1, lang)}</td>
-                <td><span className="font-medium text-fg">{s.name}</span>{s.added && <span className="ms-2 text-[12.5px] text-info">{tx("added from another line", "أُضيفت من خط آخر")}</span>}{s.by && <Link className="link ms-2 text-[12.5px]" href={`/transport/trips/${s.by}`} onClick={(e) => e.stopPropagation()}>{tx("by the other bus", "بالحافلة الأخرى")}</Link>}</td>
-                <td className="tnum">{s.planned ? fmtTime(s.planned, lang) : "–"}</td>
-                <td className="tnum">{s.arrived ? <span className="text-fg">{fmtTime(s.arrived, lang)}{i === 0 && s.left && <span className="ms-2 text-[12.5px] text-muted">{tx(`left ${fmtTime(s.left, "en")}`, `تحركت ${fmtTime(s.left, lang)}`)}</span>}</span> : eta ? <span className="text-muted">{tx("about ", "نحو ")}{fmtTime(eta, lang)}</span> : s.status === "skipped" && !d.running ? <span className="text-bad">{tx("Not served", "لم تصل إليها")}</span> : <span className="text-faint">–</span>}</td>
-                <td><span className="inline-flex items-center gap-2">{(s.arrived || s.status === "skipped") && s.delta_s != null ? <><Dot tone={tone} /><span className={tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : "text-body"}>{delayText(s.delta_s, tx, lang, 60)}</span></> : <span className="text-faint">–</span>}</span></td>
-                <td className="tnum">{s.stood_s != null ? fmtSpan(s.stood_s, lang) : <span className="text-faint">–</span>}</td>
-              </tr>
-            );
-          })}</tbody>
-        </table></div>
-      </Section>
-
-      <div className="mt-9 grid gap-x-10 gap-y-9 lg:grid-cols-2">
-        <Section title={tx("Unplanned stops", "توقفات غير مخططة")} count={d.stands.length || undefined}>
-          {d.stands.length ? <ul>{d.stands.map((s, i) => <Item key={i} onClick={track ? () => show(s.at, s.lat, s.lng) : undefined} time={fmtTime(s.at, lang)} main={place(s, tx, lang)} end={fmtSpan(s.s, lang)} />)}</ul> : <p className="border-t border-line py-4 text-muted">{T ? tx("The bus did not stand anywhere between its stops.", "لم تتوقف الحافلة في أي مكان بين محطاتها.") : tx("Known once the bus moves.", "تظهر عند تحرك الحافلة.")}</p>}
-        </Section>
-        <Section title={tx("Above the speed limit", "تجاوز حد السرعة")} count={d.speeding.length || undefined}>
-          {d.speeding.length ? <ul>{d.speeding.map((s, i) => <Item key={i} onClick={() => { const p = spot(new Date(s.peak_at ?? s.at).getTime()); show(s.peak_at ?? s.at, p?.lat, p?.lng); }} time={fmtTime(s.at, lang)} main={<><span className="font-medium tnum text-bad">{num(Math.round(s.peak), lang)} {tx("km/h", "كم/س")}</span> <span className="text-muted">{tx(`where the limit is ${s.limit}`, `والحد ${num(s.limit, lang)}`)}{s.road ? `${comma}${s.road}` : ""}</span></>} end={fmtSpan(s.s, lang)} />)}</ul> : <p className="border-t border-line py-4 text-muted">{!T ? tx("Known once the bus moves.", "تظهر عند تحرك الحافلة.") : d.has_limits ? (track && track.kmh.some((v, i) => v != null && track.limit[i] != null && v > track.limit[i]!) ? tx("No speeding recorded. The few seconds shown in red are too short to count.", "لا تجاوز محسوب. الثواني القليلة الظاهرة بالأحمر أقصر من أن تُحسب.") : tx("The bus stayed within the road's limit.", "التزمت الحافلة بحد السرعة على الطريق.")) : tx("The limits of these roads are not known yet, so speeding is not judged.", "حدود السرعة على هذه الطرق غير معروفة بعد، لذلك لا نحكم على التجاوز.")}</p>}
-        </Section>
+      <div className="mt-10">
+        {track && <More title={tx("Speed and distance", "السرعة والمسافة")} note={T && <span className="text-[13.5px] text-muted tnum">{num(T.km, lang, 1)} {tx("km", "كم")}{comma}{fmtSpan(T.dur_s, lang)}</span>}>
+          {T && <dl className="mb-5 flex flex-wrap gap-x-10 gap-y-3 text-[14px]">
+            <Kv k={tx("Top speed", "أعلى سرعة")}><button className="tnum hover:underline" onClick={() => { const p = spot(new Date(T.top_at).getTime()); show(T.top_at, p?.lat, p?.lng); }}>{num(T.top_kmh, lang)} {tx("km/h", "كم/س")}{comma}{fmtTime(T.top_at, lang)}</button></Kv>
+            {T.avg_kmh ? <Kv k={tx("Average speed", "متوسط السرعة")}><span className="tnum">{num(T.avg_kmh, lang)} {tx("km/h", "كم/س")}</span></Kv> : null}
+            {source && <Kv k={tx("Tracking", "التتبع")}>{source}</Kv>}
+          </dl>}
+          <SpeedChart track={track} cursor={hover ?? at} onSeek={(ms) => { setPlay(false); setAt(ms); }} onHover={(ms) => !play && setHover(ms)} height={190} marks={d.stops.filter((s) => s.arrived).map((s) => ({ at: new Date(s.arrived!).getTime(), color: "rgb(var(--accent-solid))" }))} />
+          <p className="mt-2 flex flex-wrap gap-x-5 text-[13px] text-muted"><Key c="bg-accent-solid" t={tx("Speed", "السرعة")} /><Key c="bg-bad-solid" t={tx("Above the limit", "أعلى من الحد")} /><Key c="bg-warn-solid" dash t={d.has_limits ? tx("Road limit", "حد الطريق") : tx("Road limit unknown here", "حد الطريق غير معروف هنا")} /></p>
+        </More>}
+        <More title={tx("Above the speed limit", "تجاوز حد السرعة")} note={count(d.speeding.length, tx("None", "لا يوجد"))}>
+          {d.speeding.length ? <ul>{d.speeding.map((s, i) => <Item key={i} onClick={() => { const p = spot(new Date(s.peak_at ?? s.at).getTime()); show(s.peak_at ?? s.at, p?.lat, p?.lng); }} time={fmtTime(s.at, lang)} main={<><span className="font-medium tnum text-fg">{num(Math.round(s.peak), lang)} {tx("km/h", "كم/س")}</span> <span className="text-muted">{tx(`where the limit is ${s.limit}`, `والحد ${num(s.limit, lang)}`)}{s.road ? `${comma}${s.road}` : ""}</span></>} end={fmtSpan(s.s, lang)} />)}</ul> : <p className="text-muted">{!T ? tx("Known once the bus moves.", "تظهر عند تحرك الحافلة.") : d.has_limits ? (track && track.kmh.some((v, i) => v != null && track.limit[i] != null && v > track.limit[i]!) ? tx("No speeding recorded. The few seconds shown in red are too short to count.", "لا تجاوز محسوب. الثواني القليلة الظاهرة بالأحمر أقصر من أن تُحسب.") : tx("The bus stayed within the road's limit.", "التزمت الحافلة بحد السرعة على الطريق.")) : tx("The limits of these roads are not known yet, so speeding is not judged.", "حدود السرعة على هذه الطرق غير معروفة بعد، لذلك لا نحكم على التجاوز.")}</p>}
+        </More>
+        <More title={tx("Unplanned stops", "توقفات غير مخططة")} note={count(d.stands.length, tx("None", "لا يوجد"))}>
+          {d.stands.length ? <ul>{d.stands.map((s, i) => <Item key={i} onClick={track ? () => show(s.at, s.lat, s.lng) : undefined} time={fmtTime(s.at, lang)} main={place(s, tx, lang)} end={fmtSpan(s.s, lang)} />)}</ul> : <p className="text-muted">{T ? tx("The bus did not stand anywhere between its stops.", "لم تتوقف الحافلة في أي مكان بين محطاتها.") : tx("Known once the bus moves.", "تظهر عند تحرك الحافلة.")}</p>}
+        </More>
+        <More title={tx("Everything that happened", "سجل الرحلة")} note={<span className="text-[13.5px] text-muted">{tx("Plan, confirmation, stops and changes", "الخطة والتأكيد والمحطات والتغييرات")}</span>}>
+          <Timeline ev={d.timeline} lateMin={lateMin} onShow={(e) => show(e.at, e.lat as number | undefined, e.lng as number | undefined)} hasTrack={!!track} />
+        </More>
       </div>
       {cover && <CoverSheet row={{ ...r, base: r.base }} why={tx("Replace the driver", "استبدال السائق")} onClose={() => { setCover(false); void reload(); }} onDone={() => void reload()} />}
     </>
   );
 }
 
-const Kv = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="mb-0.5 text-[12.5px] text-muted">{k}</dt><dd className="min-w-0 text-fg">{children}</dd></div>;
+/** Kept closed: its title says what is inside, one tap shows it. */
+const More = ({ title, note, children }: { title: string; note?: React.ReactNode; children: React.ReactNode }) => <details className="tr-more"><summary><span className="t-sec">{title}</span>{note}<Ic n="chevron" size={16} className="chev" /></summary><div className="in">{children}</div></details>;
+const Kv = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="mb-0.5 text-[13px] text-muted">{k}</dt><dd className="min-w-0 text-fg">{children}</dd></div>;
 const Key = ({ c, t, dash }: { c: string; t: string; dash?: boolean }) => <span className="inline-flex items-center gap-1.5"><span className={cx("h-[2.5px] w-4 rounded", c, dash && "opacity-70")} />{t}</span>;
 function Two({ plan, real, soon }: { plan: string; real: string | null; soon?: boolean }) {
   const { tx } = useT();
-  return <span className="tnum">{real ? <>{soon && <span className="text-muted">{tx("about ", "نحو ")}</span>}{real}</> : plan}<span className="block text-[12.5px] text-muted">{real ? <>{tx("planned ", "المخطط ")}{plan}</> : tx("planned", "في الخطة")}</span></span>;
+  return <span className="tnum">{real ? <>{soon && <span className="text-muted">{tx("about ", "نحو ")}</span>}{real}</> : plan}<span className="block text-[13px] text-muted">{real ? <>{tx("planned ", "المخطط ")}{plan}</> : tx("planned", "في الخطة")}</span></span>;
 }
 function Item({ time, main, end, onClick }: { time: string; main: React.ReactNode; end: string; onClick?: () => void }) {
   return <li className="border-t border-line last:border-b"><button type="button" disabled={!onClick} onClick={onClick} className="flex w-full items-baseline gap-4 py-2.5 text-start text-[14px] enabled:hover:bg-hover"><span className="w-[74px] shrink-0 text-muted tnum">{time}</span><span className="min-w-0 flex-1">{main}</span><span className="shrink-0 tnum text-fg">{end}</span></button></li>;
@@ -232,17 +254,20 @@ function result(d: Detail, tx: (e: string, a: string) => string, lang: string): 
   if (r.status === "merged") return { tone: "info", word: tx("Carried by another line", "نقلها خط آخر"), sentence: tx("Another line's bus served these stops.", "وصلت حافلة خط آخر إلى هذه المحطات.") };
   if (r.outcome === "missed") return { tone: "bad", word: tx("Did not run", "لم تتم"), sentence: tx("Nobody drove this trip.", "لم يقم أحد بهذه الرحلة.") };
   if (r.ended_at || r.outcome) {
-    const s = last?.delta_s ?? f.delay_s ?? null, late = r.outcome === "late";
+    // a trip to work is judged by its arrival, a trip home by its departure
+    const late = r.outcome === "late", p = paceOfTrip(r.outcome), home = r.direction === "out";
+    const s = home ? f.delay_s ?? null : last?.delta_s ?? f.delay_s ?? null;
     const to = last?.name ?? "", when = last?.arrived ? fmtTime(last.arrived, lang) : fmtTime(r.ended_at, lang);
-    return { tone: late ? "warn" : "good", word: late ? tx("Arrived late", "وصلت متأخرة") : tx("Arrived", "وصلت"), sentence: tx(`Reached ${to} at ${when}${s != null ? `, ${delayText(s, tx, "en").toLowerCase()}` : ""}.`, `وصلت إلى ${to} ${when}${s != null ? `، ${delayText(s, tx, lang)}` : ""}.`) };
+    if (home && s != null) return { tone: PACE_TONE[p], word: late ? tx("Left late", "تحركت متأخرة") : tx("Arrived", "وصلت"), sentence: late ? tx(`Left ${paceText(p, s, tx, "en").toLowerCase()}, and reached ${to} at ${when}.`, `تحركت ${paceText(p, s, tx, lang)}، ووصلت إلى ${to} ${when}.`) : tx(`Left on time, and reached ${to} at ${when}.`, `تحركت في الموعد، ووصلت إلى ${to} ${when}.`) };
+    return { tone: PACE_TONE[p], word: late ? tx("Arrived late", "وصلت متأخرة") : tx("Arrived", "وصلت"), sentence: tx(`Reached ${to} at ${when}${s != null ? `, ${paceText(p, s, tx, "en").toLowerCase()}` : ""}.`, `وصلت إلى ${to} ${when}${s != null ? `، ${paceText(p, s, tx, lang)}` : ""}.`) };
   }
   if (d.running && d.live) {
-    const n = d.live.next, late = d.live.late;
-    if (d.live.lost) return { tone: "warn", word: tx("No signal", "انقطعت الإشارة"), sentence: tx(`No signal since ${fmtTime(d.live.at, "en")}.`, `انقطعت الإشارة منذ ${fmtTime(d.live.at, lang)}.`) };
-    if (d.live.not_moving) return { tone: "warn", word: tx("Not moving", "لا تتحرك"), sentence: tx("The driver pressed start, but the bus has not moved.", "ضغط السائق بدء الرحلة، لكن الحافلة لم تتحرك.") };
-    return { tone: late ? "warn" : "good", word: late ? tx("Late", "متأخرة") : tx("On the way", "في الطريق"), sentence: n ? tx(`${n.at_stop ? "At" : "Next:"} ${n.name}${n.eta && !n.at_stop ? ` at ${fmtTime(n.eta, "en")}` : ""}. ${delayText(d.live.delay_s, tx, "en")}.`, `${n.at_stop ? "عند" : "المحطة التالية"} ${n.name}${n.eta && !n.at_stop ? ` ${fmtTime(n.eta, lang)}` : ""}، ${delayText(d.live.delay_s, tx, lang)}.`) : tx("On the way.", "في الطريق.") };
+    const n = d.live.next, p = paceOf(d.live);
+    if (d.live.lost) return { tone: PACE_TONE[p], word: tx("No signal", "انقطعت الإشارة"), sentence: tx(`No signal since ${fmtTime(d.live.at, "en")}.`, `انقطعت الإشارة منذ ${fmtTime(d.live.at, lang)}.`) };
+    if (d.live.not_moving) return { tone: PACE_TONE[p], word: tx("Not moving", "لا تتحرك"), sentence: tx("The driver pressed start, but the bus has not moved.", "ضغط السائق بدء الرحلة، لكن الحافلة لم تتحرك.") };
+    return { tone: PACE_TONE[p], word: p === "late" ? tx("Late", "متأخرة") : tx("On the way, on time", "في الطريق وفي الموعد"), sentence: n ? tx(`${n.at_stop ? "At" : "Next:"} ${n.name}${n.eta && !n.at_stop ? ` at ${fmtTime(n.eta, "en")}` : ""}. ${paceText(p, d.live.delay_s, tx, "en")}.`, `${n.at_stop ? "عند" : "المحطة التالية"} ${n.name}${n.eta && !n.at_stop ? ` ${fmtTime(n.eta, lang)}` : ""}، ${paceText(p, d.live.delay_s, tx, lang)}.`) : tx("On the way.", "في الطريق.") };
   }
-  if (r.started_at) return { tone: "good", word: tx("Started", "بدأت"), sentence: tx(`Started at ${fmtTime(r.started_at, "en")}.`, `بدأت ${fmtTime(r.started_at, lang)}.`) };
+  if (r.started_at) return { tone: "info", word: tx("Started", "بدأت"), sentence: tx(`Started at ${fmtTime(r.started_at, "en")}.`, `بدأت ${fmtTime(r.started_at, lang)}.`) };
   return { tone: "none", word: tx("Not started", "لم تبدأ"), sentence: tx(`Leaves ${d.stops[0]?.name ?? ""} at ${clock(r.depart_min, "en")}, ${stopsN(d.stops.length, "en")}.`, `تتحرك من ${d.stops[0]?.name ?? ""} ${clock(r.depart_min, lang)}، وبها ${stopsN(d.stops.length, lang)}.`) };
 }
 
@@ -257,7 +282,7 @@ function MergeNote({ d, undo, busy }: { d: Detail; undo?: () => void; busy: bool
       <div className="min-w-0 flex-1 text-[14px]">
         <p className="font-medium">{gone ? tx("A merge with a nearby line was undone.", "تم التراجع عن دمج مع خط قريب.") : mine ? tx("The stops of this line were given to a nearby line.", "أُسندت محطات هذا الخط إلى خط قريب.") : tx(`This bus also serves ${stopsN(own?.stops.length ?? 0, "en")} of another line.`, `تصل هذه الحافلة أيضًا إلى ${after(stopsN(own?.stops.length ?? 0, lang))} من خط آخر.`)}</p>
         {!gone && <ul className="mt-1 text-body">{m.helpers.filter((h) => mine || h.plan_id === d.trip.id).map((h) => <li key={h.plan_id}>{mine ? <Link className="link" href={`/transport/trips/${h.plan_id}`}>{refs.line.get(h.line_id)?.name}</Link> : null}{mine ? `${lang === "ar" ? "، " : ", "}` : ""}{tx(`bus ${refs.bus.get(h.vehicle_id)?.no}, `, `الحافلة ${refs.bus.get(h.vehicle_id)?.no}، `)}<bdi>{refs.driver.get(h.driver_id)?.name}</bdi>: {h.stops.map((s) => `${s.name} ${clock(s.new, lang)}`).join(lang === "ar" ? "، " : ", ")}</li>)}</ul>}
-        <p className="mt-1 text-[12.5px] text-muted">{m.by}{lang === "ar" ? "، " : ", "}{fmtTime(m.at, lang)}</p>
+        <p className="mt-1 text-[13px] text-muted">{m.by}{lang === "ar" ? "، " : ", "}{fmtTime(m.at, lang)}</p>
       </div>
       {undo && m.can_undo && <button className="btn btn-line btn-sm print:hidden" disabled={busy} onClick={undo}>{tx("Undo the merge", "تراجع عن الدمج")}</button>}
     </div>
@@ -271,7 +296,7 @@ const ICON: Record<string, [Parameters<typeof Ic>[0]["n"], Tone]> = {
 type Show = "all" | "stops" | "events" | "office";
 const GROUP: Record<Show, string[] | null> = { all: null, stops: ["started", "arrived", "passed", "skipped", "ended"], events: ["speeding", "off_route", "stand", "gap", "problem", "problem_done", "missed"], office: ["planned", "sent", "seen", "confirmed", "covered", "merged", "added_stops", "merge_undone", "change_driver", "change_bus", "change_time", "change_status", "cancelled", "problem", "problem_done"] };
 
-function Timeline({ ev, onShow, hasTrack }: { ev: Ev[]; onShow: (e: Ev) => void; hasTrack: boolean }) {
+function Timeline({ ev, onShow, hasTrack, lateMin }: { ev: Ev[]; lateMin: number; onShow: (e: Ev) => void; hasTrack: boolean }) {
   const { tx, lang } = useT();
   const { refs } = useTransport();
   const [f, setF] = useState<Show>("all");
@@ -293,9 +318,9 @@ function Timeline({ ev, onShow, hasTrack }: { ev: Ev[]; onShow: (e: Ev) => void;
       case "change_bus": return [tx(`Bus: ${B(e.now)} instead of ${B(e.was)}`, `الحافلة: ${B(e.now)} بدلًا من ${B(e.was)}`), e.by ? String(e.by) : undefined];
       case "change_time": return [tx(`Time: ${clock(Number(e.now), "en")} instead of ${clock(Number(e.was), "en")}`, `الموعد: ${clock(Number(e.now), lang)} بدلًا من ${clock(Number(e.was), lang)}`), e.by ? String(e.by) : undefined];
       case "change_status": return [e.now === "cancelled" ? tx("Cancelled", "أُلغيت") : tx("Back in the plan", "أُعيدت إلى الخطة"), e.by ? String(e.by) : undefined];
-      case "started": return [tx("Left", "تحركت"), [e.delta_s != null ? delayText(Number(e.delta_s), tx, lang) : "", e.how === "movement" || e.how === "auto" ? tx("detected from movement", "رُصد من حركة الحافلة") : ""].filter(Boolean).join(lang === "ar" ? "، " : ", ") || undefined];
+      case "started": return [tx("Left", "تحركت"), [e.delta_s != null ? paceText(paceOfDelay(Number(e.delta_s), lateMin), Number(e.delta_s), tx, lang) : "", e.how === "movement" || e.how === "auto" ? tx("detected from movement", "رُصد من حركة الحافلة") : ""].filter(Boolean).join(lang === "ar" ? "، " : ", ") || undefined];
       case "driver_start": return [tx("The driver pressed start", "ضغط السائق بدء الرحلة")];
-      case "arrived": return [String(e.stop), [e.delta_s != null ? delayText(Number(e.delta_s), tx, lang, 60) : "", e.stood_s ? tx(`stood ${fmtSpan(Number(e.stood_s), "en")}`, `وقفت ${fmtSpan(Number(e.stood_s), lang)}`) : "", e.added ? tx("added stop", "محطة مضافة") : ""].filter(Boolean).join(lang === "ar" ? "، " : ", ") || undefined];
+      case "arrived": return [String(e.stop), [e.delta_s != null ? paceText(paceOfDelay(Number(e.delta_s), lateMin), Number(e.delta_s), tx, lang) : "", e.stood_s ? tx(`stood ${fmtSpan(Number(e.stood_s), "en")}`, `وقفت ${fmtSpan(Number(e.stood_s), lang)}`) : "", e.added ? tx("added stop", "محطة مضافة") : ""].filter(Boolean).join(lang === "ar" ? "، " : ", ") || undefined];
       case "passed": return [String(e.stop), tx("passed without standing", "مرّت دون توقف")];
       case "skipped": return [String(e.stop), tx("not served", "لم تصل إليها")];
       case "speeding": return [tx(`${Math.round(Number(e.peak))} km/h, limit ${e.limit}`, `${num(Math.round(Number(e.peak)), lang)} كم/س والحد ${num(Number(e.limit), lang)}`), [e.road, fmtSpan(Number(e.s), lang)].filter(Boolean).join(lang === "ar" ? "، " : ", ")];
@@ -312,15 +337,15 @@ function Timeline({ ev, onShow, hasTrack }: { ev: Ev[]; onShow: (e: Ev) => void;
   const label: Record<Show, string> = { all: tx("All", "الكل"), stops: tx("Stops", "المحطات"), events: tx("Events", "الأحداث"), office: tx("Office", "المكتب") };
   return (
     <>
-      <div className="mb-2 flex items-center justify-between gap-3"><h2 className="t-sec">{tx("Timeline", "سجل الرحلة")}</h2><div className="seg print:hidden" role="group">{(Object.keys(GROUP) as Show[]).map((k) => <button key={k} aria-pressed={f === k} onClick={() => setF(k)}>{label[k]}</button>)}</div></div>
-      {!list.length ? <p className="border-t border-line py-5 text-muted">{tx("Nothing here.", "لا يوجد شيء هنا.")}</p> : <ol className="tr-line max-h-[640px] overflow-y-auto print:max-h-none">
+      <div className="mb-2"><div className="seg print:hidden" role="group">{(Object.keys(GROUP) as Show[]).map((k) => <button key={k} aria-pressed={f === k} onClick={() => setF(k)}>{label[k]}</button>)}</div></div>
+      {!list.length ? <p className="border-t border-line py-5 text-muted">{tx("Nothing here.", "لا يوجد شيء هنا.")}</p> : <ol className="tr-line max-w-[760px]">
         {list.map((e, i) => {
-          const [t, sub] = say(e), [ic, tone] = ICON[e.kind] ?? ["info", "none"], can = hasTrack && ["started", "arrived", "passed", "speeding", "off_route", "stand", "gap", "ended"].includes(e.kind);
+          const [t, sub] = say(e), [ic, base] = ICON[e.kind] ?? ["info", "none"], tone = (e.kind === "arrived" || e.kind === "started") && e.delta_s != null ? PACE_TONE[paceOfDelay(Number(e.delta_s), lateMin)] : base, can = hasTrack && ["started", "arrived", "passed", "speeding", "off_route", "stand", "gap", "ended"].includes(e.kind);
           return (
             <li key={i}><button type="button" disabled={!can} onClick={() => onShow(e)}>
               <span className={cx("ic", tone)}><Ic n={ic} size={13} /></span>
-              <span className="min-w-0 flex-1"><span className="block text-fg">{t}</span>{sub && <span className={cx("block text-[12.5px]", tone === "bad" || tone === "warn" ? "text-body" : "text-muted")}>{sub}</span>}</span>
-              <span className="shrink-0 pt-px text-[12.5px] text-muted tnum">{fmtTime(e.at, lang)}</span>
+              <span className="min-w-0 flex-1"><span className="block text-fg">{t}</span>{sub && <span className={cx("block text-[13px]", tone === "bad" || tone === "warn" ? "text-body" : "text-muted")}>{sub}</span>}</span>
+              <span className="shrink-0 pt-px text-[13px] text-muted tnum">{fmtTime(e.at, lang)}</span>
             </button></li>
           );
         })}

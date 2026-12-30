@@ -99,13 +99,6 @@ export function whyText(w: Why, tx: Tx, lang: string): string | null {
   }
 }
 
-export function delayText(s: number | null | undefined, tx: Tx, lang: string, on = 90): string {
-  if (s === null || s === undefined) return "";
-  if (Math.abs(s) < on) return tx("On time", "في الموعد");
-  const m = minutes(s / 60, lang);
-  return s > 0 ? tx(`${m} late`, `متأخر ${m}`) : tx(`${m} early`, `مبكر ${m}`);
-}
-
 export function untilText(min: number, tx: Tx, lang: string): string {
   if (Math.abs(min) < 1) return tx("now", "الآن");
   return min > 0 ? tx(`in ${fmtSpan(min * 60, "en")}`, `بعد ${fmtSpan(min * 60, lang)}`) : tx(`${fmtSpan(-min * 60, "en")} ago`, `منذ ${fmtSpan(-min * 60, lang)}`);
@@ -128,7 +121,7 @@ export function LineName({ name, client, code, strong = true, className = "" }: 
   return (
     <span className={cx("block min-w-0", className)}>
       <span className={cx("block truncate", strong ? "font-medium text-fg" : "text-body")} title={typeof name === "string" ? name : undefined}>{name}</span>
-      {(client || code) && <span className="block truncate text-[12.5px] text-muted">{client}{client && code ? " " : ""}{code && <bdi className="text-faint">{code}</bdi>}</span>}
+      {(client || code) && <span className="block truncate text-[13px] text-muted">{client}{client && code ? " " : ""}{code && <bdi className="text-faint">{code}</bdi>}</span>}
     </span>
   );
 }
@@ -154,7 +147,7 @@ export function Told({ r, compact = false }: { r: Row; compact?: boolean }) {
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <Dot tone={tone} hollow={!c && !s} />
       <span className={c ? "text-accent" : "text-body"}>{word}</span>
-      {!compact && at && <span className="text-[12.5px] text-faint tnum">{fmtTime(at, lang)}</span>}
+      {!compact && at && <span className="text-[13px] text-faint tnum">{fmtTime(at, lang)}</span>}
     </span>
   );
 }
