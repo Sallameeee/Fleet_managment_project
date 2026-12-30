@@ -462,6 +462,7 @@ html.v3.tr .tbl .num + :is(td, th):not(.num) { padding-inline-start: 38px; }
 @media (hover: hover) { html.v3.tr .tbl tr:not(:hover) .tr-pick:not(:focus) { appearance: none; } }
 html.v3.tr .tbl .plate { line-height: 20px; padding: 0 6px; }
 html.v3.tr .tr-bar { gap: 10px; margin-bottom: 14px; }
+html.v3.tr .tabs { overflow-y: hidden; }
 html.v3.tr .tr-todo { padding-block: 14px; }
 html.v3.tr .tr-todo.is-red::before { inset-block: 14px; animation: none; }
 html.v3.tr .field-sm { height: 34px; font-size: 13.5px; }
@@ -495,3 +496,33 @@ html.v3.tr .seg button { height: 30px; }
   .tr-trip { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "z n" "z k" "d b"; gap: 2px 12px; white-space: nowrap; padding: 10px 0; contain-intrinsic-size: auto 88px; }
   .tr-trip .z { grid-area: z; } .tr-trip .n { grid-area: n; text-align: end; } .tr-trip .k { grid-area: k; text-align: end; } .tr-trip .d { grid-area: d; align-self: start; } .tr-trip .b { grid-area: b; justify-self: end; }
 }
+
+/* the proposal: every driver's day on one clock, arrivals filled, departures outlined */
+.tr-dayrow { display: grid; width: 100%; grid-template-columns: 252px minmax(0, 1fr); align-items: center; gap: 4px 22px; min-height: 66px; padding: 9px 0; border-top: 1px solid rgb(var(--line)); text-align: start; content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.tr-dayrow:last-child { border-bottom: 1px solid rgb(var(--line)); }
+button.tr-dayrow:hover { background: rgb(var(--hover)); }
+.tr-dayrow.is-head { min-height: 28px; padding: 0; border-top: 0; }
+.tr-dayrow .strip { position: relative; display: block; height: 28px; margin-inline: 16px; }
+.tr-dayrow .strip i { position: absolute; display: block; }
+.tr-dayrow .tick { inset-block: -10px; width: 1px; background: rgb(var(--line)); }
+.tr-dayrow.is-head .tick { inset-block: 22px 0; }
+.tr-dayrow .tick b { position: absolute; bottom: 8px; inset-inline-start: -40px; width: 80px; text-align: center; font-size: 13px; font-weight: 400; font-style: normal; color: rgb(var(--muted)); }
+.tr-dayrow .trip { top: 6px; height: 16px; border-radius: 3px; }
+.tr-dayrow .drive { top: 13px; height: 2px; background: rgb(var(--line-strong)); }
+.tr-key { display: inline-block; width: 18px; height: 11px; border-radius: 3px; }
+:is(.tr-key, .tr-dayrow .trip).is-in { background: rgb(var(--accent-solid)); border: 1.5px solid rgb(var(--accent-solid)); }
+:is(.tr-key, .tr-dayrow .trip).is-out { background: rgb(var(--accent-soft)); border: 1.5px solid rgb(var(--accent-solid)); }
+.tr-key.is-drive { height: 2px; background: rgb(var(--line-strong)); }
+.tr-open { padding-block: 9px; padding-inline-start: 120px; border-top: 1px solid rgb(var(--line) / .6); content-visibility: auto; contain-intrinsic-size: auto 62px; }
+@media (max-width: 719px) { .tr-dayrow { grid-template-columns: minmax(0, 1fr); } .tr-dayrow.is-head > :first-child { display: none; } .tr-dayrow .strip { height: 24px; } .tr-dayrow .trip { top: 4px; } .tr-dayrow .drive { top: 11px; } .tr-dayrow .tick { inset-block: -4px; } .tr-open { padding-inline-start: 0; } }
+/* one driver's day, stop after stop */
+.tr-chain > li { position: relative; padding-inline-start: 26px; }
+.tr-chain > li::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 5px; width: 2px; background: rgb(var(--line-strong)); }
+.tr-chain > li:first-child::before { top: 14px; }
+.tr-chain > li:last-child::before { bottom: auto; height: 44px; }
+.tr-chain > li:only-child::before { display: none; }
+.tr-chain .stop { position: relative; display: flex; gap: 12px; padding-block: 3px; font-size: 14px; }
+.tr-chain .stop::before { content: ""; position: absolute; top: 8px; inset-inline-start: -26px; width: 12px; height: 12px; border: 2.5px solid rgb(var(--accent-solid)); border-radius: 50%; background: rgb(var(--raised)); }
+.tr-chain .stop.is-in::before { background: rgb(var(--accent-solid)); }
+.tr-chain .time { width: 72px; flex: none; color: rgb(var(--fg)); }
+.tr-chain .gap { padding-block: 9px 7px; font-size: 13px; color: rgb(var(--muted)); }

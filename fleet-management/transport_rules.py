@@ -218,9 +218,10 @@ def _fit(mine: list, take: list, place: Callable, turn: float) -> tuple:
         if clash:
             return "busy", {"other": clash[0]["id"]}
         for a, b in ([(max(before, key=end_min), t)] if before else []) + ([(t, min(after, key=lambda m: m["depart_min"]))] if after else []):
-            go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a))
+            off = 1 if a.get("site_id") else 0               # as in check()
+            go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a) - off)
             gap = b["depart_min"] - end_min(a)
-            if gap < (go or 0) + turn:
+            if gap + off < (go or 0) + turn - off / 2:
                 worst = "tight"
                 facts = {"other": a["id"] if b is t else b["id"], "gap": round(gap), "need": round((go or 0) + turn)}
     return worst, facts

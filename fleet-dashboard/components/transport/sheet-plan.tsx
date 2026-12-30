@@ -6,12 +6,14 @@
 // its trips only when it is open.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Bus as Plate, Confirm, Dialog, Drawer, Empty, ErrorNote, Field, Ic, Menu, PageHeader, Popover, SearchBox, Segmented, Sk, Tabs, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, today, toInput, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
+import type { Head } from "./dispatch";
 import { PersonDrawer } from "./person";
 import { giveBus, giveDriver, useWithBus } from "./picker";
 import { groupsOf, SlotButton, unsentRow, type PlanActions } from "./plan-row";
@@ -37,6 +39,7 @@ export function SheetPlan() {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day")! : next;
   const plan = usePlan(day);
   const sheets = useGet<{ sheets: Import[] }>(`/sheets/day/${day}`);
+  const shared = useGet<{ plans: Head[] }>(`/dispatch/${day}`);              // the proposals made for this day
   const ins = useInsights(day, 0);
   const [withBus, setWithBus] = useWithBus();
   const [picked, setDir] = useState<Dir | null>(null);
@@ -93,7 +96,10 @@ export function SheetPlan() {
       {day !== now && <button className="link text-[13px]" onClick={() => go(now)}>{tx("Today", "اليوم")}</button>}
     </span>
   );
-  const upload = me.can_edit && <button className="btn btn-primary" onClick={() => setOpen("upload")}><Ic n="upload" size={16} />{tx("Upload the sheet", "ارفع الشيت")}</button>;
+  const props = (shared.data?.plans ?? []).filter((p) => p.kind === "day" && p.plan_date === day && p.status !== "cancelled"), last = props[0], used = props.some((p) => p.applied_at && !p.undone_at);
+  const toShare = edit && on.length > 0 && plan.rows.some((r) => alive(r) && !r.driver_id && r.site_id) && !!shared.data;
+  const share = toShare && <Link className={cx("btn", used && last?.status === "done" ? "btn-line" : "btn-primary")} href={`/transport/plan/drivers?day=${day}`}>{last && (last.status === "queued" || last.status === "running") ? tx("Drivers are being shared out", "التوزيع قيد التجهيز") : last?.status === "done" && !last.applied_at ? tx("Review the proposed drivers", "راجع التوزيع المقترح") : used ? tx("The applied proposal", "التوزيع المطبّق") : tx("Share out the drivers", "وزّع على السائقين")}</Link>;
+  const upload = me.can_edit && <button className={cx("btn", toShare ? "btn-line" : "btn-primary")} onClick={() => setOpen("upload")}><Ic n="upload" size={16} />{tx("Upload the sheet", "ارفع الشيت")}</button>;
   const add = edit && <button className="btn btn-line" onClick={() => setOpen("add")}>{tx("Add a trip", "إضافة رحلة")}</button>;
   const none = !plan.loading && !plan.rows.length && !plan.error;
   const trip = open && typeof open === "object" && "trip" in open ? plan.byId.get(open.trip) : undefined;
@@ -101,7 +107,7 @@ export function SheetPlan() {
 
   return (
     <>
-      <PageHeader title={title} meta={head} actions={none ? undefined : upload} />
+      <PageHeader title={title} meta={head} actions={none ? undefined : <>{upload}{share}</>} />
       {plan.error && <ErrorNote onRetry={() => void plan.reload()}>{plan.error}</ErrorNote>}
 
       {askN > 0 && (
@@ -130,6 +136,7 @@ export function SheetPlan() {
             edit && { label: tx("Add a trip", "إضافة رحلة"), icon: "plus", onClick: () => setOpen("add") },
             edit && refs.lines.length > 0 && { label: tx("Extra trip on a line", "رحلة إضافية على خط"), icon: "route", onClick: () => setOpen("line") },
             edit && lineRows.length > 0 && { label: tx("Publish the lines", "نشر رحلات الخطوط"), icon: "mail", onClick: () => setOpen("publish") },
+            !toShare && props.length > 0 && { label: tx("Proposed drivers", "التوزيع المقترح"), icon: "people", onClick: () => router.push(`/transport/plan/drivers?day=${day}`) },
             { label: tx("What was changed, and by whom", "ما تغيّر، ومن غيّره"), icon: "clock", onClick: () => setOpen("history") },
           ]} />
         </div>

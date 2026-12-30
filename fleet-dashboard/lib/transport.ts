@@ -7,7 +7,7 @@ import { localeFor, TZ } from "@/lib/time";
 
 /* ---------------------------------------------------------------- types --- */
 export type Off = { why: string; until?: string | null; reason?: string | null; note?: string | null } | null;
-export type Pt = { name: string; lat: number; lng: number };
+export type Pt = { name: string; lat: number; lng: number; area?: boolean };   // area: the middle of a zone, not a stop on a street
 export type Client = { id: string; name: string; contact_name?: string | null; contact_phone?: string | null; allow_mixing: boolean; notes?: string | null; active: boolean; archived?: boolean };
 export type Shift = { id: string; name: string; start_min: number | null; end_min: number | null };
 export type Line = { id: string; client_id: string | null; shift_id: string | null; code: string; name: string; days: number[]; min_seats: number | null; expected: number | null; price?: number | null; active: boolean; default_driver_id: string | null; default_vehicle_id: string | null; notes?: string | null };
@@ -23,7 +23,7 @@ export type Bus = { id: string; no: string; plate: string | null; seats: number 
 export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
-export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules };
+export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number } };
 export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 
 export type Issue = { code: string; sev: "stop" | "empty" | "warn"; ok?: boolean; other?: string; gap?: number; need?: number; known?: boolean; usual?: string | null; why?: string; until?: string | null; reason?: string | null; note?: string | null; seats?: number; want?: number; expected?: number | null; type?: string; on?: string; hours?: number; side?: string };
@@ -158,7 +158,8 @@ export class Refs {
     const site = pt(this.site.get(r.site_id ?? "")), zones = (r.zone_ids ?? []).map((i) => pt(this.zone.get(i))).filter((x): x is Pt => !!x);
     if (!this.site.has(r.site_id ?? "")) return undefined;
     const far = !zones.length ? null : !site ? zones[0] : zones.reduce((a, b) => ((b.lat - site.lat) ** 2 + (b.lng - site.lng) ** 2 > (a.lat - site.lat) ** 2 + (a.lng - site.lng) ** 2 ? b : a));
-    return r.direction === "in" ? { first: far, last: site } : { first: site, last: far };
+    const zone = far && { ...far, area: true };
+    return r.direction === "in" ? { first: zone, last: site } : { first: site, last: zone };
   }
   get lines() { return this.raw.lines.filter((l) => l.active); }
   get clients() { return this.raw.clients.filter((c) => c.active && !c.archived); }
@@ -211,6 +212,8 @@ export function driveMin(a?: Pt | null, b?: Pt | null, minute = 600): number | n
   const km = kmBetween(a, b);
   if (km === null) return null;
   const road = km * 1.35, h = (minute % 1440) / 60;
+  // to or from a work site's zone: the same estimate the plan was made with
+  if (a?.area || b?.area) return road > 0.25 ? (road / ((h >= 7.5 && h < 10.5) || (h >= 14.5 && h < 19.5) ? 36 : h >= 6 && h < 23 ? 46 : 58)) * 60 : 0;
   const rush = (h >= 6.5 && h <= 9.5) || (h >= 15 && h <= 19);
   const v = (road < 6 ? 22 : road < 20 ? 30 : 46) * (rush ? 0.85 : 1.15);
   return road > 0.25 ? Math.max(2, (road / v) * 60) : 0;
@@ -226,9 +229,10 @@ export function fitOf(mine: Row[], take: Row[], refs: Refs, turn: number): Fit {
     const before = mine.filter((m) => endMin(m) <= t.depart_min).sort((a, b) => endMin(b) - endMin(a))[0];
     const after = mine.filter((m) => m.depart_min >= endMin(t)).sort((a, b) => a.depart_min - b.depart_min)[0];
     for (const [a, b] of [before && ([before, t] as const), after && ([t, after] as const)].filter(Boolean) as (readonly [Row, Row])[]) {
-      const need = (driveMin(place(a)?.last, place(b)?.first, endMin(a)) ?? 0) + turn;
+      const off = a.site_id ? 1 : 0;                       // the length of a work site's trip is written in whole minutes, rounded up
+      const need = (driveMin(place(a)?.last, place(b)?.first, endMin(a) - off) ?? 0) + turn;
       const gap = b.depart_min - endMin(a);
-      if (gap < need) out = { fit: "tight", other: b === t ? a : b, gap: Math.round(gap), need: Math.round(need) };
+      if (gap + off < need - off / 2) out = { fit: "tight", other: b === t ? a : b, gap: Math.round(gap), need: Math.round(need) };
     }
   }
   return out;

@@ -121,6 +121,10 @@ so University and School render exactly as before.
 - **Empty pages** (`.tr-none`): what is missing, one sentence, one button. No zeros, no empty tables, no
   silent maps. A new company sees a four-step guide on Today (`components/transport/setup.tsx`); each step ticks
   itself from real data and the guide leaves when the four are done.
+- **A proposal before a change** (`/transport/plan/drivers`): the figures, what a person must do first (`.tr-todo`),
+  then every driver's day on one clock (`.tr-dayrow`); one day opens as a chain of trips (`.tr-chain`). The question before
+  applying says how many trips change, nobody is notified, and the same page takes it back. It never says "today"
+  for a day that is not today.
 - On a phone the words of a row come first and its buttons go under them.
 
 ## The never-AI checklist
