@@ -13,8 +13,9 @@ import { useToast } from "@/lib/toast";
 import { act, addDays, clock, dayName, phoneShow, shortName, today, type Absence, type Bus, type Driver, type Pref, type Row } from "@/lib/transport";
 import { PlaceSearch } from "./places";
 import { DriverRating } from "./rating";
+import { paceOfTrip, paceText } from "./pace";
 import { useGet, useTransport } from "./store";
-import { DirMark, LEAVE, LICENCE, delayText, linesN, offText, tripsN } from "./words";
+import { DirMark, LEAVE, LICENCE, linesN, offText, tripsN } from "./words";
 
 type Kind = "driver" | "vehicle";
 type Past = Row & { plan_date: string; facts: { delay_s?: number | null; start_delay_s?: number | null } | null };
@@ -56,6 +57,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
   const status = (s: string, ok: string) => run(async () => { const r = await act(`/${path}/${id}/status`, { status: s }); if (s !== "active" && (r.lines as string[])?.length) setPop("hand"); }, ok);
   const holds = data?.holds.lines ?? [];
   const gone = x.status === "removed";
+  const usual = refs.lines.filter((l) => (kind === "driver" ? l.default_driver_id : l.default_vehicle_id) === id);
 
   return (
     <Drawer open onClose={onClose} width={520} title={<span className="flex items-center gap-3">{d ? <Avatar name={d.name} size={34} /> : null}<span className="min-w-0"><bdi className="block truncate">{d ? d.name : tx(`Bus ${b!.no}`, `الحافلة ${b!.no}`)}</bdi><span className="mt-0.5 block text-[13px] font-normal"><Chip tone={st.tone}>{st.text}</Chip></span></span></span>}>
@@ -81,10 +83,10 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
         <div className="note note-warn mt-4 items-center"><Ic n="warn" size={17} /><span className="min-w-0 flex-1">{tx(`Still holds ${linesN(holds.length, "en")}.`, `ما زال يحمل ${linesN(holds.length, lang)}.`)}</span><button className="btn btn-primary btn-sm" onClick={() => setPop("hand")}>{tx("Hand them over", "انقلها الآن")}</button></div>
       )}
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-[13.5px]">
+      <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-[14px]">
         {d ? <>
           <Fact k={tx("Mobile", "الموبايل")}>{d.phone ? <bdi dir="ltr" className="tnum">{phoneShow(d.phone)}</bdi> : <span className="text-warn">{tx("Missing", "غير مسجل")}</span>}</Fact>
-          <Fact k={tx("Usual bus", "الحافلة المعتادة")}>{d.usual_vehicle_id ? <Plate n={refs.bus.get(d.usual_vehicle_id)?.no} /> : "–"}</Fact>
+          <Fact k={tx("Usual bus", "الحافلة المعتادة")}>{d.usual_vehicle_id || usual[0]?.default_vehicle_id ? <Plate n={refs.bus.get((d.usual_vehicle_id ?? usual[0]?.default_vehicle_id)!)?.no} /> : "–"}</Fact>
           <Fact k={tx("Licence", "الرخصة")}><Exp d={d.licence_expiry} t={d.licence_type ? tx(...LICENCE[d.licence_type]) : null} /></Fact>
           <Fact k={tx("Works as", "جهة العمل")}>{d.employment === "subcontractor" ? d.contractor || tx("Subcontractor", "متعاقد") : tx("Company driver", "سائق الشركة")}</Fact>
           <Fact k={tx("Lives in", "السكن")}>{d.home_name || "–"}</Fact>
@@ -97,6 +99,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
           <Fact k={tx("Owner", "الملكية")}>{b!.ownership === "subcontractor" ? b!.contractor || tx("Subcontractor", "متعاقد") : tx("The company", "الشركة")}</Fact>
           <Fact k={tx("Usual driver", "السائق المعتاد")}>{refs.drivers.find((q) => q.usual_vehicle_id === id)?.name ?? "–"}</Fact>
         </>}
+        <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{usual.length > 1 ? tx("Usual lines", "الخطوط المعتادة") : tx("Usual line", "الخط المعتاد")}</dt><dd className="mt-0.5 text-fg">{usual.length ? usual.map((l) => l.name).join(sep(lang)) : <span className="text-muted">{kind === "driver" ? tx("None", "لا يوجد") : tx("Spare", "احتياطية")}</span>}</dd></div>
       </dl>
       {x.status !== "active" && x.status_note && <p className="mt-3 text-[13px] text-muted">{x.status_note}</p>}
       {d?.notes && <p className="mt-3 text-[13px] text-muted">{d.notes}</p>}
@@ -111,7 +114,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
       <Block title={tx("Coming trips", "الرحلات القادمة")}>
         {!data ? <Sk w="70%" className="my-3" /> : coming.length ? <ul className="divide-y divide-line">{coming.slice(0, 8).map((t) => <TripLine key={t.id} t={t} kind={kind} />)}</ul> : <p className="py-2 text-[13px] text-muted">{tx("Nothing planned.", "لا توجد رحلات مخططة.")}</p>}
       </Block>
-      {next.length > 0 && <Block title={tx("Coming leave", "إجازات قادمة")}><ul className="divide-y divide-line">{next.map((a) => <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-[13.5px]"><span>{a.reason && LEAVE[a.reason] ? tx(...LEAVE[a.reason]) : tx("Leave", "إجازة")}{sep(lang)}{shortDay(a.from_date, lang)}{a.to_date && a.to_date !== a.from_date ? ` – ${shortDay(a.to_date, lang)}` : ""}</span>{me.can_edit && <button className="link-quiet text-[12.5px]" onClick={() => run(() => act(`/absences/${a.id}`, undefined, "DELETE"), tx("Cancelled", "أُلغيت"))}>{tx("Cancel", "إلغاء")}</button>}</li>)}</ul></Block>}
+      {next.length > 0 && <Block title={tx("Coming leave", "إجازات قادمة")}><ul className="divide-y divide-line">{next.map((a) => <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-[13.5px]"><span>{a.reason && LEAVE[a.reason] ? tx(...LEAVE[a.reason]) : tx("Leave", "إجازة")}{sep(lang)}{shortDay(a.from_date, lang)}{a.to_date && a.to_date !== a.from_date ? ` – ${shortDay(a.to_date, lang)}` : ""}</span>{me.can_edit && <button className="link-quiet text-[13px]" onClick={() => run(() => act(`/absences/${a.id}`, undefined, "DELETE"), tx("Cancelled", "أُلغيت"))}>{tx("Cancel", "إلغاء")}</button>}</li>)}</ul></Block>}
       <Block title={tx("Last 60 days", "آخر ٦٠ يومًا")} action={past.length ? <Link className="link text-[13px]" href={`/transport/trips?${kind === "driver" ? "driver" : "bus"}=${id}`}>{tx("All trips", "كل الرحلات")}</Link> : null}>
         {!data ? <Sk w="60%" className="my-3" /> : past.length ? <>
           <p className="mb-1 text-[13.5px]">{tripsN(past.length, lang)}{late ? <span className="text-warn">{sep(lang)}{tx(`${late} late`, `${num(late, lang)} متأخرة`)}</span> : null}{missed ? <span className="text-bad">{sep(lang)}{tx(`${missed} missed`, `${num(missed, lang)} لم تتم`)}</span> : null}</p>
@@ -131,8 +134,8 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
   );
 }
 
-const Fact = ({ k, children }: { k: ReactNode; children: ReactNode }) => <div className="min-w-0"><dt className="text-[12.5px] text-muted">{k}</dt><dd className="mt-0.5 truncate text-fg">{children}</dd></div>;
-const Block = ({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) => <section className="mt-6"><div className="flex items-baseline justify-between border-b border-line pb-1.5"><h3 className="text-[14px] font-medium text-fg">{title}</h3>{action}</div>{children}</section>;
+const Fact = ({ k, children }: { k: ReactNode; children: ReactNode }) => <div className="min-w-0"><dt className="text-[13px] text-muted">{k}</dt><dd className="mt-0.5 truncate text-fg">{children}</dd></div>;
+const Block = ({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) => <section className="mt-8"><div className="flex items-baseline justify-between border-b border-line pb-1.5"><h3 className="text-[14px] font-medium text-fg">{title}</h3>{action}</div>{children}</section>;
 function Exp({ d, t }: { d?: string | null; t?: string | null }) {
   const { tx, lang } = useT();
   const e = expiry(d, tx, lang);
@@ -148,7 +151,7 @@ function TripLine({ t, kind, past = false }: { t: Past; kind: Kind; past?: boole
       <DirMark d={t.direction} />
       <span className="w-[64px] shrink-0 tnum">{clock(t.depart_min, lang)}</span>
       {past ? <Link className="min-w-0 flex-1 truncate text-fg hover:underline" href={`/transport/trips/${t.id}`}>{refs.line.get(t.line_id ?? "")?.name}</Link> : <span className="min-w-0 flex-1 truncate text-fg">{refs.line.get(t.line_id ?? "")?.name}</span>}
-      {past ? <span className={cx("shrink-0 text-[12.5px]", t.outcome === "missed" ? "text-bad" : t.outcome === "late" ? "text-warn" : "text-muted")}>{t.outcome === "missed" ? tx("Missed", "لم تتم") : delayText(t.facts?.delay_s, tx, lang) || tx("Done", "تمت")}</span> : kind === "driver" ? <Plate n={refs.bus.get(t.vehicle_id ?? "")?.no} /> : <span className="shrink-0 text-muted">{shortName(refs.driver.get(t.driver_id ?? "")?.name)}</span>}
+      {past ? <span className={cx("shrink-0 text-[13px]", t.outcome === "missed" ? "text-bad" : t.outcome === "late" ? "text-warn" : "text-muted")}>{t.outcome === "missed" ? tx("Missed", "لم تتم") : paceText(paceOfTrip(t.outcome), t.facts?.delay_s, tx, lang)}</span> : kind === "driver" ? <Plate n={refs.bus.get(t.vehicle_id ?? "")?.no} /> : <span className="shrink-0 text-muted">{shortName(refs.driver.get(t.driver_id ?? "")?.name)}</span>}
     </li>
   );
 }
@@ -166,7 +169,7 @@ export function PrefRow({ p, who = false }: { p: Pref; who?: boolean }) {
         {who && p.driver_id && <bdi className="font-medium text-fg">{refs.driver.get(p.driver_id)?.name} </bdi>}
         <span className={w[2] === "bad" ? "text-bad" : w[2] === "warn" ? "text-warn" : w[2] === "good" ? "text-accent" : "text-info"}>{place ? tx(w[0], w[1]) : tx("Note", "ملاحظة")}</span> {place}
         {p.note && <span className="block text-[13px] text-muted">{p.note}</span>}
-        {p.created_by_name && <span className="block text-[12px] text-faint">{p.created_by_name}{p.created_at ? `${sep(lang)}${fmtDateTime(p.created_at, lang)}` : ""}</span>}
+        {p.created_by_name && <span className="block text-[13px] text-faint">{p.created_by_name}{p.created_at ? `${sep(lang)}${fmtDateTime(p.created_at, lang)}` : ""}</span>}
       </span>
       {me.can_edit && <button className="btn btn-icon btn-sm opacity-60 group-hover:opacity-100" aria-label={tx("Delete", "حذف")} onClick={async () => { try { await act(`/prefs/${p.id}`, undefined, "DELETE"); await reload(); } catch (e) { toast.error((e as Error).message); } }}><Ic n="trash" size={14} /></button>}
     </li>
@@ -263,12 +266,12 @@ export function HandOver({ kind, id, lines, until, away, onClose }: { kind: Kind
   };
   const left = lines.filter((l) => !to[l]).length;
   return (
-    <Dialog open onClose={onClose} title={tx(`Who takes ${linesN(lines.length, "en")}?`, `من يتولى ${linesN(lines.length, lang)}؟`)} footer={<div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[12.5px] text-muted">{left ? tx(`${linesN(left, "en")} will wait in the plan as uncovered.`, `${linesN(left, lang)} ستظهر في الخطة بلا تغطية.`) : ""}</p><div className="flex gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Later", "لاحقًا")}</button><button className="btn btn-primary" disabled={busy} onClick={go}>{tx("Hand over", "انقل")}</button></div></div>}>
+    <Dialog open onClose={onClose} title={tx(`Who takes ${linesN(lines.length, "en")}?`, `من يتولى ${linesN(lines.length, lang)}؟`)} footer={<div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[13px] text-muted">{left ? tx(`${linesN(left, "en")} will wait in the plan as uncovered.`, `${linesN(left, lang)} ستظهر في الخطة بلا تغطية.`) : ""}</p><div className="flex gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Later", "لاحقًا")}</button><button className="btn btn-primary" disabled={busy} onClick={go}>{tx("Hand over", "انقل")}</button></div></div>}>
       {err && <p className="note note-bad mb-3">{err}</p>}
       {until && !away && <div className="mb-4"><Segmented value={mode} onChange={setMode} options={[{ value: "leave", label: tx(`Until ${shortDay(until, "en")}`, `حتى ${shortDay(until, lang)}`) }, { value: "good", label: tx("For good", "بشكل دائم") }]} /></div>}
       {lines.length > 1 && <Field label={tx("Everything to one", "الكل إلى واحد")} className="mb-3"><select className="field" value="" onChange={(e) => e.target.value && setTo(Object.fromEntries(lines.map((l) => [l, e.target.value])))}><option value="">{tx("Choose", "اختر")}</option>{opts}</select></Field>}
       <ul className="divide-y divide-line border-y border-line">{lines.map((l) => { const L = refs.line.get(l); return (
-        <li key={l} className="grid items-center gap-2 py-2.5 sm:grid-cols-[minmax(0,1fr)_230px]"><span className="min-w-0"><span className="block truncate text-fg">{L?.name}</span><span className="block truncate text-[12.5px] text-muted">{refs.client.get(L?.client_id ?? "")?.name}{sep(lang)}{(refs.runsOf.get(l) ?? []).map((r) => clock(r.depart_min, lang)).join(sep(lang))}</span></span>
+        <li key={l} className="grid items-center gap-2 py-2.5 sm:grid-cols-[minmax(0,1fr)_230px]"><span className="min-w-0"><span className="block truncate text-fg">{L?.name}</span><span className="block truncate text-[13px] text-muted">{refs.client.get(L?.client_id ?? "")?.name}{sep(lang)}{(refs.runsOf.get(l) ?? []).map((r) => clock(r.depart_min, lang)).join(sep(lang))}</span></span>
           <select className="field field-sm" value={to[l] ?? ""} onChange={(e) => setTo((x) => ({ ...x, [l]: e.target.value }))}><option value="">{tx("Leave it uncovered", "اتركه بلا تغطية")}</option>{opts}</select></li>); })}</ul>
     </Dialog>
   );

@@ -6,11 +6,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Bus as Plate, Chip, Dialog, Empty, ErrorNote, FilterSelect, Ic, Menu, PageHeader, Popover, SearchBox, Segmented, SkRows, cx, num } from "@/components/ui";
+import { Bus as Plate, Chip, Dialog, Empty, ErrorNote, Ic, Menu, PageHeader, Popover, SearchBox, SkRows, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { fmtTime } from "@/lib/time";
 import { addDays, alive, api, clock, dayName, dow, fold, match, today, type Change, type DayOut, type Row, type Scope, type Suggest } from "@/lib/transport";
+import { Filters, Pick } from "@/components/transport/filters";
 import { useGet, useInsights, usePlan, useTransport, type Plan } from "@/components/transport/store";
 import { giveBus, giveDriver, swapLines, useWithBus } from "@/components/transport/picker";
 import { PlanRow, SlotButton, changedRow, groupsOf, unsentRow, type Group, type PlanActions } from "@/components/transport/plan-row";
@@ -21,7 +22,7 @@ import { PersonDrawer } from "@/components/transport/person";
 import { after, agree, LineName, dirWord, driversN, issueText, linesN, tripsN, whyText } from "@/components/transport/words";
 
 type Filter = "all" | "need" | "changed" | "waiting";
-type Open = null | "publish" | "copy" | "templates" | "extra" | "paste" | "fill" | "history" | "help" | "start" | { note: Group } | { message: string } | { person: ["driver" | "vehicle", string] } | { who: Group } | { pub: string[] };
+type Open = null | "publish" | "copy" | "templates" | "extra" | "paste" | "fill" | "history" | "help" | "start" | "scope" | { note: Group } | { message: string } | { person: ["driver" | "vehicle", string] } | { who: Group } | { pub: string[] };
 
 export default function PlanPage() {
   const { tx, lang } = useT();
@@ -186,25 +187,38 @@ export default function PlanPage() {
 
   return (
     <>
-      <PageHeader title={title} meta={head} actions={edit && (
-        <>
-          <span className="hidden text-[12.5px] text-muted md:inline" aria-live="polite">{plan.saving ? tx("Saving…", "جارٍ الحفظ…") : plan.savedAt ? tx(`Saved ${fmtTime(new Date(plan.savedAt).toISOString(), "en")}`, `حُفظت ${fmtTime(new Date(plan.savedAt).toISOString(), lang)}`) : ""}</span>
-          <button className="btn btn-icon" disabled={!plan.canUndo} onClick={() => void plan.undo()} title={tx("Undo (Ctrl Z)", "تراجع (Ctrl Z)")} aria-label={tx("Undo", "تراجع")}><Undo /></button>
-          <button className="btn btn-icon" disabled={!plan.canRedo} onClick={() => void plan.redo()} title={tx("Redo (Ctrl Y)", "إعادة (Ctrl Y)")} aria-label={tx("Redo", "إعادة")}><Undo redo /></button>
-          <Menu label={tx("More tools", "أدوات أخرى")} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} width={250} items={[
+      <PageHeader title={title} meta={head} />
+
+      {(plan.loading || groups.length > 0) && <div className="tr-bar !mb-6">
+        {view === "list" ? <>
+          <span id="plan-q" className="min-w-[180px] flex-1 sm:max-w-[300px]"><SearchBox value={q} onChange={setQ} placeholder={tx("Line, driver, bus or client", "خط أو سائق أو حافلة أو عميل")} /></span>
+          <Filters n={Number(filter !== "all") + Number(!!client)} onClear={() => { setFilter("all"); setClient(""); }}>
+            <Pick label={tx("Show", "اعرض")} value={filter === "all" ? "" : filter} onChange={(v) => setFilter((v || "all") as Filter)} all={tx("Every line", "كل الخطوط")} options={[...(need.length || filter === "need" ? [{ id: "need", label: `${tx("Need you", "تحتاج قرارك")} (${num(need.length, lang)})` }] : []), ...(n.changed || filter === "changed" ? [{ id: "changed", label: `${tx("Changed", "المتغيّرة")} (${num(n.changed, lang)})` }] : []), ...(published && (n.waiting || filter === "waiting") ? [{ id: "waiting", label: `${tx("Not confirmed", "لم يؤكدها السائق")} (${num(n.waiting, lang)})` }] : [])]} />
+            <Pick label={tx("Client", "العميل")} value={client} onChange={setClient} all={tx("All clients", "كل العملاء")} options={refs.clients.map((c) => ({ id: c.id, label: c.name }))} />
+          </Filters>
+        </> : <button className="btn btn-line" onClick={() => setView("list")}><Ic n="back" size={15} flip />{tx("Back to the list", "العودة إلى القائمة")}</button>}
+        <span className="flex-1" />
+        {edit && <>
+          <span className="hidden text-[13px] text-muted md:inline" aria-live="polite">{plan.saving ? tx("Saving…", "جارٍ الحفظ…") : plan.savedAt ? tx(`Saved ${fmtTime(new Date(plan.savedAt).toISOString(), "en")}`, `حُفظت ${fmtTime(new Date(plan.savedAt).toISOString(), lang)}`) : ""}</span>
+          {scope !== "on" && <button type="button" className="btn btn-quiet !text-info" onClick={() => setOpen("scope")}>{tx("Changes last ", "التعديلات تسري ")}{scopeText(scope, until, tx, lang)}</button>}
+          {plan.canUndo && <button className="btn btn-icon" onClick={() => void plan.undo()} title={tx("Undo (Ctrl Z)", "تراجع (Ctrl Z)")} aria-label={tx("Undo", "تراجع")}><Undo /></button>}
+          {plan.canRedo && <button className="btn btn-icon" onClick={() => void plan.redo()} title={tx("Redo (Ctrl Y)", "إعادة (Ctrl Y)")} aria-label={tx("Redo", "إعادة")}><Undo redo /></button>}
+          <Menu label={tx("More tools", "أدوات أخرى")} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} width={270} items={[
+            view === "list" ? { label: tx("Fast board", "اللوحة السريعة"), icon: "layers", onClick: () => setView("board") } : { label: tx("List", "القائمة"), icon: "layers", onClick: () => setView("list") },
+            { label: tx("How long my changes last", "مدة سريان تعديلاتي"), icon: "sliders", onClick: () => setOpen("scope") },
+            "line",
             { label: tx("Copy another day", "نسخ يوم آخر"), icon: "schedule", onClick: () => setOpen("copy") },
             { label: tx("Saved plans", "الخطط المحفوظة"), icon: "download", onClick: () => setOpen("templates") },
             { label: tx("Add an extra trip", "إضافة رحلة إضافية"), icon: "plus", onClick: () => setOpen("extra") },
-            { label: tx("What was changed, and by whom", "ما تغيّر، ومن غيّره"), icon: "clock", onClick: () => setOpen("history") },
-            "line",
             { label: tx("Paste a list", "لصق قائمة"), icon: "edit", onClick: () => setOpen("paste") },
             { label: tx("Suggest for all empty lines", "اقتراح لكل الخطوط الفارغة"), icon: "person", onClick: () => setOpen("fill") },
             "line",
+            { label: tx("What was changed, and by whom", "ما تغيّر، ومن غيّره"), icon: "clock", onClick: () => setOpen("history") },
             { label: tx("Keyboard shortcuts", "اختصارات لوحة المفاتيح"), icon: "info", onClick: () => setOpen("help") },
           ]} />
           <button className="btn btn-primary" disabled={!plan.rows.length || (published && !unsent.length)} onClick={() => setOpen("publish")}><Send />{published ? (unsent.length ? tx("Send the changes", "أرسل التعديلات") : tx("Published", "تم النشر")) : tx("Publish to all", "نشر للجميع")}</button>
-        </>
-      )} />
+        </>}
+      </div>}
 
       {plan.error && <ErrorNote onRetry={() => void plan.reload()}>{plan.error}</ErrorNote>}
       {done && <Sent r={done} onClose={() => setDone(null)} />}
@@ -212,7 +226,7 @@ export default function PlanPage() {
       {!plan.loading && !!groups.length && (
         <div className="mb-6">
           <p className="t-lead max-w-[62ch]">
-            {need.length ? <>{tx(`${linesN(run.length - need.length, "en")} ready, `, `${linesN(run.length - need.length, lang)} ${agree(run.length - need.length, "جاهز", "جاهزان", "جاهزة", "جاهز")}، و`)}<button type="button" className="text-warn underline decoration-warn-line underline-offset-4" onClick={() => { setView("list"); setFilter("need"); }}>{tx(`${num(need.length, "en")} need you`, `${linesN(need.length, lang)} ${agree(need.length, "يحتاج", "يحتاجان", "تحتاج", "يحتاج")} قرارك`)}</button></>
+            {need.length ? <>{tx(`${linesN(run.length - need.length, "en")} ready, `, `${linesN(run.length - need.length, lang)} ${agree(run.length - need.length, "جاهز", "جاهزان", "جاهزة", "جاهز")}، `)}<button type="button" className="text-warn underline decoration-warn-line underline-offset-4" onClick={() => { setView("list"); setFilter("need"); }}>{tx(`${num(need.length, "en")} need you`, `و${linesN(need.length, lang)} ${agree(need.length, "يحتاج", "يحتاجان", "تحتاج", "يحتاج")} قرارك`)}</button></>
               : tx(`All ${linesN(run.length, "en")} are ready.`, `كل الخطوط جاهزة: ${linesN(run.length, lang)}.`)}
           </p>
           <p className="mt-1 text-[13.5px] text-muted">
@@ -228,24 +242,13 @@ export default function PlanPage() {
         <section className="mb-8">
           <h2 className="t-sec mb-1.5">{tx("Needs your decision", "يحتاج قرارك")} <span className="ms-1 font-normal text-muted tnum">{num(need.length, lang)}</span></h2>
           <ul className="border-t border-line">
-            {need.slice(0, 12).map((g, i) => <Need key={g.key} {...{ g, plan, ins, act, withBus, setWithBus, i: intro ? i : -1 }} sug={sug[g.live.find((r) => !r.driver_id || !r.vehicle_id)?.id ?? ""] ?? Object.values(sug).find((s) => s.ids?.some((id) => g.live.some((r) => r.id === id)))} />)}
+            {need.slice(0, 6).map((g, i) => <Need key={g.key} {...{ g, plan, ins, act, withBus, setWithBus, i: intro ? i : -1 }} sug={sug[g.live.find((r) => !r.driver_id || !r.vehicle_id)?.id ?? ""] ?? Object.values(sug).find((s) => s.ids?.some((id) => g.live.some((r) => r.id === id)))} />)}
           </ul>
-          {need.length > 12 && <button className="link mt-2 text-[13px]" onClick={() => setFilter("need")}>{tx(`See all ${need.length}`, `اعرض الكل (${num(need.length, lang)})`)}</button>}
+          {need.length > 6 && <button className="link mt-3.5 text-[13.5px]" onClick={() => setFilter("need")}>{tx(`See all ${need.length}`, `اعرض الكل (${num(need.length, lang)})`)}</button>}
         </section>
       )}
 
-      <div className="tr-bar">
-        <Segmented value={view} onChange={setView} options={[{ value: "list", label: tx("List", "قائمة") }, { value: "board", label: tx("Fast board", "لوحة سريعة") }]} label={tx("View", "العرض")} />
-        {view === "list" && <>
-          <span id="plan-q" className="min-w-[180px] flex-1 sm:max-w-[290px]"><SearchBox value={q} onChange={setQ} placeholder={tx("Line, driver, bus or client", "خط أو سائق أو حافلة أو عميل")} /></span>
-          <FilterSelect value={client} onChange={(v) => setClient(v ?? "")} all={tx("All clients", "كل العملاء")} options={refs.clients.map((c) => ({ id: c.id, label: c.name }))} />
-          <Segmented<Filter> value={filter} onChange={setFilter} options={[{ value: "all", label: tx("All", "الكل") }, ...(need.length ? [{ value: "need" as const, label: <>{tx("Need you", "تحتاجك")} <span className="tnum text-warn">{num(need.length, lang)}</span></> }] : []), ...(n.changed ? [{ value: "changed" as const, label: <>{tx("Changed", "المتغيّر")} <span className="tnum text-faint">{num(n.changed, lang)}</span></> }] : []), ...(published && n.waiting ? [{ value: "waiting" as const, label: <>{tx("Not confirmed", "لم يؤكد")} <span className="tnum text-faint">{num(n.waiting, lang)}</span></> }] : [])]} />
-        </>}
-        <span className="flex-1" />
-        {edit && <ScopePick {...{ scope, setScope, until, setUntil, day }} />}
-      </div>
-
-      {view === "board" && !plan.loading ? <PlanBoard {...{ groups, refs, rows: plan.rows, day, ins, act, withBus, setWithBus }} onClear={clearAll} /> : (
+      {!plan.loading && !groups.length ? null : view === "board" && !plan.loading ? <PlanBoard {...{ groups, refs, rows: plan.rows, day, ins, act, withBus, setWithBus }} onClear={clearAll} /> : (
         <div className="tbl-wrap">
           <table className="tbl tr-plan">
             <thead><tr>
@@ -258,7 +261,9 @@ export default function PlanPage() {
           </table>
         </div>
       )}
-      {!plan.loading && !groups.length && !plan.error && <Empty title={past ? tx("There was no plan on this day", "لم تكن هناك خطة في هذا اليوم") : tx("No lines run on this day", "لا توجد خطوط تعمل في هذا اليوم")} action={!past && <button className="btn btn-primary" onClick={() => router.push("/transport/lines")}>{tx("Lines and clients", "الخطوط والعملاء")}</button>}>{past ? null : tx("It may be a day off for every line, or no line was added yet.", "قد يكون يوم عطلة لكل الخطوط، أو لم يُضف أي خط بعد.")}</Empty>}
+      {!plan.loading && !groups.length && !plan.error && (past ? <Empty className="tr-none" title={tx("There was no plan on this day", "لم تكن هناك خطة في هذا اليوم")} />
+        : !refs.lines.length ? <Empty className="tr-none" title={tx("The plan needs lines first", "الخطة تحتاج إلى خطوط أولًا")} action={edit && <button className="btn btn-primary" onClick={() => router.push("/transport/lines?new=1")}>{tx("Add the first line", "أضف أول خط")}</button>}>{tx("Each line has its days, times and stops. The plan of every day is made from them, then you choose the drivers and publish.", "لكل خط أيامه ومواعيده ومحطاته، ومنها تتكون خطة كل يوم، ثم تختار السائقين وتنشرها.")}</Empty>
+        : <Empty className="tr-none" title={tx("No lines run on this day", "لا توجد خطوط تعمل في هذا اليوم")} action={<button className="btn btn-line" onClick={() => router.push("/transport/lines")}>{tx("See the lines and their days", "راجع الخطوط وأيامها")}</button>}>{tx("It is a day off for every line.", "هذا اليوم عطلة لكل الخطوط.")}</Empty>)}
       {!plan.loading && groups.length > 0 && !shown.length && view === "list" && <p className="py-10 text-muted">{tx("No line matches.", "لا يوجد خط مطابق.")} <button className="link" onClick={() => { setQ(""); setClient(""); setFilter("all"); }}>{tx("Show all", "اعرض الكل")}</button></p>}
 
       {sel.size > 0 && edit && <Bulk {...{ plan, ins, act, withBus, setWithBus, published }} gs={groups.filter((g) => sel.has(g.key))} onClear={() => setSel(new Set())} clearLines={clearAll} onFill={() => setOpen("fill")} onPublish={(ids) => setOpen({ pub: ids })} opts={o} />}
@@ -270,6 +275,7 @@ export default function PlanPage() {
       {open === "paste" && <PasteDialog plan={plan} onClose={() => setOpen(null)} />}
       {open === "fill" && <FillDialog plan={plan} ids={sel.size ? groups.filter((g) => sel.has(g.key)).flatMap((g) => g.live.map((r) => r.id)) : undefined} onClose={() => setOpen(null)} />}
       {open === "history" && <HistoryDrawer day={day} plan={plan} onClose={() => setOpen(null)} />}
+      {open === "scope" && <ScopeDialog {...{ scope, setScope, until, setUntil, day }} onClose={() => setOpen(null)} />}
       {open === "help" && <Help onClose={() => setOpen(null)} />}
       {open === "start" && <StartDialog plan={plan} onClose={() => setOpen(null)} onDone={() => { setIntro(true); toast.success(tx("The plan starts from that day", "تبدأ الخطة من ذلك اليوم")); }} />}
       {open && typeof open === "object" && "note" in open && <NoteDialog g={open.note} plan={plan} onClose={() => setOpen(null)} />}
@@ -294,7 +300,7 @@ function Need({ g, plan, ins, act, withBus, setWithBus, sug, i }: { g: Group; pl
   const kind = first.i.code.startsWith("bus") || first.i.code === "no_bus" ? "bus" : "driver";
   const all = { refs, rows: plan.rows, day: plan.day, ins, act, withBus, setWithBus };
   return (
-    <li className={cx("grid items-center gap-x-5 gap-y-1.5 border-b border-line py-2.5 sm:grid-cols-[72px_minmax(0,1fr)_minmax(0,1.25fr)_auto]", i >= 0 && "tr-in")} style={i >= 0 ? { animationDelay: `${i * 40}ms` } : undefined}>
+    <li className={cx("grid items-center gap-x-5 gap-y-1.5 border-b border-line py-3.5 sm:grid-cols-[72px_minmax(0,1fr)_minmax(0,1.25fr)_minmax(214px,auto)]", i >= 0 && "tr-in")} style={i >= 0 ? { animationDelay: `${i * 40}ms` } : undefined}>
       <span className="text-[13.5px] font-medium tnum text-fg">{clock(first.r.depart_min, lang)}</span>
       <LineName name={g.name} client={g.client} />
       <span className="min-w-0 text-[13.5px]">
@@ -304,9 +310,9 @@ function Need({ g, plan, ins, act, withBus, setWithBus, sug, i }: { g: Group; pl
           : g.open.length > 1 ? <span className="block truncate text-muted">{issueText(g.open[1].i, refs, plan.byId, tx, lang)}</span> : null}
       </span>
       <span className="flex flex-wrap items-center gap-2 sm:justify-end">
-        {best && <button type="button" className="btn btn-primary btn-sm" onClick={() => act.save(hole.map((r) => ({ id: r.id, set: { driver_id: best.driver_id, ...(best.vehicle_id && best.vehicle_id !== r.vehicle_id ? { vehicle_id: best.vehicle_id } : {}) } })), tx("Assigned", "تم التعيين"))}>{tx("Assign", "عيّنه")}</button>}
-        {bus && <button type="button" className="btn btn-primary btn-sm" onClick={() => act.save(noBus.map((r) => ({ id: r.id, set: { vehicle_id: bus.vehicle_id } })), tx("Assigned", "تم التعيين"))}>{tx("Use this bus", "استخدم هذه الحافلة")}</button>}
-        <SlotButton {...all} kind={kind} all={g.live} start={kind === "driver" && hole.length ? hole : g.live} id={`need-${kind}`} className="btn btn-line btn-sm">{kind === "driver" ? tx("Choose a driver", "اختر سائقًا") : tx("Choose a bus", "اختر حافلة")}</SlotButton>
+        {best && <button type="button" className="btn btn-line btn-sm" onClick={() => act.save(hole.map((r) => ({ id: r.id, set: { driver_id: best.driver_id, ...(best.vehicle_id && best.vehicle_id !== r.vehicle_id ? { vehicle_id: best.vehicle_id } : {}) } })), tx("Assigned", "تم التعيين"))}>{tx("Assign", "عيّنه")}</button>}
+        {bus && <button type="button" className="btn btn-line btn-sm" onClick={() => act.save(noBus.map((r) => ({ id: r.id, set: { vehicle_id: bus.vehicle_id } })), tx("Assigned", "تم التعيين"))}>{tx("Use this bus", "استخدم هذه الحافلة")}</button>}
+        <SlotButton {...all} kind={kind} all={g.live} start={kind === "driver" && hole.length ? hole : g.live} id={`need-${kind}`} className="btn btn-quiet btn-sm">{kind === "driver" ? tx("Choose a driver", "اختر سائقًا") : tx("Choose a bus", "اختر حافلة")}</SlotButton>
         {!g.empty && !g.stop && <button type="button" className="btn btn-quiet btn-sm" onClick={() => act.accept(g)}>{tx("Accept", "اقبله")}</button>}
       </span>
     </li>
@@ -314,22 +320,20 @@ function Need({ g, plan, ins, act, withBus, setWithBus, sug, i }: { g: Group; pl
 }
 
 /* ----------------------------------------------- how long a change lasts --- */
-function ScopePick({ scope, setScope, until, setUntil, day }: { scope: Scope; setScope: (s: Scope) => void; until: string; setUntil: (d: string) => void; day: string }) {
-  const { tx, lang } = useT();
-  const label = { on: tx("from this day on", "من هذا اليوم فصاعدًا"), day: tx("this day only", "هذا اليوم فقط"), until: tx(`until ${dayName(until, "en", { day: "numeric", month: "short" })}`, `حتى ${dayName(until, lang, { day: "numeric", month: "long" })}`) }[scope];
+const scopeText = (scope: Scope, until: string, tx: (e: string, a: string) => string, lang: string) => ({ on: tx("from this day on", "من هذا اليوم فصاعدًا"), day: tx("this day only", "هذا اليوم فقط"), until: tx(`until ${dayName(until, "en", { day: "numeric", month: "short" })}`, `حتى ${dayName(until, lang, { day: "numeric", month: "long" })}`) })[scope];
+function ScopeDialog({ scope, setScope, until, setUntil, day, onClose }: { scope: Scope; setScope: (s: Scope) => void; until: string; setUntil: (d: string) => void; day: string; onClose: () => void }) {
+  const { tx } = useT();
   const row = (s: Scope, a: string, b: string) => (
-    <button type="button" className="pop-item !items-start !py-2" onClick={() => setScope(s)}><span className={cx("mt-1.5 dot", scope === s ? "dot-good" : "dot-hollow")} /><span><span className="block text-fg">{a}</span><span className="block text-[12.5px] text-muted">{b}</span></span></button>
+    <label className="flex cursor-pointer items-start gap-2.5 border-t border-line py-3"><input type="radio" name="scope" className="mt-1" checked={scope === s} onChange={() => setScope(s)} /><span><span className="block font-medium text-fg">{a}</span><span className="block text-[13px] text-muted">{b}</span></span></label>
   );
   return (
-    <Popover width={310} className="py-1.5" trigger={({ toggle, ref }) => <button ref={ref} type="button" onClick={toggle} className="tr-cell px-2 text-[13px] text-muted">{tx("My changes last", "تعديلاتي تسري")} <span className={scope === "on" ? "text-body" : "font-medium text-info"}>{label}</span><Ic n="chevron" size={13} /></button>}>
-      {() => <>
-        {row("on", tx("From this day on", "من هذا اليوم فصاعدًا"), tx("Tomorrow's change is the next day's starting point.", "تعديل الغد هو نقطة بداية اليوم الذي يليه."))}
-        {row("day", tx("This day only", "هذا اليوم فقط"), tx("The next day goes back to what it was.", "يعود اليوم التالي إلى ما كان عليه."))}
-        {row("until", tx("Until a date", "حتى تاريخ محدد"), tx("Then it goes back by itself.", "ثم يعود تلقائيًا."))}
-        {scope === "until" && <div className="px-3 pb-2 ps-9"><input type="date" min={day} value={until} onChange={(e) => e.target.value && setUntil(e.target.value)} className="field field-sm" /></div>}
-        <p className="border-t border-line px-3 pt-2 text-[12.5px] text-muted">{tx("Covering someone on leave always ends with the leave.", "تغطية من هو في إجازة تنتهي دائمًا بانتهاء إجازته.")}</p>
-      </>}
-    </Popover>
+    <Dialog open onClose={onClose} size="sm" title={tx("How long my changes last", "مدة سريان تعديلاتي")} footer={<div className="flex justify-end"><button className="btn btn-primary" onClick={onClose}>{tx("Done", "تم")}</button></div>}>
+      {row("on", tx("From this day on", "من هذا اليوم فصاعدًا"), tx("Tomorrow's change is the next day's starting point.", "تعديل الغد هو نقطة بداية اليوم الذي يليه."))}
+      {row("day", tx("This day only", "هذا اليوم فقط"), tx("The next day goes back to what it was.", "يعود اليوم التالي إلى ما كان عليه."))}
+      {row("until", tx("Until a date", "حتى تاريخ محدد"), tx("Then it goes back by itself.", "ثم يعود تلقائيًا."))}
+      {scope === "until" && <div className="pb-3 ps-7"><input type="date" min={day} value={until} onChange={(e) => e.target.value && setUntil(e.target.value)} className="field field-sm" /></div>}
+      <p className="border-t border-line pt-3 text-[13px] text-muted">{tx("Covering someone on leave always ends with the leave.", "تغطية من هو في إجازة تنتهي دائمًا بانتهاء إجازته.")}</p>
+    </Dialog>
   );
 }
 
@@ -365,7 +369,7 @@ function Bulk({ gs, plan, ins, act, withBus, setWithBus, onClear, clearLines, on
         "line",
         { label: tx(`Cancel for this day (${gs.length})`, `إلغاء لهذا اليوم (${num(gs.length, lang)})`), icon: "close", danger: true, onClick: () => { act.cancel(live); onClear(); } },
       ]} />
-      <span className="hidden text-[12.5px] text-muted lg:inline">{driversN(drivers.size, lang)}</span>
+      <span className="hidden text-[13px] text-muted lg:inline">{driversN(drivers.size, lang)}</span>
       <button className="btn btn-icon btn-sm" onClick={onClear} aria-label={tx("Clear the selection", "إلغاء التحديد")}><Ic n="close" size={16} /></button>
     </div>
   );
@@ -416,7 +420,7 @@ function StartDialog({ plan, onClose, onDone }: { plan: Plan; onClose: () => voi
     <Dialog open onClose={onClose} title={tx("Start this plan from", "ابدأ هذه الخطة من")}>
       <p className="mb-3 text-[13px] text-muted">{tx("Lines you already changed by hand stay as you left them.", "الخطوط التي غيّرتها بيدك تبقى كما تركتها.")}</p>
       <ul className="max-h-[50vh] overflow-y-auto">
-        {same.slice(0, 40).map((d) => <li key={d.plan_date}><button className={cx("pop-item justify-between rounded-[6px]", plan.meta?.source_date === d.plan_date && "is-active")} disabled={!!busy} onClick={() => go(d.plan_date)}><span>{dayName(d.plan_date, lang)}</span>{busy === d.plan_date ? <span className="text-muted">{tx("Preparing…", "جارٍ التجهيز…")}</span> : plan.meta?.source_date === d.plan_date ? <Chip tone="good">{tx("Current", "الحالية")}</Chip> : dow(d.plan_date) === dow(plan.day) ? <span className="text-[12.5px] text-muted">{tx("Same weekday", "اليوم نفسه من الأسبوع")}</span> : null}</button></li>)}
+        {same.slice(0, 40).map((d) => <li key={d.plan_date}><button className={cx("pop-item justify-between rounded-[6px]", plan.meta?.source_date === d.plan_date && "is-active")} disabled={!!busy} onClick={() => go(d.plan_date)}><span>{dayName(d.plan_date, lang)}</span>{busy === d.plan_date ? <span className="text-muted">{tx("Preparing…", "جارٍ التجهيز…")}</span> : plan.meta?.source_date === d.plan_date ? <Chip tone="good">{tx("Current", "الحالية")}</Chip> : dow(d.plan_date) === dow(plan.day) ? <span className="text-[13px] text-muted">{tx("Same weekday", "اليوم نفسه من الأسبوع")}</span> : null}</button></li>)}
         {data && !same.length && <li className="py-4 text-muted">{tx("No published day before this one.", "لا يوجد يوم منشور قبل هذا اليوم.")}</li>}
       </ul>
     </Dialog>
@@ -428,7 +432,7 @@ function Help({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [["↑ ↓", tx("Move between lines", "التنقل بين الخطوط")], ["Enter", tx("Choose the driver", "اختيار السائق")], ["B", tx("Choose the bus", "اختيار الحافلة")], ["Space", tx("Select the line (Shift for a range)", "تحديد الخط (Shift لمجموعة متتالية)")], ["X", tx("Cancel or run it again", "إلغاء الخط أو إعادته")], ["L", tx("Lock or unlock", "تثبيت أو إلغاء التثبيت")], ["N", tx("Note for the driver", "ملاحظة للسائق")], ["/", tx("Search in the plan", "البحث في الخطة")], ["Ctrl K", tx("Jump to any driver, bus or line", "الانتقال إلى أي سائق أو حافلة أو خط")], ["Ctrl Z", tx("Undo", "تراجع")], ["Ctrl Y", tx("Redo", "إعادة")], ["Esc", tx("Clear the selection", "إلغاء التحديد")]];
   return (
     <Dialog open onClose={onClose} size="sm" title={tx("Keyboard shortcuts", "اختصارات لوحة المفاتيح")}>
-      <dl className="divide-y divide-line">{rows.map(([k, v]) => <div key={k} className="flex items-center justify-between gap-4 py-2 text-[13.5px]"><dt>{v}</dt><dd dir="ltr"><kbd className="rounded-[5px] border border-line-strong px-1.5 py-0.5 font-sans text-[12px] text-muted">{k}</kbd></dd></div>)}</dl>
+      <dl className="divide-y divide-line">{rows.map(([k, v]) => <div key={k} className="flex items-center justify-between gap-4 py-2 text-[13.5px]"><dt>{v}</dt><dd dir="ltr"><kbd className="rounded-[5px] border border-line-strong px-1.5 py-0.5 font-sans text-[13px] text-muted">{k}</kbd></dd></div>)}</dl>
       <p className="mt-3 text-[13px] text-muted">{tx("With the mouse, drag a driver or a bus from one line to another to swap them.", "بالفأرة، اسحب سائقًا أو حافلة من خط إلى آخر للتبديل بينهما.")}</p>
     </Dialog>
   );

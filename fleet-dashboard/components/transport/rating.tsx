@@ -19,22 +19,11 @@ export type Board = { drivers: Rated[]; min_trips: number; weights: Record<strin
 export const PART: Record<string, [string, string]> = { start: ["Leaves on time", "التحرك في الموعد"], arrive: ["Arrives on time", "الوصول في الموعد"], attend: ["Comes when expected", "الحضور والالتزام"], confirm: ["Answers the plan", "تأكيد التكليف"], safe: ["Keeps to the speed limit", "الالتزام بحد السرعة"] };
 const WHY: Record<string, [string, string]> = { late_start: ["Left late", "تحرك متأخرًا"], late: ["Arrived late", "وصل متأخرًا"], missed: ["Did not run", "لم تتم"], no_show: ["Did not come", "لم يحضر"], speeding: ["Speeding", "تجاوز السرعة"], gap: ["Turned tracking off", "أوقف التتبع"] };
 
-export function StarMark({ v, size = 13 }: { v: number | null | undefined; size?: number }) {
-  if (v == null) return null;
-  return (
-    <span className="inline-flex gap-px" dir="ltr" role="img" aria-label={`${v} / 5`}>
-      {[1, 2, 3, 4, 5].map((i) => {
-        const f = Math.max(0, Math.min(1, v - i + 1));
-        return <svg key={i} width={size} height={size} viewBox="0 0 20 20" aria-hidden><defs><linearGradient id={`st${i}${f}`}><stop offset={f} stopColor="rgb(var(--star, 224 160 40))" /><stop offset={f} stopColor="rgb(var(--line-strong))" /></linearGradient></defs><path fill={`url(#st${i}${f})`} d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.7L10 14.8l-5.1 2.7 1-5.7-4.1-4 5.7-.8z" /></svg>;
-      })}
-    </span>
-  );
-}
-
-export function Score({ x }: { x?: { score?: number | null; stars?: number | null } | null }) {
+/** One mark, out of 100. Amber only when it is low enough to act on. */
+export function Score({ x }: { x?: { score?: number | null } | null }) {
   const { tx, lang } = useT();
-  if (!x || x.score == null) return <span className="text-[12.5px] text-faint">{tx("Not enough data", "بيانات غير كافية")}</span>;
-  return <span className="inline-flex items-center gap-2"><span className="w-[24px] font-medium tnum text-fg">{num(Math.round(x.score), lang)}</span><StarMark v={x.stars} /></span>;
+  if (!x || x.score == null) return <span className="text-faint" title={tx("Not enough data", "بيانات غير كافية")}>–</span>;
+  return <span className={cx("font-medium tnum", x.score < 60 ? "text-warn" : "text-fg")} title={tx("Out of 100", "من ١٠٠")}>{num(Math.round(x.score), lang)}</span>;
 }
 
 export function RatingBlock({ x, min, weights }: { x?: Rated | null; min: number; weights: Record<string, number> }) {
@@ -52,20 +41,20 @@ export function RatingBlock({ x, min, weights }: { x?: Rated | null; min: number
   return (
     <div>
       <div className="flex items-end justify-between gap-4 py-2">
-        <div><p className="flex items-baseline gap-2.5"><span className="text-[30px] font-semibold leading-none tnum text-fg">{num(Math.round(x.score), lang)}</span><StarMark v={x.stars} size={16} /></p><p className="mt-1.5 text-[13px] text-muted">{x.rank && x.rank_of ? tx(`${num(x.rank, "en")} of ${num(x.rank_of, "en")} drivers`, `المركز ${num(x.rank, lang)} من ${num(x.rank_of, lang)} سائقًا`) : ""}{sep}{tx(`from ${tripsN(x.detail.n, "en")}`, `من ${after(tripsN(x.detail.n, lang))}`)}</p></div>
-        {x.weeks.filter((w) => w.score != null).length > 1 && <span className="text-end"><Spark values={x.weeks.map((w) => w.score)} width={110} height={30} /><span className="block text-[12px] text-faint">{tx("Last weeks", "الأسابيع الأخيرة")}</span></span>}
+        <div><p className="flex items-baseline gap-2.5"><span className="text-[30px] font-semibold leading-none tnum text-fg">{num(Math.round(x.score), lang)}</span><span className="text-[14px] text-muted">{tx("of 100", "من ١٠٠")}</span></p><p className="mt-1.5 text-[13px] text-muted">{x.rank && x.rank_of ? tx(`${num(x.rank, "en")} of ${num(x.rank_of, "en")} drivers`, `المركز ${num(x.rank, lang)} من ${num(x.rank_of, lang)} سائقًا`) : ""}{sep}{tx(`from ${tripsN(x.detail.n, "en")}`, `من ${after(tripsN(x.detail.n, lang))}`)}</p></div>
+        {x.weeks.filter((w) => w.score != null).length > 1 && <span className="text-end"><Spark values={x.weeks.map((w) => w.score)} width={110} height={30} /><span className="block text-[13px] text-faint">{tx("Last weeks", "الأسابيع الأخيرة")}</span></span>}
       </div>
       <ul className="mt-1">
         {Object.keys(PART).map((k) => { const v = x.detail.parts[k] ?? 0; return (
           <li key={k} className="grid grid-cols-[minmax(0,1fr)_92px_30px] items-center gap-x-3 border-t border-line py-2 text-[13.5px]" title={tx(`Weighs ${Math.round((weights[k] ?? 0) * 100)}%`, `وزنه ${num(Math.round((weights[k] ?? 0) * 100), lang)}٪`)}>
-            <span className="min-w-0"><span className="block text-fg">{tx(...PART[k])}</span><span className="block truncate text-[12.5px] text-muted">{facts[k]}</span></span>
+            <span className="min-w-0"><span className="block text-fg">{tx(...PART[k])}</span><span className="block truncate text-[13px] text-muted">{facts[k]}</span></span>
             <span className="h-[6px] overflow-hidden rounded-full bg-hover"><span className={cx("block h-full rounded-full", v < 60 ? "bg-bad-solid" : v < 80 ? "bg-warn-solid" : "bg-accent-solid")} style={{ width: `${v}%` }} /></span>
             <span className="text-end tnum text-fg">{num(v, lang)}</span>
           </li>); })}
       </ul>
       {c.helped > 0 && <p className="border-t border-line py-2 text-[13.5px] text-accent">{tx(`Covered ${tripsN(c.helped, "en")} for others`, `غطى ${tripsN(c.helped, lang)} بدلًا من غيره`)}</p>}
-      {c.unseen > 0 && <p className="border-t border-line py-2 text-[12.5px] text-muted">{tx(`${tripsN(c.unseen, "en")} had no tracking for a reason that is not theirs, so they do not count.`, `${tripsN(c.unseen, lang)} بلا تتبع لسبب لا يخصه، فلم تُحسب عليه.`)}</p>}
-      {x.detail.trips.length > 0 && <div className="border-t border-line pt-2"><p className="text-[12.5px] text-muted">{tx("The trips that weighed most", "الرحلات الأكثر تأثيرًا")}</p><ul className="mt-0.5">{x.detail.trips.map((q) => <li key={q.id}><Link href={`/transport/trips/${q.id}`} className="flex items-center justify-between gap-3 py-1 text-[13px] text-body hover:text-accent"><span>{q.day ? dayName(q.day, lang) : tx("Open the trip", "افتح الرحلة")}</span><span className="text-muted">{tx(...(WHY[q.why] ?? WHY.late))}</span></Link></li>)}</ul></div>}
+      {c.unseen > 0 && <p className="border-t border-line py-2 text-[13px] text-muted">{tx(`${tripsN(c.unseen, "en")} had no tracking for a reason that is not theirs, so they do not count.`, `${tripsN(c.unseen, lang)} بلا تتبع لسبب لا يخصه، فلم تُحسب عليه.`)}</p>}
+      {x.detail.trips.length > 0 && <div className="border-t border-line pt-2"><p className="text-[13px] text-muted">{tx("The trips that weighed most", "الرحلات الأكثر تأثيرًا")}</p><ul className="mt-0.5">{x.detail.trips.map((q) => <li key={q.id}><Link href={`/transport/trips/${q.id}`} className="flex items-center justify-between gap-3 py-1 text-[13px] text-body hover:text-accent"><span>{q.day ? dayName(q.day, lang) : tx("Open the trip", "افتح الرحلة")}</span><span className="text-muted">{tx(...(WHY[q.why] ?? WHY.late))}</span></Link></li>)}</ul></div>}
     </div>
   );
 }

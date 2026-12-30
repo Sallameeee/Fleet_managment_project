@@ -5,7 +5,7 @@
 // list or ask for a filled-in proposal. Each one shows what it would do first.
 
 import { useEffect, useMemo, useState } from "react";
-import { Avatar, Bus as Plate, Chip, Dialog, Drawer, Empty, Field, Ic, Segmented, Sk, cx, num, telHref } from "@/components/ui";
+import { Bus as Plate, Chip, Dialog, Drawer, Empty, Field, Ic, Segmented, Sk, cx, num, telHref } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { fmtDateTime, fmtTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
@@ -15,7 +15,7 @@ import { useGet, useTransport, type Plan } from "./store";
 import { LineName, Told, dirWord, driversN, linesN, whyText } from "./words";
 
 const Foot = ({ note, children }: { note?: React.ReactNode; children: React.ReactNode }) => (
-  <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[12.5px] text-muted">{note}</p><div className="flex gap-2">{children}</div></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[13px] text-muted">{note}</p><div className="flex gap-2">{children}</div></div>
 );
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 
@@ -49,7 +49,7 @@ export function CopyDialog({ plan, onClose, start }: { plan: Plan; onClose: () =
   const items = (res?.changes ?? []).map((c) => { const r = plan.byId.get(c.id!)!; return { r: { ...r, ...c.set } as Row, was: r as Partial<Row> }; }).filter((x) => x.r.id);
   const option = (id: string, label: React.ReactNode, sub: React.ReactNode, tpl: boolean, text: string, extra?: React.ReactNode) => (
     <div key={id} className={cx("group flex items-center rounded-[6px]", pick?.id === id ? "bg-hover" : "hover:bg-hover")}>
-      <button type="button" className="min-w-0 flex-1 px-3 py-2 text-start" onClick={() => setPick({ id, label: text, tpl })}><span className="block truncate text-fg">{label}</span><span className="block truncate text-[12.5px] text-muted">{sub}</span></button>{extra}
+      <button type="button" className="min-w-0 flex-1 px-3 py-2 text-start" onClick={() => setPick({ id, label: text, tpl })}><span className="block truncate text-fg">{label}</span><span className="block truncate text-[13px] text-muted">{sub}</span></button>{extra}
     </div>
   );
   return (
@@ -184,7 +184,7 @@ export function HistoryDrawer({ day, rowIds, title, onClose, plan }: { day: stri
                 {cs[0].source === "publish" ? <p className="text-[13px] text-muted">{driversN(new Set(cs.map((c) => plan.byId.get(c.plan_id)?.driver_id)).size, lang)}</p> : (
                   <ul className="mt-1 space-y-0.5 text-[13px]">{shown.slice(0, 5).map((x) => <li key={x.c.id} className="truncate"><span className="text-body">{x.name}</span><span className="text-muted">{sep(lang)}{x.text}</span></li>)}{shown.length > 5 && <li className="text-muted">{tx(`and ${shown.length - 5} more`, `و${num(shown.length - 5, lang)} غيرها`)}</li>}</ul>
                 )}
-                {me.can_edit && !undone && !["publish", "prepare"].includes(cs[0].source) && <button className="link mt-1 text-[12.5px]" onClick={async () => { try { await act(`/plan/${day}/revert`, { batch: id }); await plan.reload(); void reload(); } catch { void reload(); } }}>{tx("Undo this", "تراجع عن هذا")}</button>}
+                {me.can_edit && !undone && !["publish", "prepare"].includes(cs[0].source) && <button className="link mt-1 text-[13px]" onClick={async () => { try { await act(`/plan/${day}/revert`, { batch: id }); await plan.reload(); void reload(); } catch { void reload(); } }}>{tx("Undo this", "تراجع عن هذا")}</button>}
               </li>
             );
           })}
@@ -250,7 +250,7 @@ export function PasteDialog({ plan, onClose }: { plan: Plan; onClose: () => void
               <td className="min-w-[210px]">{sel(it, "line", refs.lines)}</td><td className="min-w-[190px]">{sel(it, "driver", refs.drivers)}</td>
               <td>{it.bus ? it.bus.id ? <Plate n={refs.bus.get(it.bus.id)?.no} /> : <span className="text-bad">{tx(`“${it.bus.text}”?`, `«${it.bus.text}»؟`)}</span> : <span className="text-faint">–</span>}</td>
               <td className="whitespace-nowrap tnum">{it.time !== null ? clock(it.time, lang) : "–"}{it.direction ? <span className="text-muted"> {dirWord(it.direction, tx)}</span> : null}</td>
-              <td className="text-end"><button className="link-quiet text-[12.5px]" onClick={() => setItems((xs) => xs!.map((x) => (x === it ? { ...x, skip: !x.skip } : x)))}>{it.skip ? tx("Use it", "استخدمه") : tx("Skip", "تجاهل")}</button></td>
+              <td className="text-end"><button className="link-quiet text-[13px]" onClick={() => setItems((xs) => xs!.map((x) => (x === it ? { ...x, skip: !x.skip } : x)))}>{it.skip ? tx("Use it", "استخدمه") : tx("Skip", "تجاهل")}</button></td>
             </tr>))}</tbody></table></div>
       )}
     </Dialog>
@@ -277,7 +277,7 @@ export function FillDialog({ plan, ids, onClose }: { plan: Plan; ids?: string[];
             <li key={p.ids[0]} className="flex items-center gap-3 py-2.5">
               <input type="checkbox" checked={on} onChange={() => setOut((s) => { const n = new Set(s); for (const i of p.ids) if (on) n.add(i); else n.delete(i); return n; })} />
               <LineName className="w-[42%]" name={refs.line.get(p.line_id)?.name} client={clock(plan.byId.get(p.ids[0])?.depart_min, lang)} />
-              <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{refs.driver.get(p.driver_id)?.name}</bdi><Plate n={refs.bus.get(p.vehicle_id ?? "")?.no} /></span><span className="block truncate text-[12.5px] text-muted">{p.why.map((w) => whyText(w, tx, lang)).filter(Boolean).slice(0, 2).join(sep(lang))}</span></span>
+              <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{refs.driver.get(p.driver_id)?.name}</bdi><Plate n={refs.bus.get(p.vehicle_id ?? "")?.no} /></span><span className="block truncate text-[13px] text-muted">{p.why.map((w) => whyText(w, tx, lang)).filter(Boolean).slice(0, 2).join(sep(lang))}</span></span>
             </li>);
         })}</ul>
       )}
@@ -296,26 +296,27 @@ export function Unconfirmed({ plan, onMessage }: { plan: Plan; onMessage: (did: 
   const list = [...by].sort((a, b) => a[1][0].depart_min - b[1][0].depart_min);
   const all = new Set(plan.rows.filter((r) => r.status === "planned" && r.driver_id && r.pub).map((r) => r.driver_id)).size;
   if (!all) return null;
-  const pct = Math.round(((all - list.length) / all) * 100);
+  if (!list.length) return <p className="mb-8 flex items-center gap-2 text-[14px] text-muted"><Ic n="check" size={16} className="text-accent" />{tx("Every driver has confirmed.", "كل السائقين أكدوا.")}</p>;
   return (
-    <section className="mb-7">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="t-sec">{list.length ? tx(`${driversN(list.length, "en")} have not confirmed yet`, `${driversN(list.length, lang)} لم يؤكدوا بعد`) : tx("Every driver has confirmed", "كل السائقين أكدوا")}</h2>
-        {me.can_edit && list.length > 0 && <button className="btn btn-line btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await act(`/plan/${plan.day}/remind`, { driver_ids: list.map((x) => x[0]) }); toast.success(tx("Reminder sent in the app", "أُرسل التذكير في التطبيق")); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}><Ic n="bell" size={14} />{tx("Remind them all", "ذكّرهم جميعًا")}</button>}
+    <details className="tr-more mb-8">
+      <summary>
+        <span className="t-sec">{tx(`${driversN(list.length, "en")} have not confirmed yet`, `${driversN(list.length, lang)} لم يؤكدوا بعد`)}</span>
+        <span className="text-[13.5px] text-muted">{tx(`${num(all - list.length, "en")} of ${num(all, "en")} confirmed`, `أكد ${num(all - list.length, lang)} من ${num(all, lang)}`)}</span>
+        <Ic n="chevron" size={16} className="chev" />
+      </summary>
+      <div className="in">
+        {me.can_edit && <button className="btn btn-line btn-sm mb-2" disabled={busy} onClick={async () => { setBusy(true); try { await act(`/plan/${plan.day}/remind`, { driver_ids: list.map((x) => x[0]) }); toast.success(tx("Reminder sent in the app", "أُرسل التذكير في التطبيق")); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}><Ic n="bell" size={14} />{tx("Remind them all", "ذكّرهم جميعًا")}</button>}
+        <ul className="grid gap-x-10 sm:grid-cols-2">{list.map(([did, rs]) => {
+          const d = refs.driver.get(did), seen = rs.some((r) => r.seen_at);
+          return (
+            <li key={did} className="flex items-center gap-2.5 border-b border-line py-2.5">
+              <span className="min-w-0 flex-1"><bdi className="block truncate text-fg">{d?.name}</bdi><span className="block truncate text-[13px] text-muted">{clock(rs[0].depart_min, lang)}{sep(lang)}{seen ? tx("they saw it", "شاهدها") : tx(`sent ${fmtTime(rs[0].sent_at, "en")}`, `أُرسلت ${fmtTime(rs[0].sent_at, lang)}`)}</span></span>
+              {telHref(d?.phone) && <a className="btn btn-icon btn-sm" href={telHref(d?.phone)!} aria-label={tx("Call", "اتصال")}><Ic n="phone" size={15} /></a>}
+              <button className="btn btn-icon btn-sm" onClick={() => onMessage(did)} aria-label={tx("Message", "رسالة")}><Ic n="mail" size={15} /></button>
+            </li>);
+        })}</ul>
       </div>
-      <div className="mb-3 h-[5px] overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-accent-solid transition-[width] duration-700" style={{ width: `${pct}%` }} /></div>
-      {list.length > 0 && <ul className="grid gap-x-8 sm:grid-cols-2 xl:grid-cols-3">{list.slice(0, 9).map(([did, rs]) => {
-        const d = refs.driver.get(did), seen = rs.some((r) => r.seen_at);
-        return (
-          <li key={did} className="flex items-center gap-2.5 border-b border-line py-2">
-            <Avatar name={d?.name} size={28} />
-            <span className="min-w-0 flex-1"><bdi className="block truncate text-fg">{d?.name}</bdi><span className="block truncate text-[12.5px] text-muted">{clock(rs[0].depart_min, lang)}{sep(lang)}{seen ? tx("they saw it", "شاهدها") : tx(`sent ${fmtTime(rs[0].sent_at, "en")}`, `أُرسلت ${fmtTime(rs[0].sent_at, lang)}`)}</span></span>
-            {telHref(d?.phone) && <a className="btn btn-icon btn-sm" href={telHref(d?.phone)!} aria-label={tx("Call", "اتصال")}><Ic n="phone" size={15} /></a>}
-            <button className="btn btn-icon btn-sm" onClick={() => onMessage(did)} aria-label={tx("Message", "رسالة")}><Ic n="mail" size={15} /></button>
-          </li>);
-      })}</ul>}
-      {list.length > 9 && <p className="mt-2 text-[13px] text-muted">{tx(`and ${list.length - 9} more, under “Not confirmed” below.`, `و${num(list.length - 9, lang)} غيرهم، تحت «لم يؤكد» أدناه.`)}</p>}
-    </section>
+    </details>
   );
 }
 export { Chip, dow, linesN };
