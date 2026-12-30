@@ -9,3 +9,4 @@ python-bidi      # right-to-left order in PDF reports
 openpyxl
 PyJWT
 tzdata          # IANA zone db so Africa/Cairo (DST) resolves on every host
+ortools>=9.15,<9.16  # the daily plan of the transport module (dispatch_engine)

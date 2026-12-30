@@ -1,0 +1,79 @@
+# dispatch_engine
+
+Prepares a full day for every driver of an employee-transport company: which trips he drives, in which order and when,
+what stays open and why, and how many outside vehicles the open trips need. Plain Python structures (or their JSON) in and
+out. No database, no web framework.
+
+```python
+from dispatch_engine import plan_day, replan, candidates, check_plan, windows_for_day, InputError
+
+day = {
+    "sites": [{"id": "s1", "name": "Office park", "lat": 30.05, "lng": 31.05}],
+    "zones": [{"id": "z1", "name": "Zone A", "lat": 30.10, "lng": 31.20}, {"id": "z2", "name": "Zone B", "lat": 29.95, "lng": 31.25, "far": True}],
+    "buses": [{"id": "b1", "name": "11"}, {"id": "b2", "name": "12"}],
+    "drivers": [
+        {"id": "d1", "name": "Driver 1", "bus": "b1", "home": {"lat": 30.09, "lng": 31.19}, "windows": windows_for_day((480, 540), 1200)},
+        {"id": "d2", "name": "Driver 2", "bus": "b2", "windows": windows_for_day(1140, 2040, place="s1")},      # 7 PM to 10 AM
+    ],
+    "trips": [
+        {"id": "t1", "site": "s1", "direction": "in", "zones": ["z1"], "shift_min": 540, "riders": 5},
+        {"id": "t2", "site": "s1", "direction": "out", "zones": ["z2"], "shift_min": 1380, "riders": 2},
+    ],
+}
+plan = plan_day(day)                                                        # DayPlan; plan.to_json() to store it
+who = candidates(day, plan, "t1")                                           # the best three, and why the others cannot
+new = replan(day, plan, {"kind": "driver_absent", "driver": "d1"}, now_min=360)
+new.moves, new.drivers                                                      # only what differs; keep new.day and new.plan for the next change
+```
+
+## Time
+
+Every time is in minutes from 00:00 of the plan day, so 2 AM after it is 1560. `shift_min` is when the shift starts (`in`)
+or ends (`out`); when the vehicle may start follows from the settings, or give `earliest_start` and `latest_start` yourself.
+
+**A driver's hours are shift hours, not clock hours.** "From 8 to 8" means that his first trip is the arrival of the 8 o'clock
+shift (he sets off long before 8) and his last one the departure of the 8 PM shift, or an arrival of the 9 PM shift
+(`arrival_after_end_min`). "8 or 9" is a pair: the wider choice is allowed, the narrower preferred. `end_exact` closes the
+extra hour at the end.
+
+A night driver has two duties in one plan day: the end of last night's and the start of tonight's. `windows_for_day` makes both.
+The first carries `running`: where he will be, from when, and how long he has worked. `plan.handoff` holds exactly this for the
+next day's input.
+
+## Input
+
+| part | fields |
+|---|---|
+| `sites` | id, name, lat, lng |
+| `zones` | id, name, lat, lng, `far` (counts as two trips), `reserved` (its trips are left out and listed) |
+| `buses` | id, name, `seats`, `out` = [[from, to], …], null = no limit on that side |
+| `drivers` | id, name, `bus`, `car_only`, `home`, `absent`, `away` = [[from, to], …], `windows`, `last_duty_end` |
+| `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name |
+| `locks` | trip, driver (null = given to someone outside), start_min |
+| `yesterday` | site, direction, zones, shift_min, driver |
+| `history` | driver, points, days |
+| `travel` | from, to, minutes, km, by_time = [[from, to, minutes], …]; places are site ids, zone ids and `home:<driver id>` |
+| `settings` | see `Settings` and `Weights` in `model.py` |
+
+Wrong input raises `InputError` with `.errors`, one `{"where", "message"}` per mistake. Without a `travel` row the drive is estimated
+from the straight line; a table can cover only some pairs.
+
+## Output
+
+`DayPlan` in `result.py`. `status` is
+
+- `ok`: the independent checker found nothing
+- `locks_break_rules`: a person locked trips that cannot be done as they are; they are kept, and `check.problems` says what is wrong
+- `failed_check`: do not use the plan
+
+Every sentence is a pair of `ar` and `en`. An open trip may carry a `suggestion`: the driver who could take it if some trips start
+up to `slack_min` later. The engine never applies one by itself. A suggestion counts on the ones before it in the list.
+
+## How it works
+
+`board.py` turns the day into numbers, `solver.py` fills it (a first plan, OR-Tools routing with time windows, then taking pieces out
+and putting them back), `fit.py` and `words.py` explain, `external.py` counts outside vehicles, `changes.py` mends a plan during the
+day. `checker.py` imports none of them and works every rule out again from the raw input.
+
+The solver does a fixed amount of work (`effort`), so the same input gives the same plan. Only when `time_limit_s` ends the search
+first does that no longer hold, and then `plan.solver["reproducible"]` is false.
