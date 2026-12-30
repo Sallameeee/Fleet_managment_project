@@ -20,7 +20,21 @@ import transport_core as tc
 import transport_rating as rating
 from database import supabase
 
-COLS = "id, plan_date, line_id, client_id, direction, depart_min, duration_min, driver_id, vehicle_id, status, outcome, facts, cover, cancel_reason, price, name, started_at, ended_at, trip_id, confirmed_at, sent_at, base, expected"
+COLS = "id, plan_date, line_id, client_id, direction, depart_min, duration_min, driver_id, vehicle_id, status, outcome, facts, cover, cancel_reason, price, name, started_at, ended_at, trip_id, confirmed_at, sent_at, base, expected, site_id, zone_ids"
+
+
+def _key(r: dict) -> str:
+    """What a report counts together: the line, or for a work site's trip its zones."""
+    return r["line_id"] or "n:" + (r.get("name") or "")
+
+
+def _line(refs: tc.Refs, k: str) -> dict:
+    x = refs.lines.get(k) or {}
+    return {"line_id": None, "name": k[2:] or None} if k.startswith("n:") else {"line_id": k, "name": x.get("name")}
+
+
+def _client(refs: tc.Refs, k: str) -> dict:
+    return {"client_id": None, "name": (refs.sites.get(k[2:]) or {}).get("name")} if k.startswith("s:") else {"client_id": k, "name": (refs.clients.get(k) or {}).get("name")}
 
 
 def rows_of(org_id: str, a: date, b: date, *, client: Optional[str] = None, driver: Optional[str] = None) -> list:
@@ -83,13 +97,13 @@ def overview(org_id: str, a: date, b: date, money: bool) -> dict:
     lines: dict = defaultdict(empty)
     trouble: list = []
     for r in rows:
-        for c in (tot, days[r["plan_date"]], clients[r["client_id"]], lines[r["line_id"]]):
+        for c in (tot, days[r["plan_date"]], clients[r["client_id"] or "s:" + (r.get("site_id") or "")], lines[_key(r)]):
             count(c, r)
         f = r.get("facts") or {}
         if r.get("outcome") == "missed":
-            trouble.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "kind": "missed", "weight": 1000})
+            trouble.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "kind": "missed", "weight": 1000})
         elif r.get("outcome") == "late":
-            trouble.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "kind": "late", "min": round((f.get("delay_s") or 0) / 60), "driver_id": r["driver_id"], "weight": (f.get("delay_s") or 0) / 60})
+            trouble.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "kind": "late", "min": round((f.get("delay_s") or 0) / 60), "driver_id": r["driver_id"], "weight": (f.get("delay_s") or 0) / 60})
     for r in before:
         count(prev, r)
     late_by_line = sorted(((k, v) for k, v in lines.items() if v["late"] + v["missed"] > 0), key=lambda kv: -(kv[1]["late"] + 3 * kv[1]["missed"]))[:8]
@@ -97,7 +111,7 @@ def overview(org_id: str, a: date, b: date, money: bool) -> dict:
     rt = rating.board(org_id)
     rated = [x for x in rt if x["score"] is not None and x["driver_id"] in refs.drivers]
     out = {"from": a.isoformat(), "to": b.isoformat(), "total": _done(tot), "before": _done(prev), "days": [{"date": k, **_done(v)} for k, v in sorted(days.items())],
-           "clients": sorted(({"client_id": k, **_done(v)} for k, v in clients.items()), key=lambda c: -c["planned"]), "lines": [{"line_id": k, **_done(v)} for k, v in late_by_line],
+           "clients": sorted(({**_client(refs, k), **_done(v)} for k, v in clients.items()), key=lambda c: -c["planned"]), "lines": [{**_line(refs, k), **_done(v)} for k, v in late_by_line],
            "trouble": trouble[:12], "best": [{"driver_id": x["driver_id"], "score": x["score"], "stars": x["stars"]} for x in rated[:5]],
            "watch": [{"driver_id": x["driver_id"], "score": x["score"], "stars": x["stars"], "counts": x["detail"].get("counts")} for x in rated[::-1][:5] if x["score"] < 84]}
     if not money:
@@ -125,19 +139,19 @@ def client_report(org_id: str, cid: str, a: date, b: date, money: bool) -> dict:
     days: dict = defaultdict(empty)
     notes: list = []
     for r in rows:
-        for c in (tot, lines[r["line_id"]], days[r["plan_date"]]):
+        for c in (tot, lines[_key(r)], days[r["plan_date"]]):
             count(c, r)
         f, k = r.get("facts") or {}, (r.get("cover") or {})
         if r["status"] == "merged":
-            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "direction": r["direction"], "depart_min": r["depart_min"], "kind": "merged", "min": round((f.get("delay_s") or 0) / 60)})
+            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"], "kind": "merged", "min": round((f.get("delay_s") or 0) / 60)})
         elif r["status"] == "cancelled":
-            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "direction": r["direction"], "depart_min": r["depart_min"], "kind": "cancelled", "note": r.get("cancel_reason")})
+            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"], "kind": "cancelled", "note": r.get("cancel_reason")})
         elif r.get("outcome") in ("late", "missed"):
-            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "direction": r["direction"], "depart_min": r["depart_min"], "kind": r["outcome"], "min": round((f.get("delay_s") or 0) / 60) if r["outcome"] == "late" else None})
+            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"], "kind": r["outcome"], "min": round((f.get("delay_s") or 0) / 60) if r["outcome"] == "late" else None})
         elif k.get("kind") in ("driver", "swap"):
-            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "direction": r["direction"], "depart_min": r["depart_min"], "kind": "covered"})
+            notes.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"], "kind": "covered"})
     out = {"client_id": cid, "name": refs.clients[cid]["name"], "from": a.isoformat(), "to": b.isoformat(), "total": _done(tot),
-           "lines": sorted(({"line_id": k, "code": (refs.lines.get(k) or {}).get("code"), "name": (refs.lines.get(k) or {}).get("name"), "price": (refs.lines.get(k) or {}).get("price"), **_done(v)} for k, v in lines.items()), key=lambda x: x["code"] or ""),
+           "lines": sorted(({**_line(refs, k), "code": (refs.lines.get(k) or {}).get("code"), "price": (refs.lines.get(k) or {}).get("price"), **_done(v)} for k, v in lines.items()), key=lambda x: x["code"] or ""),
            "days": [{"date": k, **_done(v)} for k, v in sorted(days.items())], "notes": notes[-400:]}
     if not money:
         for x in out["lines"]:
@@ -170,7 +184,7 @@ def drivers_report(org_id: str, a: date, b: date) -> list:
         f = r.get("facts") or {}
         p["km"] += float(f.get("km") or 0)
         p["hours"] += float(f.get("dur_s") or 0) / 3600
-        p["lines"][r["line_id"]] = p["lines"].get(r["line_id"], 0) + 1
+        p["lines"][_key(r)] = p["lines"].get(_key(r), 0) + 1
     rt = {x["driver_id"]: x for x in rating.board(org_id)}
     out = []
     for did, p in per.items():
@@ -178,7 +192,7 @@ def drivers_report(org_id: str, a: date, b: date) -> list:
         x = rt.get(did) or {}
         out.append({"driver_id": did, "name": d.get("name"), "phone": d.get("phone"), "employment": d.get("employment"), "contractor": d.get("contractor"), **{k: p[k] for k in ("trips", "late", "missed", "absent", "helped", "extra_stops")},
                     "days": len(p["days"]), "km": round(p["km"]), "hours": round(p["hours"], 1), "score": x.get("score"), "stars": x.get("stars"), "rating": x.get("status") or "not_enough",
-                    "lines": [{"line_id": k, "n": n} for k, n in sorted(p["lines"].items(), key=lambda kv: -kv[1])[:3]]})
+                    "lines": [{**_line(refs, k), "n": n} for k, n in sorted(p["lines"].items(), key=lambda kv: -kv[1])[:3]]})
     return sorted(out, key=lambda x: -x["trips"])
 
 
@@ -192,7 +206,7 @@ def driver_report(org_id: str, did: str, a: date, b: date) -> dict:
     rows = []
     for r in rows_of(org_id, a, b, driver=did):
         f = r.get("facts") or {}
-        rows.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "direction": r["direction"], "depart_min": r["depart_min"], "vehicle_id": r["vehicle_id"], "status": r["status"], "outcome": r["outcome"],
+        rows.append({"id": r["id"], "date": r["plan_date"], "line_id": r["line_id"], "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"], "vehicle_id": r["vehicle_id"], "status": r["status"], "outcome": r["outcome"],
                      "delay_s": f.get("delay_s"), "km": f.get("km"), "dur_s": f.get("dur_s"), "cover": (r.get("cover") or {}).get("kind"), "speeding": f.get("speeding")})
     s = next((x for x in drivers_report(org_id, a, b) if x["driver_id"] == did), None)
     return {"driver_id": did, "from": a.isoformat(), "to": b.isoformat(), "sum": s, "rows": rows, "rating": next((x for x in rating.board(org_id) if x["driver_id"] == did), None)}
@@ -267,7 +281,7 @@ def client_file(org_id: str, cid: str, a: date, b: date, lang: str, money: bool)
     ws2.sheet_view.rightToLeft = lang == "ar"
     _head(ws2, 1, [t("التاريخ", "Date"), t("الموعد", "Time"), t("الخط", "Line"), t("الاتجاه", "Direction"), t("ما حدث", "What happened"), t("دقائق", "Minutes")], [13, 10, 40, 11, 30, 10])
     for i, n in enumerate(d["notes"]):
-        for j, v in enumerate([n["date"], tc.hm(n["depart_min"]), (refs.lines.get(n["line_id"]) or {}).get("name"), WAY[n["direction"]][lang != "ar"], KIND[n["kind"]][lang != "ar"], n.get("min")]):
+        for j, v in enumerate([n["date"], tc.hm(n["depart_min"]), n["name"], WAY[n["direction"]][lang != "ar"], KIND[n["kind"]][lang != "ar"], n.get("min")]):
             ws2.cell(i + 2, j + 1, v)
     return _bytes(wb), f"client-{(refs.clients[cid].get('code') or cid[:6])}-{a.isoformat()}.xlsx"
 

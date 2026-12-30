@@ -205,10 +205,11 @@ def _timeline(refs: tc.Refs, r: dict, out: dict, day: date) -> list:
             ev.append({"at": _iso(at), "kind": kind, **{k: v for k, v in x.items() if v is not None}})
     log = tc.rows(supabase.table("tr_changes").select("at, actor_name, source, note, before, after").eq("org_id", refs.org_id).eq("plan_id", r["id"]).order("at").limit(80))
     first = [eng._dt(x) for x in (r.get("created_at"), log[0]["at"] if log else None, r.get("sent_at")) if x]
-    add(min(first) - timedelta(seconds=1) if first else None, "planned", driver=(r.get("base") or {}).get("driver_id"))
+    born = next((c for c in log if c.get("before") is None), None)     # made from a sheet or by hand: that is its beginning, not a change
+    add(min(first) - timedelta(seconds=1) if first else None, "planned", driver=(r.get("base") or {}).get("driver_id"), by=born and born.get("actor_name"), src=born and born["source"])
     for c in log:
         a, b = c.get("after") or {}, c.get("before") or {}
-        if c["source"] in ("publish", "prepare", "system", "driver"):
+        if c is born or c["source"] in ("publish", "prepare", "system", "driver"):
             continue
         for k, w in CH.items():
             if k in a and b.get(k) != a[k]:
@@ -274,7 +275,7 @@ def _near(org_id: str, r: dict) -> dict:
     return {"prev": got["p"][0] if got["p"] else None, "next": got["n"][0] if got["n"] else None}
 
 
-LIST = "id, plan_date, line_id, client_id, direction, name, depart_min, duration_min, driver_id, vehicle_id, status, outcome, cancel_reason, started_at, ended_at, facts, cover, merge_id, trip_id, expected, trips(trip_no)"
+LIST = "id, plan_date, line_id, client_id, site_id, zone_ids, shift_min, points, direction, name, depart_min, duration_min, driver_id, vehicle_id, status, outcome, cancel_reason, started_at, ended_at, facts, cover, merge_id, trip_id, expected, trips(trip_no)"
 
 
 def search(org_id: str, *, d_from: date, d_to: date, client: Optional[str] = None, line: Optional[str] = None, driver: Optional[str] = None, bus: Optional[str] = None,
@@ -319,7 +320,9 @@ def search(org_id: str, *, d_from: date, d_to: date, client: Optional[str] = Non
         dr = [x["id"] for x in refs.drivers.values() if hit(x["name"])]
         bs = [x["id"] for x in refs.vehicles.values() if tc.en_digits(q).strip() == str(x["no"]) or hit(x.get("plate") or "")]
         cl = [x["id"] for x in refs.clients.values() if hit(x["name"])]
-        parts = [f"{k}.in.({','.join(v[:80])})" for k, v in (("line_id", ln), ("driver_id", dr), ("vehicle_id", bs), ("client_id", cl)) if v]
+        st = [x["id"] for x in refs.sites.values() if hit(x["name"])]
+        zn = [x["id"] for x in refs.zones.values() if hit(x["name"])]
+        parts = [f"{k}.in.({','.join(v[:80])})" for k, v in (("line_id", ln), ("driver_id", dr), ("vehicle_id", bs), ("client_id", cl), ("site_id", st)) if v] + [f'zone_ids.cs.["{z}"]' for z in zn[:20]]
         if not parts:
             return {"rows": [], "total": 0, "page": 0, "size": size}
         base = build

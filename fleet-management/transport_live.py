@@ -122,6 +122,9 @@ def look(refs: tc.Refs, d: tp.Day, now: Optional[datetime] = None) -> tuple:
             elif s["late"]:
                 add(r, "late", late_min=round(v["delay_s"] / 60), eta=v["end_eta"])
             continue
+        if r.get("site_id") and not pub:                     # made from a sheet, not given out through the system: nothing to chase
+            s["open"] = True
+            continue
         # not started yet
         left = r["depart_min"] - m
         if not published and not pub:
@@ -176,11 +179,12 @@ def tally(rows: list, states: dict, att: list) -> dict:
             continue
         lines.setdefault(r.get("line_id") or r["id"], []).append(r)
     need_rows = {a["id"] for a in att}
-    out = {"lines": len(lines), "uncovered": 0, "need": 0, "trips": 0, "done": 0, "late": 0, "running": 0, "upcoming": 0, "missed": 0, "confirmed": 0, "to_confirm": 0}
+    out = {"lines": len(lines), "uncovered": 0, "need": 0, "trips": 0, "done": 0, "late": 0, "running": 0, "upcoming": 0, "missed": 0, "confirmed": 0, "to_confirm": 0, "open": 0}
     for rs in lines.values():
         out["uncovered"] += any(r["id"] in red for r in rs)
         out["need"] += any(r["id"] in need_rows for r in rs)
-    out["covered"] = out["lines"] - out["uncovered"]
+        out["open"] += all(states[r["id"]].get("open") for r in rs)
+    out["covered"] = out["lines"] - out["uncovered"] - out["open"]
     for r in rows:
         s = states[r["id"]]["s"]
         if s == "cancelled":

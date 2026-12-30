@@ -59,6 +59,13 @@ def live(r: dict) -> bool:
     return r.get("status") == "planned"
 
 
+def day_limit(d: Optional[dict], general: float) -> float:
+    """How long this driver's day may be: his own hours when the office wrote them, the company's rule otherwise."""
+    d = d or {}
+    a, b = d.get("work_start_min"), d.get("work_end_max") if d.get("work_end_max") is not None else d.get("work_end_min")
+    return float(b - a) if a is not None and b is not None and b > a else general
+
+
 def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, driver_off: Callable, vehicle_off: Callable,
           pref: Callable, place: Callable, settings: dict, prev_last: Optional[dict] = None, next_first: Optional[dict] = None) -> dict:
     """{row_id: [issue, …]} for one day. prev_last / next_first: {driver_id: minutes
@@ -76,7 +83,8 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
         if not r.get("driver_id"):
             why = driver_off(base.get("driver_id"), day) if base.get("driver_id") else None
             add({"code": "no_driver", "sev": EMPTY, "usual": base.get("driver_id"), **(why or {})})
-        if not r.get("vehicle_id"):
+        own_car = r.get("vehicle_kind") == "car" and (not r.get("driver_id") or (drivers.get(r["driver_id"]) or {}).get("private_car"))
+        if not r.get("vehicle_id") and not own_car:      # one or two people in the driver's own car need no bus
             why = vehicle_off(base.get("vehicle_id"), day) if base.get("vehicle_id") else None
             add({"code": "no_bus", "sev": EMPTY, "usual": base.get("vehicle_id"), **(why or {})})
         d, v = drivers.get(r.get("driver_id")), vehicles.get(r.get("vehicle_id"))
@@ -122,16 +130,17 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
                     continue
                 b = rs[i + 1]
                 gap = b["depart_min"] - end_min(a)
-                go = drive_min((place(a.get("route_id")) or {}).get("last"), (place(b.get("route_id")) or {}).get("first"), end_min(a))
+                go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a))
                 need = (go if go is not None else 0) + turn
                 if gap < need - 0.5:
                     if key == "vehicle_id" and a.get("driver_id") and a.get("driver_id") == b.get("driver_id"):
                         continue                      # the same pair: said once, on the driver
                     out[b["id"]].append({"code": tight, "sev": WARN, "other": a["id"], "gap": round(gap), "need": round(need),
                                          "known": go is not None})
-            if key == "driver_id" and longest and len(rs) > 1:
+            limit = day_limit(drivers.get(who), longest)
+            if key == "driver_id" and limit and len(rs) > 1:
                 last = max(rs, key=end_min)
-                if end_min(last) - rs[0]["depart_min"] > longest + 0.5:
+                if end_min(last) - rs[0]["depart_min"] > limit + 0.5:
                     out[last["id"]].append({"code": "driver_long", "sev": WARN, "hours": round((end_min(last) - rs[0]["depart_min"]) / 60)})
             if key == "driver_id" and rest:
                 first, last = rs[0], max(rs, key=end_min)
@@ -187,7 +196,7 @@ def _fit(mine: list, take: list, place: Callable, turn: float) -> tuple:
         if clash:
             return "busy", {"other": clash[0]["id"]}
         for a, b in ([(max(before, key=end_min), t)] if before else []) + ([(t, min(after, key=lambda m: m["depart_min"]))] if after else []):
-            go = drive_min((place(a.get("route_id")) or {}).get("last"), (place(b.get("route_id")) or {}).get("first"), end_min(a))
+            go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a))
             gap = b["depart_min"] - end_min(a)
             if gap < (go or 0) + turn:
                 worst = "tight"
@@ -197,6 +206,8 @@ def _fit(mine: list, take: list, place: Callable, turn: float) -> tuple:
 
 def _duty(row: dict, rows: list) -> list:
     """The line's trips that are in the same situation (same driver slot empty): one person usually takes the whole line."""
+    if not row.get("line_id"):                            # a trip of its own (a work site's sheet, an extra one)
+        return [row]
     return [r for r in rows if live(r) and r.get("line_id") == row.get("line_id") and r.get("driver_id") == row.get("driver_id")] or [row]
 
 
@@ -280,11 +291,12 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
             score -= 30
             why.append({"code": "short_rest", "hours": round((first["depart_min"] - prev_last[did]) / 60, 1)})
         whole = max(end_min(t) for t in [*mine, *take]) - min(t["depart_min"] for t in [*mine, *take])
-        if longest and mine and whole > longest:
+        most = day_limit(d, longest)
+        if most and mine and whole > most:
             score -= 32
             why.append({"code": "long_day", "hours": round(whole / 60)})
         home = {"lat": d.get("home_lat"), "lng": d.get("home_lng")} if d.get("home_lat") is not None else None
-        km = km_between(home, (place(first.get("route_id")) or {}).get("first"))
+        km = km_between(home, (place(first) or {}).get("first"))
         if km is not None and not mine:
             score += max(-12.0, 10.0 - km * 0.8)
             if km < 8:

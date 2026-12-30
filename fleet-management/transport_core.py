@@ -45,9 +45,24 @@ DEFAULTS: dict = {
     "device_silent_min": 3,      # a device silent this long hands over to the driver's phone
     "office_phone": None,        # the number the driver app calls
     "currency": "EGP",
+    # a work site's daily sheet -> trips
+    "sheet": {"seats": 9,              # people in one vehicle
+              "bus_from": 3,           # fewer than this ride in a private car
+              "before_min": 30,        # the last rider is dropped this long before the shift
+              "leave_within_min": 30,  # after a shift ends the vehicle may leave up to this much later
+              "cutoff_min": 180,       # a departure before this hour belongs to the day before
+              "stop_min": 4},          # added to a drive for each pickup point
 }
 BOUNDS = {"turnaround_min": (0, 90), "rest_hours": (0, 14), "day_hours": (0, 24), "late_min": (1, 60), "unconfirmed_min": (10, 600),
           "prepare_hour": (0, 23), "device_silent_min": (1, 30)}
+SHEET_BOUNDS = {"seats": (1, 60), "bus_from": (1, 60), "before_min": (0, 120), "leave_within_min": (0, 120), "cutoff_min": (0, 359), "stop_min": (0, 30)}
+
+
+def _whole(v, lo, hi, default):
+    try:
+        return max(lo, min(hi, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return default
 
 _pool = ThreadPoolExecutor(max_workers=10, thread_name_prefix="transport-read")
 
@@ -281,7 +296,8 @@ def merge_settings(saved: dict) -> dict:
         if k not in DEFAULTS or v is None:
             continue
         if isinstance(DEFAULTS[k], dict):
-            out[k].update({a: b for a, b in v.items() if a in DEFAULTS[k] and b is not None})
+            if isinstance(v, dict):
+                out[k].update({a: (_whole(b, *SHEET_BOUNDS[a], DEFAULTS[k][a]) if k == "sheet" else b) for a, b in v.items() if a in DEFAULTS[k] and b is not None})
         elif k in BOUNDS:
             try:
                 lo, hi = BOUNDS[k]
@@ -328,6 +344,8 @@ class Refs:
             vinfo=lambda: all_rows(lambda: t("tr_vehicles").select("*").eq("org_id", org_id).order("vehicle_id")),
             absences=lambda: all_rows(lambda: t("tr_absences").select("*").eq("org_id", org_id).is_("cancelled_at", "null")
                                       .or_(f"to_date.is.null,to_date.gte.{d0}").order("from_date").order("id")),
+            sites=lambda: rows(t("tr_sites").select("*").eq("org_id", org_id).order("created_at").order("id")),
+            zones=lambda: all_rows(lambda: t("tr_zones").select("*").eq("org_id", org_id).order("name").order("id")),
             holidays=lambda: rows(t("tr_holidays").select("*").eq("org_id", org_id).order("day")),
             prefs=lambda: all_rows(lambda: t("tr_prefs").select("*").eq("org_id", org_id).order("created_at").order("id")),
             overrides=lambda: all_rows(lambda: t("tr_overrides").select("*").eq("org_id", org_id).is_("cancelled_at", "null")
@@ -358,6 +376,8 @@ class Refs:
                                       "status": i.get("status") or ("active" if v.get("is_active") else "out")}
         self.absences = got["absences"]
         self.holidays = got["holidays"]
+        self.sites = {s["id"]: s for s in got["sites"]}
+        self.zones = {z["id"]: z for z in got["zones"]}
         self.prefs = got["prefs"]
         self.overrides = got["overrides"]
         self.runs_of: dict = {}
@@ -434,6 +454,35 @@ class Refs:
         if route_id and route_id not in p:
             p.update(load_places([route_id]))
         return p.get(route_id) or {}
+
+    # -- a trip of a work site has no line: its zones and its site say what it is --
+    def ends(self, row: dict) -> dict:
+        """Where a trip begins and ends: its road's first and last stop, or its zone's centre and its site."""
+        if row.get("route_id"):
+            return self.place(row["route_id"])
+        site = self.sites.get(row.get("site_id"))
+        if not site:
+            return {}
+        s = _spot(site)
+        z = [x for x in (_spot(self.zones.get(i)) for i in row.get("zone_ids") or []) if x]
+        far = max(z, key=lambda p: (p["lat"] - s["lat"]) ** 2 + (p["lng"] - s["lng"]) ** 2) if z and s else (z[0] if z else None)
+        return {"first": far, "last": s} if row.get("direction") == "in" else {"first": s, "last": far}
+
+    def row_name(self, row: dict) -> str:
+        """What to call a trip everywhere: its own name, its line's, its zones', its site's."""
+        return row.get("name") or (self.lines.get(row.get("line_id")) or {}).get("name") or self.zones_name(row.get("zone_ids")) \
+            or (self.sites.get(row.get("site_id")) or {}).get("name") or ""
+
+    def row_for(self, row: dict) -> Optional[str]:
+        """Who the trip is for: the client, or the work site."""
+        return (self.clients.get(row.get("client_id")) or {}).get("name") or (self.sites.get(row.get("site_id")) or {}).get("name")
+
+    def zones_name(self, ids: Optional[list]) -> str:
+        return "، ".join(self.zones[i]["name"] for i in ids or [] if i in self.zones)
+
+
+def _spot(x: Optional[dict]) -> Optional[dict]:
+    return {"lat": x["lat"], "lng": x["lng"], "name": x["name"]} if x and x.get("lat") is not None and x.get("lng") is not None else None
 
 
 def load_places(route_ids: list) -> dict:

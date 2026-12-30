@@ -27,12 +27,13 @@ from database import supabase
 log = logging.getLogger("transport_plan")
 
 # what a person may set on a row; SYS = written by the system itself
-USER_FIELDS = {"driver_id", "vehicle_id", "depart_min", "duration_min", "status", "cancel_reason", "locked", "note", "expected", "ack", "name"}
+USER_FIELDS = {"driver_id", "vehicle_id", "depart_min", "duration_min", "status", "cancel_reason", "locked", "note", "expected", "ack", "name", "vehicle_kind"}
 PUB_KEYS = ("driver_id", "vehicle_id", "depart_min", "duration_min", "route_id", "status")
 CARRY = ("driver_id", "vehicle_id", "depart_min")
 OUT = ("id", "line_id", "run_id", "client_id", "direction", "route_id", "name", "depart_min", "duration_min", "expected", "min_seats", "driver_id",
        "vehicle_id", "status", "cancel_reason", "source", "locked", "note", "base", "pub", "published_at", "sent_at", "seen_at", "confirmed_at",
-       "problem", "cover", "merge_id", "outcome", "started_at", "ended_at", "trip_id", "rev", "ack", "keep", "sim", "updated_at", "updated_by", "facts")
+       "problem", "cover", "merge_id", "outcome", "started_at", "ended_at", "trip_id", "rev", "ack", "keep", "sim", "updated_at", "updated_by", "facts",
+       "site_id", "zone_ids", "import_id", "shift_min", "vehicle_kind", "points", "duration_est")
 
 
 # ── a day in memory ─────────────────────────────────────────────────────────
@@ -319,15 +320,18 @@ def apply(org_id: str, day: date, changes: list, who: dict, *, scope: str = "on"
 
 
 def _new_row(refs: tc.Refs, day: date, n: dict) -> dict:
-    """A one-off extra trip on an existing line."""
+    """A one-off extra trip: on an existing line, or for a work site's zone."""
+    for k, pool in (("driver_id", refs.drivers), ("vehicle_id", refs.vehicles)):
+        tc.need(not n.get(k) or n[k] in pool, 400, "Unknown driver or bus.")
+    if n.get("site_id"):
+        import transport_sheet
+        return transport_sheet.new_row(refs, n)
     line = refs.lines.get(n.get("line_id"))
     tc.need(line is not None, 400, "Choose a line for the extra trip.")
     direction = n.get("direction") if n.get("direction") in ("in", "out") else "in"
     run = next((r for r in refs.runs_of.get(line["id"], []) if r["direction"] == direction), None) or next(iter(refs.runs_of.get(line["id"], [])), {})
     dep = n.get("depart_min")
     tc.need(isinstance(dep, int) and 0 <= dep < 1800, 400, "Choose a departure time.")
-    for k, pool in (("driver_id", refs.drivers), ("vehicle_id", refs.vehicles)):
-        tc.need(not n.get(k) or n[k] in pool, 400, "Unknown driver or bus.")
     return {"line_id": line["id"], "client_id": line.get("client_id"), "direction": direction, "route_id": run.get("route_id"),
             "depart_min": dep, "duration_min": int(n.get("duration_min") or run.get("duration_min") or 60), "driver_id": n.get("driver_id"),
             "vehicle_id": n.get("vehicle_id"), "expected": n.get("expected") if n.get("expected") is not None else line.get("expected"),
@@ -398,7 +402,7 @@ def edges(org_id: str, day: date) -> tuple:
 def issues(refs: tc.Refs, d: Day) -> dict:
     prev, nxt = edges(refs.org_id, d.day)
     return rules.check(list(d.rows.values()), day=d.day, drivers=refs.drivers, vehicles=refs.vehicles, lines=refs.lines, driver_off=refs.driver_off,
-                       vehicle_off=refs.vehicle_off, pref=refs.pref, place=refs.place, settings=tc.settings(refs.org_id), prev_last=prev, next_first=nxt)
+                       vehicle_off=refs.vehicle_off, pref=refs.pref, place=refs.ends, settings=tc.settings(refs.org_id), prev_last=prev, next_first=nxt)
 
 
 _ins_cache: dict = {}
@@ -425,7 +429,7 @@ def insights(org_id: str, day: date) -> dict:
 def kw(refs: tc.Refs, d: Day) -> dict:
     ins = insights(refs.org_id, d.day)
     return dict(day=d.day, drivers=refs.drivers, vehicles=refs.vehicles, driver_off=refs.driver_off, vehicle_off=refs.vehicle_off, pref=refs.pref,
-                place=refs.place, settings=tc.settings(refs.org_id), fam=ins["fam"], load=ins["load"], rating=ins["rating"],
+                place=refs.ends, settings=tc.settings(refs.org_id), fam=ins["fam"], load=ins["load"], rating=ins["rating"],
                 prev_last=edges(refs.org_id, d.day)[0])
 
 
@@ -438,14 +442,14 @@ def suggest(refs: tc.Refs, d: Day, ids: list, limit: int = 3) -> dict:
         r = d.rows.get(i)
         if not r or i in seen:
             continue
-        take = [x for x in rows if x["id"] in ids and x.get("line_id") == r.get("line_id") and x["status"] == "planned"
+        take = [x for x in rows if x["id"] in ids and (x["id"] == i or r.get("line_id") and x.get("line_id") == r["line_id"]) and x["status"] == "planned"
                 and (x.get("driver_id") or None) == (r.get("driver_id") or None)]
         seen |= {x["id"] for x in take}
         got = {"ids": [x["id"] for x in take]}
         if any(not x.get("driver_id") for x in take):
             got["driver"] = rules.suggest(take, rows, limit=limit, **kw(refs, d))
         if any(not x.get("vehicle_id") for x in take):
-            got["bus"] = rules.suggest_bus(take, rows, day=d.day, vehicles=refs.vehicles, vehicle_off=refs.vehicle_off, place=refs.place,
+            got["bus"] = rules.suggest_bus(take, rows, day=d.day, vehicles=refs.vehicles, vehicle_off=refs.vehicle_off, place=refs.ends,
                                            settings=tc.settings(refs.org_id), limit=limit)
         out[take[0]["id"]] = got
     return out
@@ -581,7 +585,8 @@ def publish(org_id: str, day: date, who: dict, ids: Optional[list] = None, *, ki
             import transport_engine
             transport_engine.follow(r["trip_id"], driver_id=r["driver_id"], vehicle_id=r["vehicle_id"], route_id=r["route_id"])
     first = not d.meta.get("published_at")
-    if first and kind == "publish":
+    only_sites = not ups and not gone and stop and all(d.rows[x["id"]].get("site_id") for x in stop)
+    if first and kind == "publish" and not only_sites:       # nobody was told anything: the day is not published
         f = {"org_id": org_id, "plan_date": day.isoformat(), "published_at": now.isoformat(), "published_by": who.get("id")}
         supabase.table("tr_days").upsert(f).execute()
         d.meta.update(f)

@@ -63,7 +63,10 @@ def trip_line(row: dict, refs: tc.Refs, lang: str = "ar") -> str:
     line = refs.lines.get(row.get("line_id")) or {}
     v = refs.vehicles.get(row.get("vehicle_id")) or {}
     first = (refs.place(row.get("route_id")) or {}).get("first") or {}
-    name = row.get("name") or line.get("name") or ""
+    name = refs.row_name(row)
+    site = (refs.sites.get(row.get("site_id")) or {}).get("name") if not line else None
+    if site and site != name:                            # a work site's trip: the zone, then where it goes
+        name += f"، {site}" if lang == "ar" else f", {site}"
     if lang == "ar":
         out = f"{tc.hm12(row['depart_min'])}، {name} ({DIR_AR[row['direction']]})"
         out += f"، باص {v['no']}" if v else ""

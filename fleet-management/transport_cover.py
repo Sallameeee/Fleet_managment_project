@@ -110,7 +110,7 @@ def _own_bus(refs: tc.Refs, did: str, row: dict, rows: list, day: date, want: in
 
     def ok(vid):
         v = refs.vehicles.get(vid)
-        return v and not refs.vehicle_off(vid, day) and (v.get("seats") or 0) >= want and rules._fit(by.get(vid, []), [row], refs.place, turn)[0] != "busy"
+        return v and not refs.vehicle_off(vid, day) and (v.get("seats") or 0) >= want and rules._fit(by.get(vid, []), [row], refs.ends, turn)[0] != "busy"
     own = (refs.drivers.get(did) or {}).get("usual_vehicle_id")
     today_bus = next((r["vehicle_id"] for r in sorted(rows, key=lambda r: abs(r["depart_min"] - row["depart_min"])) if r.get("driver_id") == did and r.get("vehicle_id") and r["status"] == "planned" and r["id"] != row["id"]), None)
     for vid in (today_bus, own):
@@ -409,7 +409,7 @@ def _merge(refs: tc.Refs, d: tp.Day, u: dict, h: dict, adds: list, now: datetime
     v = refs.vehicles.get(h.get("vehicle_id")) or {}
     cap, own_n = v.get("seats"), h.get("expected")
     free = cap - own_n if cap is not None and own_n is not None else None
-    return {"plan_id": h["id"], "line_id": h.get("line_id"), "driver_id": h["driver_id"], "vehicle_id": h["vehicle_id"], "running": q["here"] is not None, "done_n": q["k"],
+    return {"plan_id": h["id"], "line_id": h.get("line_id"), "name": refs.row_name(h), "driver_id": h["driver_id"], "vehicle_id": h["vehicle_id"], "running": q["here"] is not None, "done_n": q["k"],
             "timeline": tl, "added": len([x for x in tl if x["of"] in ("added", "both")]), "extra_min": max(0, round(extra)), "extra_km": max(0.0, round(km_new - km_old, 1)),
             "own_late_min": round(own_late), "added_late_min": round(add_late), "pickup_late_min": round(pick_late), "own_late": own_late > late_min + 0.5, "added_late": add_late > late_min + 0.5,
             "seats": {"cap": cap, "own": own_n, "free": free}, "coords": r["coords"] if r else [[p["lng"], p["lat"]] for p in path], "road": bool(r)}
@@ -553,7 +553,7 @@ def _swaps(refs: tc.Refs, d: tp.Day, u: dict, frees: list, now: datetime) -> lis
         if p and p["kind"] in ("never", "avoid"):
             continue
         others = [r for r in rows if r.get("driver_id") == h["driver_id"] and r["id"] != h["id"] and r["status"] == "planned"]
-        if rules._fit(others, [u], refs.place, 5)[0] == "busy":
+        if rules._fit(others, [u], refs.ends, 5)[0] == "busy":
             continue
         w = whereabouts(refs, h["driver_id"], h["vehicle_id"], rows, now, d.day, u["depart_min"])
         if w["src"] == "none" or w.get("free_at"):
@@ -573,7 +573,7 @@ def _swaps(refs: tc.Refs, d: tp.Day, u: dict, frees: list, now: datetime) -> lis
             if f["driver_id"] in (h["driver_id"], u.get("driver_id")) or f["late_min"] is None or f["late_min"] > 0 or f["bus"] == "none":
                 continue
             out.append({"kind": "swap", "driver_id": h["driver_id"], "vehicle_id": h["vehicle_id"], "from": w, "late_min": late, "ready_at": ready.isoformat(),
-                        "eta_min": round((ready - now).total_seconds() / 60), "other": {"plan_id": h["id"], "line_id": h.get("line_id"), "depart_min": h["depart_min"],
+                        "eta_min": round((ready - now).total_seconds() / 60), "other": {"plan_id": h["id"], "line_id": h.get("line_id"), "name": refs.row_name(h), "depart_min": h["depart_min"],
                         "driver_id": f["driver_id"], "vehicle_id": f["vehicle_id"], "late_min": f["late_min"], "from": f["from"]},
                         "cost": round(3.0 * late + 9 + 0.18 * (go or 0), 1), "why": []})
             break
@@ -645,9 +645,9 @@ def _takes_too(refs: tc.Refs, d: tp.Day, u: dict, o: dict, rest: list) -> list:
     for r in rest:
         mine = [*on("driver_id", o["driver_id"]), u, *out]
         bus = [x for x in on("vehicle_id", o["vehicle_id"]) if x["id"] != r["id"] and x not in rest] + [u, *out]
-        if rules._fit(mine, [r], refs.place, turn)[0] == "free" and rules._fit(bus, [r], refs.place, turn)[0] != "busy":
+        if rules._fit(mine, [r], refs.ends, turn)[0] == "free" and rules._fit(bus, [r], refs.ends, turn)[0] != "busy":
             out.append(r)
-    return [{"id": r["id"], "line_id": r.get("line_id"), "direction": r["direction"], "depart_min": r["depart_min"]} for r in out]
+    return [{"id": r["id"], "line_id": r.get("line_id"), "name": refs.row_name(r), "direction": r["direction"], "depart_min": r["depart_min"]} for r in out]
 
 
 def _reason(o: dict, opts: list) -> list:
@@ -747,12 +747,12 @@ def _apply_merge(refs: tc.Refs, d: tp.Day, u: dict, o: dict, who: dict, why: str
             if line and coords:
                 j = min(range(len(line)), key=lambda i: (line[i][0] - coords[0][0]) ** 2 + (line[i][1] - coords[0][1]) ** 2)
                 coords = line[:j + 1] + coords
-        name = f"{(refs.lines.get(h.get('line_id')) or {}).get('name') or h.get('name') or ''} + {(refs.lines.get(u.get('line_id')) or {}).get('code') or ''}"
+        name = f"{refs.row_name(h)} + {(refs.lines.get(u.get('line_id')) or {}).get('code') or refs.row_name(u)}"
         route = lines.write_route(org_id, name, ss, h["depart_min"], geometry={"type": "LineString", "coordinates": coords}, km=round(sum((rules.km_between({"lng": a[0], "lat": a[1]}, {"lng": b[0], "lat": b[1]}) or 0) for a, b in zip(coords, coords[1:])), 2), active=False)
         dur = max(5, ss[-1]["at_min"])
         added = [{"name": x["name"], "lat": x["lat"], "lng": x["lng"], "was": x.get("was_added") if x["of"] == "both" else x["was"], "new": x["new"], "id": route["stops"][len(head) + i]["id"], "both": x["of"] == "both"}
                  for i, x in enumerate(tl) if x["of"] in ("added", "both")]
-        cover = {"kind": "helper", "merge_id": mid, "for": u["id"], "for_line_id": u.get("line_id"), "extra_min": p["extra_min"], "extra_km": p["extra_km"], "stops": [a["id"] for a in added],
+        cover = {"kind": "helper", "merge_id": mid, "for": u["id"], "for_line_id": u.get("line_id"), "for_name": refs.row_name(u), "extra_min": p["extra_min"], "extra_km": p["extra_km"], "stops": [a["id"] for a in added],
                  "route_before": h["route_id"], "duration_before": h["duration_min"], "by": who.get("name"), "at": now.isoformat()}
         s = {"route_id": route["id"], "duration_min": dur, "cover": cover}
         if h.get("pub"):
@@ -762,7 +762,7 @@ def _apply_merge(refs: tc.Refs, d: tp.Day, u: dict, o: dict, who: dict, why: str
         changes.append({"id": h["id"], "set": s})
         if h.get("assignment_id"):
             asg.append((h["assignment_id"], tp._assignment(refs, d, {**h, **s})))
-        helpers.append({"plan_id": h["id"], "line_id": h.get("line_id"), "driver_id": h["driver_id"], "vehicle_id": h["vehicle_id"], "route_before": h["route_id"], "route_after": route["id"],
+        helpers.append({"plan_id": h["id"], "line_id": h.get("line_id"), "name": refs.row_name(h), "driver_id": h["driver_id"], "vehicle_id": h["vehicle_id"], "route_before": h["route_id"], "route_after": route["id"],
                         "duration_before": h["duration_min"], "stops": added, "extra_min": p["extra_min"], "extra_km": p["extra_km"], "own_late_min": p["own_late_min"], "added_late_min": p["added_late_min"], "seats": p["seats"]})
     supabase.table("tr_merges").insert({"id": mid, "org_id": org_id, "plan_date": day.isoformat(), "plan_id": u["id"], "helpers": helpers, "created_by": who.get("id"), "created_by_name": who.get("name")}).execute()
     changes.append({"id": u["id"], "set": {"status": "merged", "merge_id": mid, "problem": _closed(u, now, who),

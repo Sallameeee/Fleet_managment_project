@@ -24,6 +24,7 @@ import transport_paste as paste
 import transport_people as people
 import transport_plan as tp
 import transport_rules as rules
+import transport_sheet as sheet
 from database import supabase
 
 router = APIRouter(prefix="/transport", tags=["transport"])
@@ -93,6 +94,8 @@ def refs_out(r: tc.Refs, money: bool) -> dict:
         "vehicles": [{**{k: v for k, v in v_.items() if k not in ("org_id", "vehicle_id")}, "off": r.vehicle_off(v_["id"], today) if v_["status"] != "removed" else None}
                      for v_ in r.vehicles.values()],
         "absences": r.absences, "holidays": r.holidays, "prefs": r.prefs,
+        "sites": [{k: v for k, v in s.items() if k not in ("org_id", "created_by", "created_at")} for s in r.sites.values() if not s.get("archived_at")],
+        "zones": [{k: v for k, v in z.items() if k not in ("org_id", "created_by", "created_at")} for z in r.zones.values()],
     }
 
 
@@ -468,7 +471,7 @@ def person(kind: Literal["driver", "vehicle"], sid: str, request: Request, user:
     col = "driver_id" if kind == "driver" else "vehicle_id"
     since = (tc.today() - timedelta(days=60)).isoformat()
     got = tc.parallel(
-        trips=lambda: tc.rows(supabase.table("tr_trips").select("id, plan_date, line_id, direction, depart_min, duration_min, status, outcome, confirmed_at, sent_at, started_at, facts, driver_id, vehicle_id, trip_id, cover")
+        trips=lambda: tc.rows(supabase.table("tr_trips").select("id, plan_date, line_id, name, site_id, zone_ids, direction, depart_min, duration_min, status, outcome, confirmed_at, sent_at, started_at, facts, driver_id, vehicle_id, trip_id, cover")
                               .eq("org_id", user["org_id"]).eq(col, sid).gte("plan_date", since).order("plan_date", desc=True).order("depart_min").limit(400)),
         leave=lambda: tc.rows(supabase.table("tr_absences").select("*").eq("org_id", user["org_id"]).eq("kind", kind).eq("subject_id", sid)
                               .is_("cancelled_at", "null").order("from_date", desc=True).limit(50)))
@@ -577,6 +580,133 @@ def plan_ops(day: str, body: OpsIn, request: Request, user: dict = Depends(tc.ed
     return packed(request, day_out(user, d, res["rows"], batch=res["batch"], removed=res["removed"]))
 
 
+# ── a work site's daily sheet ───────────────────────────────────────────────
+class SiteIn(BaseModel):
+    name: Optional[str] = Field(None, max_length=120)
+    words: Optional[list[str]] = Field(None, max_length=200)
+    address: Optional[str] = Field(None, max_length=200)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    archived: Optional[bool] = None
+
+
+class ZoneIn(BaseModel):
+    site_id: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=120)
+    aliases: Optional[list[str]] = Field(None, max_length=200)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    approx: Optional[bool] = None
+    always_with: Optional[list[str]] = Field(None, max_length=100)
+    fits_with: Optional[list[str]] = Field(None, max_length=100)
+    archived: Optional[bool] = None
+
+
+@router.post("/sites")
+def site_add(body: SiteIn, user: dict = Depends(tc.editor)):
+    return sheet.save_site(tc.refs(user["org_id"]), body.model_dump(exclude_unset=True), tc.actor(user))
+
+
+@router.patch("/sites/{sid}")
+def site_edit(sid: str, body: SiteIn, user: dict = Depends(tc.editor)):
+    return sheet.save_site(tc.refs(user["org_id"]), body.model_dump(exclude_unset=True), tc.actor(user), sid)
+
+
+@router.post("/zones")
+def zone_add(body: ZoneIn, user: dict = Depends(tc.editor)):
+    return sheet.save_zone(tc.refs(user["org_id"]), body.model_dump(exclude_unset=True), tc.actor(user))
+
+
+@router.patch("/zones/{zid}")
+def zone_edit(zid: str, body: ZoneIn, user: dict = Depends(tc.editor)):
+    return sheet.save_zone(tc.refs(user["org_id"]), body.model_dump(exclude_unset=True), tc.actor(user), zid)
+
+
+class SheetFile(BaseModel):
+    file: str = Field(..., max_length=9_000_000)
+    file_name: str = Field("", max_length=300)
+
+
+@router.post("/sheets/read")
+def sheet_read(body: SheetFile, user: dict = Depends(tc.editor)):
+    """The file as numbers of people. It is not kept, and nobody in it is named in the answer."""
+    try:
+        raw = base64.b64decode(body.file, validate=False)
+    except ValueError:
+        raise tc.bad("تعذر قراءة الملف.", "The file could not be read.")
+    return sheet.upload(tc.refs(user["org_id"]), user["id"], raw, body.file_name)
+
+
+class SheetIn(BaseModel):
+    token: str = Field(..., max_length=80)
+    site_id: str
+    date: date
+    answers: dict = Field(default_factory=dict)
+
+
+@router.post("/sheets/look")
+def sheet_look(body: SheetIn, request: Request, user: dict = Depends(tc.editor)):
+    """What saving would do, with the answers so far. Nothing is saved."""
+    r = tc.refs(user["org_id"])
+    dd = _day(body.date.isoformat())
+    return packed(request, sheet.view(r, sheet.look(r, user["id"], body.token, body.site_id, dd, body.answers), body.site_id, dd))
+
+
+@router.post("/sheets/save")
+def sheet_save(body: SheetIn, user: dict = Depends(tc.editor)):
+    return sheet.save(tc.refs(user["org_id"], fresh=True), user, body.token, body.site_id, _day(body.date.isoformat()), body.answers)
+
+
+@router.get("/sheets/day/{day}")
+def sheets_of_day(day: str, request: Request, user: dict = Depends(tc.caller)):
+    if not tc.refs(user["org_id"]).sites:
+        return {"sheets": []}
+    return packed(request, {"sheets": sheet.of_day(user["org_id"], _day(day))})
+
+
+class SheetAnswers(BaseModel):
+    answers: dict
+
+
+@router.post("/sheets/{iid}/answer")
+def sheet_answer(iid: str, body: SheetAnswers, request: Request, user: dict = Depends(tc.editor)):
+    return packed(request, sheet.answer(tc.refs(user["org_id"], fresh=True), user, iid, body.answers))
+
+
+@router.post("/sheets/{iid}/undo")
+def sheet_undo(iid: str, user: dict = Depends(tc.editor)):
+    return sheet.undo(tc.refs(user["org_id"], fresh=True), user, iid)
+
+
+class SplitIn(BaseModel):
+    id: str
+    n: Optional[int] = Field(None, ge=1, le=200)
+
+
+class JoinIn(BaseModel):
+    ids: list[str] = Field(..., min_length=2, max_length=2)
+
+
+def _hand(day: str, request: Request, user: dict, do) -> Response:
+    dd = _day(day)
+    d = tp.get_day(user["org_id"], dd)
+    try:
+        res = do(dd)
+    except tp.Conflict as c:
+        raise _conflict(user, d, c)
+    return packed(request, day_out(user, d, res["rows"], batch=res["batch"], removed=res["removed"]))
+
+
+@router.post("/plan/{day}/split")
+def plan_split(day: str, body: SplitIn, request: Request, user: dict = Depends(tc.editor)):
+    return _hand(day, request, user, lambda dd: sheet.split(tc.refs(user["org_id"]), dd, body.id, tc.actor(user), body.n))
+
+
+@router.post("/plan/{day}/join")
+def plan_join(day: str, body: JoinIn, request: Request, user: dict = Depends(tc.editor)):
+    return _hand(day, request, user, lambda dd: sheet.join(tc.refs(user["org_id"]), dd, body.ids, tc.actor(user)))
+
+
 class CheckIn(BaseModel):
     changes: list[dict] = Field(..., max_length=1200)
 
@@ -603,6 +733,11 @@ class BatchIn(BaseModel):
 def plan_revert(day: str, body: BatchIn, request: Request, user: dict = Depends(tc.editor)):
     dd = _day(day)
     d = tp.get_day(user["org_id"], dd)
+    imp_ = tc.rows(supabase.table("tr_imports").select("id").eq("org_id", user["org_id"]).eq("batch_id", body.batch).limit(1)) if tc.refs(user["org_id"]).sites else []
+    if imp_:                                             # a sheet comes out whole, from both of its plan days
+        sheet.undo(tc.refs(user["org_id"]), user, imp_[0]["id"])
+        d = tp.get_day(user["org_id"], dd)
+        return packed(request, day_out(user, d, batch=body.batch, ids=list(d.rows)))
     try:
         res = tp.revert(user["org_id"], dd, body.batch, tc.actor(user))
     except tp.Conflict as c:

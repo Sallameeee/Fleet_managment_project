@@ -66,7 +66,7 @@ def _trip(refs: tc.Refs, day: date, r: dict, stops: dict, lang: str = "ar") -> d
                      "at": tc.at(day, dep + ((a - t0) % 1440 if a is not None and t0 is not None else 0)).isoformat()})
     done = bool(r.get("ended_at") or r.get("outcome"))
     return {"id": r["id"], "assignment_id": r.get("assignment_id"), "date": day.isoformat(), "direction": r["direction"],
-            "line": {"code": line.get("code"), "name": line.get("name") or r.get("name")}, "client": client.get("name"),
+            "line": {"code": line.get("code"), "name": line.get("name") or refs.row_name(r)}, "client": client.get("name") or refs.row_for(r),
             "bus": {"id": bus.get("id"), "no": bus.get("no"), "plate": bus.get("plate"), "seats": bus.get("seats")} if bus else None,
             "depart_at": tc.at(day, dep).isoformat(), "arrive_at": tc.at(day, dep + r["duration_min"]).isoformat(), "route_id": p.get("route_id"),
             "stops": rows, "expected": r.get("expected"), "note": r.get("note"),
@@ -107,7 +107,7 @@ def home(user: dict) -> dict:
         line = None
         src = row or tp.get_day(org_id, date.fromisoformat(n["plan_date"])).rows.get(n.get("plan_id")) if n.get("plan_date") else row
         if src:
-            line = (refs.lines.get(src.get("line_id")) or {}).get("name") or src.get("name")
+            line = (refs.lines.get(src.get("line_id")) or {}).get("name") or refs.row_name(src)
         out_notes.append({"id": n["id"], "kind": n["kind"], "plan_id": n.get("plan_id"), "date": n.get("plan_date"), "line": line, "at": n["created_at"],
                           "was_depart_at": tc.at(date.fromisoformat(n["plan_date"]), w["depart_min"]).isoformat() if w.get("depart_min") is not None and n.get("plan_date") else None,
                           "was_bus": (refs.vehicles.get(w.get("vehicle_id")) or {}).get("no"), "stops": (n.get("payload") or {}).get("stops")})

@@ -42,7 +42,7 @@ PARTS = {                        # weight, and the words for it are on the scree
     "safe": 0.10,                # keeps to the road's limit
 }
 HELP_POINTS = 1.2                # for each line covered for someone else (up to 5)
-COLS = "id, plan_date, line_id, direction, depart_min, driver_id, status, outcome, facts, cover, problem, sent_at, confirmed_at, base, pub, sim"
+COLS = "id, plan_date, line_id, name, direction, depart_min, driver_id, status, outcome, facts, cover, problem, sent_at, confirmed_at, base, pub, sim"
 
 
 def week_of(d: date) -> date:
@@ -73,7 +73,7 @@ def compute(rows: list, absences: list, upto: date) -> dict:
         f = r.get("facts") or {}
         if f.get("delay_s") is None or not f.get("judged"):
             continue
-        peers[(r["line_id"], r["direction"])].append(f["delay_s"])
+        peers[(r["line_id"] or r.get("name"), r["direction"])].append(f["delay_s"])
         peers2[(r["direction"], r["depart_min"] // 60)].append(f["delay_s"])
     med = {k: statistics.median(v) for k, v in peers.items() if len(v) >= 5}
     med2 = {k: statistics.median(v) for k, v in peers2.items() if len(v) >= 5}
@@ -128,7 +128,7 @@ def compute(rows: list, absences: list, upto: date) -> dict:
                 p["worst"].append((min(30, m * 1.6), r["id"], "late_start"))
         d = f.get("delay_s")
         if d is not None:
-            usual = med.get((r["line_id"], r["direction"]), med2.get((r["direction"], r["depart_min"] // 60), 0.0))
+            usual = med.get((r["line_id"] or r.get("name"), r["direction"]), med2.get((r["direction"], r["depart_min"] // 60), 0.0))
             over = (d - max(0.0, usual)) / 60
             fault = 1.0 if s is not None and s > 300 else 0.45          # left on time, then traffic: weighs less
             p["arrive"].append(1.0 if over <= 4 else _clip(1.0 - fault * (over - 4) / 14))

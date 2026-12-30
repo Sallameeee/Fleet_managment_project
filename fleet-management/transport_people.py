@@ -174,7 +174,8 @@ def code_message(refs: tc.Refs, d: dict, code: str) -> str:
 
 
 # ── drivers ─────────────────────────────────────────────────────────────────
-INFO = ("employment", "contractor", "licence_type", "licence_expiry", "usual_vehicle_id", "home_name", "home_lat", "home_lng", "notes")
+INFO = ("employment", "contractor", "licence_type", "licence_expiry", "usual_vehicle_id", "home_name", "home_lat", "home_lng", "notes",
+        "work_start_min", "work_start_max", "work_end_min", "work_end_max", "work_text", "name_aliases", "private_car")
 
 
 def _info(body: dict, refs: tc.Refs) -> dict:
@@ -189,6 +190,25 @@ def _info(body: dict, refs: tc.Refs) -> dict:
     for k in ("home_lat", "home_lng"):
         if k in f:
             f[k] = float(f[k]) if f[k] not in (None, "") else None
+    hours = [k for k in ("work_start_min", "work_start_max", "work_end_min", "work_end_max") if k in f]
+    for k in hours:
+        f[k] = int(f[k]) if f[k] not in (None, "") else None
+        if f[k] is not None and not 0 <= f[k] <= 2880:
+            raise tc.bad("ساعات العمل غير صحيحة.", "The working hours are not valid.")
+    if hours:                                            # one hour given = both ends of "8 or 9" are that hour
+        for a, b in (("work_start_min", "work_start_max"), ("work_end_min", "work_end_max")):
+            lo, hi = f.get(a), f.get(b)
+            lo, hi = lo if lo is not None else hi, hi if hi is not None else lo
+            if a in f or b in f:
+                f[a], f[b] = (min(lo, hi), max(lo, hi)) if lo is not None else (None, None)
+        if f.get("work_start_min") is not None and f.get("work_end_max") is not None and f["work_end_max"] <= f["work_start_min"]:
+            raise tc.bad("نهاية العمل يجب أن تكون بعد بدايته.", "The end must come after the start.")
+    if "work_text" in f:
+        f["work_text"] = tc.clean(f["work_text"])[:120] or None
+    if "name_aliases" in f:
+        f["name_aliases"] = [t for t in dict.fromkeys(tc.clean(x)[:80] for x in f["name_aliases"] or []) if tc.norm(t)][:20]
+    if "private_car" in f:
+        f["private_car"] = bool(f["private_car"])
     if f.get("usual_vehicle_id") and f["usual_vehicle_id"] not in refs.vehicles:
         f["usual_vehicle_id"] = None
     return f

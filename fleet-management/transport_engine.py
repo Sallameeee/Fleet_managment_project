@@ -927,7 +927,8 @@ def sweep(org_id: str, now: Optional[datetime] = None) -> None:
         if not d.rows or not d.meta.get("published_at"):
             continue
         m = tc.minute_of(day, now)
-        lost = [r for r in list(d.rows.values()) if r["status"] == "planned" and not r.get("trip_id") and not r.get("outcome") and m > r["depart_min"] + r["duration_min"] + 60]
+        lost = [r for r in list(d.rows.values()) if r["status"] == "planned" and not r.get("trip_id") and not r.get("outcome") and m > r["depart_min"] + r["duration_min"] + 60
+                and (r.get("pub") or not r.get("site_id"))]          # a work site's trip nobody was told about was not missed
         if lost and org_id not in _no_miss:
             tp.set_fields(org_id, day, [{"id": r["id"], "set": {"outcome": "missed"}} for r in lost])
 

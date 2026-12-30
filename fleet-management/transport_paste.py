@@ -176,7 +176,7 @@ def parse(text: str, refs: tc.Refs, rows: list) -> list:
     for r in rows:
         for d in (r.get("driver_id"), (r.get("base") or {}).get("driver_id")):
             if d:
-                usual.setdefault(r.get("line_id"), set()).add(d)
+                usual.setdefault(r.get("line_id") or r["id"], set()).add(d)
     out = []
     for n, raw in enumerate(text.splitlines(), 1):
         t = tc.en_digits(tc.clean(raw)).strip(" •*-–—\t.")
