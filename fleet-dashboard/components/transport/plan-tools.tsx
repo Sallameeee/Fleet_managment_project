@@ -12,7 +12,7 @@ import { useToast } from "@/lib/toast";
 import { act, addDays, api, clock, dayName, dow, fromInput, phoneShow, shortName, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import { DiffList, WaBubble, type WaDriver } from "./plan-publish";
 import { useGet, useTransport, type Plan } from "./store";
-import { LineName, Told, dirWord, driversN, linesN, whyText } from "./words";
+import { LineName, Told, dirWord, driversN, linesN, tripsN, whyText } from "./words";
 
 const Foot = ({ note, children }: { note?: React.ReactNode; children: React.ReactNode }) => (
   <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[13px] text-muted">{note}</p><div className="flex gap-2">{children}</div></div>
@@ -161,7 +161,7 @@ export function HistoryDrawer({ day, rowIds, title, onClose, plan }: { day: stri
     for (const c of data?.changes ?? []) if ((!ids || ids.has(c.plan_id)) && c.source !== "driver" && c.source !== "system") m.set(c.batch_id, [...(m.get(c.batch_id) ?? []), c]);
     return [...m];
   }, [data, rowIds]);
-  const src: Record<string, [string, string]> = { publish: ["Published", "نشر الخطة"], prepare: ["The plan was prepared", "جُهّزت الخطة"], swap: ["Swap", "تبديل"], clear: ["Cleared", "إفراغ"], copy: ["Copied from another day", "نسخ من يوم آخر"], template: ["From a saved plan", "من خطة محفوظة"], paste: ["From a pasted list", "من قائمة ملصقة"], auto: ["Filled automatically", "ملء تلقائي"], revert: ["Undo", "تراجع"], extra: ["Extra trip", "رحلة إضافية"], cover: ["Covering the line", "تغطية الخط"], bulk: ["Several lines at once", "عدة خطوط معًا"] };
+  const src: Record<string, [string, string]> = { publish: ["Published", "نشر الخطة"], prepare: ["The plan was prepared", "جُهّزت الخطة"], swap: ["Swap", "تبديل"], clear: ["Cleared", "إفراغ"], copy: ["Copied from another day", "نسخ من يوم آخر"], template: ["From a saved plan", "من خطة محفوظة"], paste: ["From a pasted list", "من قائمة ملصقة"], auto: ["Filled automatically", "ملء تلقائي"], revert: ["Undo", "تراجع"], extra: ["Extra trip", "رحلة إضافية"], cover: ["Covering the line", "تغطية الخط"], bulk: ["Several lines at once", "عدة خطوط معًا"], sheet: ["Uploaded a sheet", "رفع شيت"], sheet_undo: ["Took a sheet out", "إلغاء شيت"], split: ["Divided a trip", "تقسيم رحلة"], join: ["Joined two trips", "دمج رحلتين"], zones: ["A zone was renamed", "تغيير اسم منطقة"] };
   const say = (c: Chg) => {
     const a = c.after ?? {}, b = c.before ?? {}, r = plan.byId.get(c.plan_id);
     const out: string[] = [];
@@ -169,7 +169,7 @@ export function HistoryDrawer({ day, rowIds, title, onClose, plan }: { day: stri
     if ("vehicle_id" in a) out.push(`${tx("bus", "حافلة")} ${refs.bus.get(b.vehicle_id ?? "")?.no ?? "–"} ← ${refs.bus.get(a.vehicle_id ?? "")?.no ?? "–"}`);
     if ("depart_min" in a) out.push(`${clock(b.depart_min, lang)} ← ${clock(a.depart_min, lang)}`);
     if ("status" in a) out.push(a.status === "cancelled" ? tx("cancelled", "إلغاء") : tx("running again", "إعادة تشغيل"));
-    return { name: r?.name ?? refs.line.get(r?.line_id ?? "")?.name ?? "", dir: r?.direction, text: (lang === "ar" ? out : out.map((x) => x.split(" ← ").join(" → "))).join(sep(lang)) };
+    return { name: refs.nameOf(r), dir: r?.direction, text: (lang === "ar" ? out : out.map((x) => x.split(" ← ").join(" → "))).join(sep(lang)) };
   };
   return (
     <Drawer open onClose={onClose} title={title ?? tx("Changes to this plan", "التغييرات على هذه الخطة")}>
@@ -180,11 +180,11 @@ export function HistoryDrawer({ day, rowIds, title, onClose, plan }: { day: stri
             const undone = cs.every((c) => c.reverted_by);
             return (
               <li key={id} className={cx("py-3", undone && "opacity-55")}>
-                <div className="flex items-baseline justify-between gap-3 text-[13px]"><span className="text-fg"><bdi className="font-medium">{cs[0].actor_name ?? tx("The system", "النظام")}</bdi>{s ? <span className="text-muted">{sep(lang)}{tx(...s)}{cs[0].note && cs[0].source !== "publish" ? `: ${cs[0].note}` : ""}</span> : null}</span><span className="shrink-0 text-muted tnum">{fmtDateTime(cs[0].at, lang)}</span></div>
-                {cs[0].source === "publish" ? <p className="text-[13px] text-muted">{driversN(new Set(cs.map((c) => plan.byId.get(c.plan_id)?.driver_id)).size, lang)}</p> : (
+                <div className="flex items-baseline justify-between gap-3 text-[13px]"><span className="text-fg"><bdi className="font-medium">{cs[0].actor_name ?? tx("The system", "النظام")}</bdi>{s ? <span className="text-muted">{sep(lang)}{tx(...s)}{cs[0].note && cs[0].note !== "answer" && cs[0].source !== "publish" ? `: ${cs[0].note}` : ""}</span> : null}</span><span className="shrink-0 text-muted tnum">{fmtDateTime(cs[0].at, lang)}</span></div>
+                {cs[0].source === "sheet" || cs[0].source === "sheet_undo" ? <p className="text-[13px] text-muted">{tripsN(cs.length, lang)}</p> : cs[0].source === "publish" ? <p className="text-[13px] text-muted">{driversN(new Set(cs.map((c) => plan.byId.get(c.plan_id)?.driver_id)).size, lang)}</p> : (
                   <ul className="mt-1 space-y-0.5 text-[13px]">{shown.slice(0, 5).map((x) => <li key={x.c.id} className="truncate"><span className="text-body">{x.name}</span><span className="text-muted">{sep(lang)}{x.text}</span></li>)}{shown.length > 5 && <li className="text-muted">{tx(`and ${shown.length - 5} more`, `و${num(shown.length - 5, lang)} غيرها`)}</li>}</ul>
                 )}
-                {me.can_edit && !undone && !["publish", "prepare"].includes(cs[0].source) && <button className="link mt-1 text-[13px]" onClick={async () => { try { await act(`/plan/${day}/revert`, { batch: id }); await plan.reload(); void reload(); } catch { void reload(); } }}>{tx("Undo this", "تراجع عن هذا")}</button>}
+                {me.can_edit && !undone && !["publish", "prepare", "sheet", "sheet_undo", "zones"].includes(cs[0].source) && <button className="link mt-1 text-[13px]" onClick={async () => { try { await act(`/plan/${day}/revert`, { batch: id }); await plan.reload(); void reload(); } catch { void reload(); } }}>{tx("Undo this", "تراجع عن هذا")}</button>}
               </li>
             );
           })}

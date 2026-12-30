@@ -50,6 +50,7 @@ export function stateText(r: Row, s: LiveState | undefined, refs: Refs, minute: 
     default: {
       const bad: Record<string, [string, string]> = { no_driver: ["No driver", "بلا سائق"], no_bus: ["No bus", "بلا حافلة"], absent: ["Driver absent", "السائق غائب"], problem: ["Driver has a problem", "السائق أبلغ عن مشكلة"], bus_out: ["Bus not available", "الحافلة غير متاحة"], not_started: ["Not started", "لم تبدأ"], will_miss: ["Will not make it", "لن يلحق بالموعد"], driver_twice: ["Driver on two trips", "السائق على رحلتين"], bus_twice: ["Bus on two trips", "الحافلة على رحلتين"], breakdown: ["Broke down", "تعطلت"] };
       if (s.need && bad[s.need]) return { tone: "bad", text: tx(...bad[s.need]), sub: untilText(left, tx, lang) };
+      if (s.open && !r.driver_id) return { tone: "none", text: tx("Not given out yet", "لم تُوزّع بعد") };
       const c = r.confirmed_at || s.ok === "confirmed";
       return { tone: "none", text: untilText(left, tx, lang), sub: c ? tx("confirmed", "أكّد السائق") : r.pub ? tx("not confirmed", "لم يؤكد") : tx("not published", "لم تُنشر") };
     }
@@ -79,13 +80,12 @@ export function BusCard({ r, s, onClose, onCover, minute }: { r: Row; s: LiveSta
   const { tx, lang } = useT();
   const { refs, me } = useTransport();
   const d = refs.driver.get(r.driver_id ?? ""), say = stateText(r, s, refs, minute, tx, lang);
-  const line = refs.line.get(r.line_id ?? "");
   const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[13px] text-muted">{k}</dt><dd className="truncate text-fg">{children}</dd></div>;
   return (
     <div className="map-card rise w-[320px] max-w-full p-4 text-[14px]">
       <div className="flex items-start gap-2.5">
         <Plate n={refs.bus.get(r.vehicle_id ?? "")?.no} className="mt-0.5" />
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium text-fg">{r.name ?? line?.name}</span><bdi className="block truncate text-[13px] text-muted">{d?.name}</bdi></span>
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium text-fg">{refs.nameOf(r)}</span><bdi className="block truncate text-[13px] text-muted">{d?.name}</bdi></span>
         <button onClick={onClose} className="btn btn-icon btn-sm -me-1.5 -mt-1" aria-label={tx("Close", "إغلاق")}><Ic n="close" size={16} /></button>
       </div>
       <p className="mt-3 flex items-center gap-2"><Dot tone={say.tone} hollow={say.tone === "none"} live={s.s === "running" && !s.lost} /><span className={cx("font-medium", say.tone === "warn" ? "text-warn" : say.tone === "bad" ? "text-bad" : "text-fg")}>{say.text}</span>{say.sub && <span className="text-muted">{say.sub}</span>}</p>
@@ -109,7 +109,7 @@ export function BusCard({ r, s, onClose, onCover, minute }: { r: Row; s: LiveSta
 /** Why a line is in the list of things to do. */
 export function attentionText(a: Attention, r: Row, refs: Refs, byId: Map<string, Row>, tx: Tx, lang: string): string {
   const name = refs.driver.get(a.was ?? r.driver_id ?? "")?.name ?? "";
-  const other = a.other ? byId.get(a.other) : undefined, on = other ? other.name ?? refs.line.get(other.line_id ?? "")?.name ?? "" : "";
+  const other = a.other ? byId.get(a.other) : undefined, on = refs.nameOf(other);
   const p = a.problem ? tx(...(PROBLEM[a.problem] ?? PROBLEM.other)) : "";
   switch (a.kind) {
     case "no_driver": return name ? tx(`No driver. ${name} was removed from it.`, `بلا سائق. كان عليه ${name}.`) : tx("No driver", "بلا سائق");

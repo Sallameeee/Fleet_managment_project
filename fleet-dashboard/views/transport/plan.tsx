@@ -19,12 +19,19 @@ import { PlanBoard } from "@/components/transport/plan-board";
 import { PublishDialog } from "@/components/transport/plan-publish";
 import { CopyDialog, DriverMessage, ExtraDialog, FillDialog, HistoryDrawer, PasteDialog, Unconfirmed } from "@/components/transport/plan-tools";
 import { PersonDrawer } from "@/components/transport/person";
+import { SheetPlan } from "@/components/transport/sheet-plan";
 import { after, agree, LineName, dirWord, driversN, issueText, linesN, tripsN, whyText } from "@/components/transport/words";
 
 type Filter = "all" | "need" | "changed" | "waiting";
 type Open = null | "publish" | "copy" | "templates" | "extra" | "paste" | "fill" | "history" | "help" | "start" | "scope" | { note: Group } | { message: string } | { person: ["driver" | "vehicle", string] } | { who: Group } | { pub: string[] };
 
+/** A company that receives daily sheets plans by trips; every other company plans by lines. */
 export default function PlanPage() {
+  const { refs } = useTransport();
+  return refs.sites.length ? <SheetPlan /> : <LinePlan />;
+}
+
+function LinePlan() {
   const { tx, lang } = useT();
   const { refs, me } = useTransport();
   const toast = useToast();
@@ -72,7 +79,7 @@ export default function PlanPage() {
   live.current = { plan, o, withBus, byKey, refs };
   const act = useMemo<PlanActions>(() => {
     const L = () => live.current;
-    const nm = (r?: Row) => r?.name ?? L().refs.line.get(r?.line_id ?? "")?.name ?? "";
+    const nm = (r?: Row) => L().refs.nameOf(r);
     return {
       driver: (take, id) => {
         const x = giveDriver(L().refs, L().plan.rows, take, id, L().plan.day, L().withBus);

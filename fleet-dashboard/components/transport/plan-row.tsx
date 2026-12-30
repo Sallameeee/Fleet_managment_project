@@ -19,6 +19,7 @@ export type Group = {
 /** Is the row different from the company's usual plan? */
 export const changedRow = (r: Row) => {
   const b = r.base ?? {};
+  if (r.site_id) return r.status === "cancelled";                // a work site has no usual plan to differ from
   if (r.source === "extra" || !r.run_id) return true;
   return r.status === "cancelled" || (["driver_id", "vehicle_id", "depart_min"] as const).some((k) => k in b && b[k] !== r[k]);
 };
@@ -45,8 +46,8 @@ export function groupsOf(rows: Row[], refs: Refs, issues: Record<string, Issue[]
     const seen = new Set<string>();
     const uniq = all.filter(({ i }) => { const k = `${i.code}:${i.usual ?? ""}`; if (["no_driver", "no_bus", "driver_off", "bus_off", "bus_small", "licence_class", "driver_licence", "bus_licence", "pref_avoid", "pref_never"].includes(i.code) && seen.has(k)) return false; seen.add(k); return true; });
     const open = uniq.filter(({ i }) => !i.ok);
-    const name = rs[0].name ?? line?.name ?? "";
-    const client = refs.client.get(rs[0].client_id ?? "")?.name ?? "";
+    const name = refs.nameOf(rs[0]);
+    const client = refs.forOf(rs[0]);
     const dn = [...ds].map((d) => refs.driver.get(d ?? "")?.name ?? "").join(" "), bn = [...bs].map((b) => refs.bus.get(b ?? "")?.no ?? "").join(" ");
     return {
       key, line: rs[0].line_id, name, code: line?.code ?? null, client, clientId: rs[0].client_id, ins: rs.filter((r) => r.direction === "in"), outs: rs.filter((r) => r.direction === "out"), rows: rs, live, first: Math.min(...rs.map((r) => r.depart_min)),

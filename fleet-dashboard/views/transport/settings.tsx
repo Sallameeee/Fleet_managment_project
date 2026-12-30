@@ -12,21 +12,23 @@ import { useToast } from "@/lib/toast";
 import { act, clock, dayName, fold, phoneShow, toInput, fromInput, today, type Settings } from "@/lib/transport";
 import { WaBubble } from "@/components/transport/plan-publish";
 import { PrefDialog, PrefRow } from "@/components/transport/person";
+import { SitesTab } from "@/components/transport/sites";
 import { useGet, useTransport } from "@/components/transport/store";
 
 type SetOut = { settings: Settings; whatsapp: { active: boolean; reason: string | null; preview: Record<string, string> | null; templates: Record<string, string> } };
-type Tab = "plan" | "whatsapp" | "tracking" | "days" | "notes" | "team";
+type Tab = "sites" | "plan" | "whatsapp" | "tracking" | "days" | "notes" | "team";
 
 export default function SettingsPage() {
   const { tx } = useT();
-  const { me } = useTransport();
+  const { me, refs } = useTransport();
   const params = useSearchParams(), router = useRouter(), path = usePathname();
-  const tab = (params.get("tab") as Tab) || "plan";
+  const sites = refs.sites.length > 0;
+  const tab = (params.get("tab") as Tab) || (sites ? "sites" : "plan");
   return (
     <>
       <PageHeader title={tx("Settings", "الإعدادات")} />
-      <Tabs<Tab> className="mb-7" value={tab} onChange={(t) => router.replace(`${path}?tab=${t}`, { scroll: false })} tabs={[{ value: "plan" as Tab, label: tx("Plan rules", "قواعد الخطة") }, { value: "whatsapp" as Tab, label: tx("WhatsApp", "واتساب") }, { value: "tracking" as Tab, label: tx("Tracking", "التتبع") }, { value: "days" as Tab, label: tx("Days off and shifts", "العطلات والورديات") }, { value: "notes" as Tab, label: tx("Notes and preferences", "الملاحظات والتفضيلات") }, ...(me.can_admin ? [{ value: "team" as Tab, label: tx("Office users", "مستخدمو المكتب") }] : [])]} />
-      <div className="max-w-[880px]">{tab === "plan" ? <Rules /> : tab === "whatsapp" ? <WhatsApp /> : tab === "tracking" ? <Tracking /> : tab === "days" ? <Days /> : tab === "notes" ? <Notes /> : <Team />}</div>
+      <Tabs<Tab> className="mb-7" value={tab} onChange={(t) => router.replace(`${path}?tab=${t}`, { scroll: false })} tabs={[...(sites || tab === "sites" ? [{ value: "sites" as Tab, label: tx("Sites and zones", "المواقع والمناطق") }] : []), { value: "plan" as Tab, label: tx("Plan rules", "قواعد الخطة") }, { value: "whatsapp" as Tab, label: tx("WhatsApp", "واتساب") }, { value: "tracking" as Tab, label: tx("Tracking", "التتبع") }, { value: "days" as Tab, label: tx("Days off and shifts", "العطلات والورديات") }, { value: "notes" as Tab, label: tx("Notes and preferences", "الملاحظات والتفضيلات") }, ...(me.can_admin ? [{ value: "team" as Tab, label: tx("Office users", "مستخدمو المكتب") }] : [])]} />
+      <div className="max-w-[880px]">{tab === "sites" ? <Sites /> : tab === "plan" ? <Rules /> : tab === "whatsapp" ? <WhatsApp /> : tab === "tracking" ? <Tracking /> : tab === "days" ? <Days /> : tab === "notes" ? <Notes /> : <Team />}</div>
     </>
   );
 }
@@ -44,6 +46,11 @@ function Num({ value, onSave, unit, min, max, disabled, label }: { value: number
   const [v, setV] = useState<string | null>(null);
   const done = () => { if (v === null) return; const n = Number(v); setV(null); if (v !== "" && n >= min && n <= max && n !== value) onSave(n); };
   return <span className="inline-flex items-center gap-2"><input type="number" className="field field-sm !w-[78px] text-center tnum" aria-label={label} min={min} max={max} disabled={disabled} value={v ?? value} onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} /><span className="text-[13px] text-muted">{unit}</span></span>;
+}
+
+function Sites() {
+  const { data, save } = useSettings();
+  return <SitesTab settings={data?.settings} save={save} Num={Num} />;
 }
 
 function Rules() {

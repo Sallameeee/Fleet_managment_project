@@ -485,3 +485,13 @@ html.v3.tr .seg button { height: 30px; }
   html.v3.tr .tr-todo > :first-child { flex-basis: 100%; }
   html.v3.tr .tr-bar > .w-full:first-child { width: auto; flex: 1 1 170px; }
 }
+
+/* a work site's trip in its hour: one line on a laptop, two on a phone */
+.tr-trip { display: grid; grid-template-columns: minmax(0, 1.5fr) 96px 104px minmax(0, 1fr) 92px; align-items: center; gap: 2px 18px; min-height: 56px; padding: 7px 0; padding-inline-start: 108px; border-top: 1px solid rgb(var(--line) / .6); content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.tr-trip.is-fresh { animation: tr-flash-bg 1.5s ease-out; }
+@keyframes tr-flash-bg { 0%, 30% { background: rgb(var(--accent-soft)); } }
+@media (max-width: 1023px) { .tr-trip { padding-inline-start: 0; } }
+@media (max-width: 719px) {
+  .tr-trip { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "z n" "z k" "d b"; gap: 2px 12px; white-space: nowrap; padding: 10px 0; contain-intrinsic-size: auto 88px; }
+  .tr-trip .z { grid-area: z; } .tr-trip .n { grid-area: n; text-align: end; } .tr-trip .k { grid-area: k; text-align: end; } .tr-trip .d { grid-area: d; align-self: start; } .tr-trip .b { grid-area: b; justify-self: end; }
+}

@@ -32,7 +32,7 @@ export default function MapPage() {
   const [fit, setFit] = useState<Fit | null>(null);
   const s = fold(q);
   const ok = useCallback((r: Row, st: LiveState) => (!client || r.client_id === client) && (show === "all" || (show === "ok") === (paceOf(st) === "on_time" && !st.red))
-    && (!s || match(fold(`${r.name ?? refs.line.get(r.line_id ?? "")?.name} ${refs.driver.get(r.driver_id ?? "")?.name ?? ""} ${refs.bus.get(r.vehicle_id ?? "")?.no ?? ""} ${refs.client.get(r.client_id ?? "")?.name ?? ""}`), s) > 0), [client, show, s, refs]);
+    && (!s || match(fold(`${refs.nameOf(r)} ${refs.driver.get(r.driver_id ?? "")?.name ?? ""} ${refs.bus.get(r.vehicle_id ?? "")?.no ?? ""} ${refs.forOf(r)}`), s) > 0), [client, show, s, refs]);
   const buses = useBuses(day, pick, ok, parked);
   const running = useMemo(() => (live ? Object.entries(live.states).filter(([id, x]) => x.s === "running" && byId.has(id)).map(([id, x]) => ({ r: byId.get(id)!, s: x })) : []), [live, byId]);
   const list = useMemo(() => running.filter((x) => ok(x.r, x.s)).sort((a, b) => Number(!!b.s.red) - Number(!!a.s.red) || (b.s.delay_s ?? 0) - (a.s.delay_s ?? 0)), [running, ok]);
@@ -58,8 +58,8 @@ export default function MapPage() {
             </div>
             {running.length > 0 && <button className="btn btn-icon btn-sm" onClick={() => setSide(!side)} aria-expanded={side} aria-label={tx("Show or hide the list", "إظهار القائمة أو إخفاؤها")}><Ic n="chevron" size={16} className={side ? "rotate-180" : ""} /></button>}
           </div>
-          {live && !running.length && <p className="mt-1.5 text-[13.5px] text-muted">{refs.lines.length ? tx("No bus is on the road now. Each one appears here by itself when its trip starts.", "لا توجد حافلات على الطريق الآن. تظهر كل حافلة هنا تلقائيًا عند بدء رحلتها.") : tx("Buses appear here once they have trips and a driver starts one.", "تظهر الحافلات هنا عندما تصبح لها رحلات ويبدأ السائق رحلته.")}</p>}
-          {live && !running.length && <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2"><Link className="link text-[13.5px]" href={refs.lines.length ? "/transport/plan" : "/transport/today"}>{refs.lines.length ? tx("Open tomorrow's plan", "افتح خطة الغد") : tx("See what is left to set up", "اعرض خطوات التجهيز")}</Link>
+          {live && !running.length && <p className="mt-1.5 text-[13.5px] text-muted">{refs.lines.length || refs.sites.length ? tx("No bus is on the road now. Each one appears here by itself when its trip starts.", "لا توجد حافلات على الطريق الآن. تظهر كل حافلة هنا تلقائيًا عند بدء رحلتها.") : tx("Buses appear here once they have trips and a driver starts one.", "تظهر الحافلات هنا عندما تصبح لها رحلات ويبدأ السائق رحلته.")}</p>}
+          {live && !running.length && <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2"><Link className="link text-[13.5px]" href={refs.lines.length || refs.sites.length ? "/transport/plan" : "/transport/today"}>{refs.lines.length || refs.sites.length ? tx("Open tomorrow's plan", "افتح خطة الغد") : tx("See what is left to set up", "اعرض خطوات التجهيز")}</Link>
             {live.parked.length > 0 && <label className="flex cursor-pointer items-center gap-2 text-[13.5px] text-body"><input type="checkbox" checked={parked} onChange={(e) => setParked(e.target.checked)} />{tx("Parked buses", "الحافلات المتوقفة")}</label>}</p>}
           {running.length > 0 && side && <div className="mt-3 flex gap-2">
             <SearchBox value={q} onChange={setQ} placeholder={tx("Bus, driver or line", "حافلة أو سائق أو خط")} className="min-w-0 flex-1" onEnter={() => list[0] && go(list[0].r.id)} />
@@ -78,7 +78,7 @@ export default function MapPage() {
               <button key={r.id} onClick={() => go(r.id)} className={cx("pop-item !min-h-[42px] !gap-2.5 !px-3.5 !py-1.5", pick === r.id && "is-active")}>
                 <Dot tone={say.tone} hollow={say.tone === "none"} />
                 <span className="w-[40px] shrink-0"><Plate n={refs.bus.get(r.vehicle_id ?? "")?.no} /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-fg">{r.name ?? refs.line.get(r.line_id ?? "")?.name}</span>{!quiet && <span className={cx("block text-[13px]", say.tone === "bad" ? "text-bad" : say.tone === "warn" ? "text-warn" : "text-muted")}>{say.text}{say.sub ? ` ${say.sub}` : ""}</span>}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-fg">{refs.nameOf(r)}</span>{!quiet && <span className={cx("block text-[13px]", say.tone === "bad" ? "text-bad" : say.tone === "warn" ? "text-warn" : "text-muted")}>{say.text}{say.sub ? ` ${say.sub}` : ""}</span>}</span>
                 {quiet && <span className="sr-only">{say.text}</span>}
               </button>
             );

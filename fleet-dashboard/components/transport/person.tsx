@@ -6,16 +6,16 @@
 
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
-import { Avatar, Bus as Plate, Chip, Confirm, Dialog, Drawer, Field, Ic, Menu, Segmented, Sk, cx, num, telHref, type Tone } from "@/components/ui";
+import { Avatar, Bus as Plate, Chip, Confirm, Dialog, Drawer, Field, Ic, Menu, Segmented, Sk, Switch, cx, num, telHref, type Tone } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
-import { act, addDays, clock, dayName, phoneShow, shortName, today, type Absence, type Bus, type Driver, type Pref, type Row } from "@/lib/transport";
+import { act, addDays, clock, fromInput, toInput, dayName, phoneShow, shortName, today, type Absence, type Bus, type Driver, type Pref, type Row } from "@/lib/transport";
 import { PlaceSearch } from "./places";
 import { DriverRating } from "./rating";
 import { paceOfTrip, paceText } from "./pace";
 import { useGet, useTransport } from "./store";
-import { DirMark, LEAVE, LICENCE, linesN, offText, tripsN } from "./words";
+import { DirMark, LEAVE, LICENCE, hoursText, linesN, offText, tripsN } from "./words";
 
 type Kind = "driver" | "vehicle";
 type Past = Row & { plan_date: string; facts: { delay_s?: number | null; start_delay_s?: number | null } | null };
@@ -57,6 +57,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
   const status = (s: string, ok: string) => run(async () => { const r = await act(`/${path}/${id}/status`, { status: s }); if (s !== "active" && (r.lines as string[])?.length) setPop("hand"); }, ok);
   const holds = data?.holds.lines ?? [];
   const gone = x.status === "removed";
+  const mates = refs.driversOf(d ? d.usual_vehicle_id : id), shared = mates.length > 1 ? mates.filter((q) => q.id !== id) : [];
   const usual = refs.lines.filter((l) => (kind === "driver" ? l.default_driver_id : l.default_vehicle_id) === id);
 
   return (
@@ -85,22 +86,24 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
 
       <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-[14px]">
         {d ? <>
-          <Fact k={tx("Mobile", "الموبايل")}>{d.phone ? <bdi dir="ltr" className="tnum">{phoneShow(d.phone)}</bdi> : <span className="text-warn">{tx("Missing", "غير مسجل")}</span>}</Fact>
+          <Fact k={tx("Mobile", "الموبايل")}>{d.phone ? <bdi dir="ltr" className="tnum">{phoneShow(d.phone)}</bdi> : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("Missing", "غير مسجل")}</span>}</Fact>
           <Fact k={tx("Usual bus", "الحافلة المعتادة")}>{d.usual_vehicle_id || usual[0]?.default_vehicle_id ? <Plate n={refs.bus.get((d.usual_vehicle_id ?? usual[0]?.default_vehicle_id)!)?.no} /> : "–"}</Fact>
           <Fact k={tx("Licence", "الرخصة")}><Exp d={d.licence_expiry} t={d.licence_type ? tx(...LICENCE[d.licence_type]) : null} /></Fact>
           <Fact k={tx("Works as", "جهة العمل")}>{d.employment === "subcontractor" ? d.contractor || tx("Subcontractor", "متعاقد") : tx("Company driver", "سائق الشركة")}</Fact>
-          <Fact k={tx("Lives in", "السكن")}>{d.home_name || "–"}</Fact>
-          <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه رمز ولم يدخل بعد") : <span className="text-warn">{tx("No code yet", "بلا رمز بعد")}</span>}</Fact>
+          <Fact k={refs.sites.length ? tx("The bus sleeps at", "مبيت الحافلة") : tx("Lives in", "السكن")}>{d.home_name || "–"}</Fact>
+          <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه رمز ولم يدخل بعد") : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("No code yet", "بلا رمز بعد")}</span>}</Fact>
+          {(refs.sites.length > 0 || hoursText(d, tx, lang)) && <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{tx("Working hours", "ساعات العمل")}</dt><dd className="mt-0.5 text-fg">{hoursText(d, tx, lang) ?? <span className="text-muted">{tx("Not known yet", "غير معروفة بعد")}</span>}{d.private_car ? `${sep(lang)}${tx("drives a private car", "يقود سيارة خاصة")}` : ""}{d.work_text ? <span className="block text-[13px] text-muted">{d.work_text}</span> : null}</dd></div>}
         </> : <>
           <Fact k={tx("Plate", "اللوحة")}><bdi>{b!.plate || "–"}</bdi></Fact>
-          <Fact k={tx("Seats", "المقاعد")}>{b!.seats ? num(b!.seats, lang) : <span className="text-warn">{tx("Unknown", "غير معروفة")}</span>}</Fact>
+          <Fact k={tx("Seats", "المقاعد")}>{b!.seats ? num(b!.seats, lang) : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("Unknown", "غير معروفة")}</span>}</Fact>
           <Fact k={tx("Model", "الطراز")}>{b!.model || "–"}</Fact>
           <Fact k={tx("Licence", "الرخصة")}><Exp d={b!.licence_expiry} /></Fact>
           <Fact k={tx("Owner", "الملكية")}>{b!.ownership === "subcontractor" ? b!.contractor || tx("Subcontractor", "متعاقد") : tx("The company", "الشركة")}</Fact>
-          <Fact k={tx("Usual driver", "السائق المعتاد")}>{refs.drivers.find((q) => q.usual_vehicle_id === id)?.name ?? "–"}</Fact>
+          <Fact k={shared.length ? tx("Usual drivers", "السائقون المعتادون") : tx("Usual driver", "السائق المعتاد")}>{mates.map((q) => q.name).join(sep(lang)) || "–"}</Fact>
         </>}
         <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{usual.length > 1 ? tx("Usual lines", "الخطوط المعتادة") : tx("Usual line", "الخط المعتاد")}</dt><dd className="mt-0.5 text-fg">{usual.length ? usual.map((l) => l.name).join(sep(lang)) : <span className="text-muted">{kind === "driver" ? tx("None", "لا يوجد") : tx("Spare", "احتياطية")}</span>}</dd></div>
       </dl>
+      {shared.length > 0 && <p className="note mt-4"><Ic n="people" size={16} className="mt-0.5" /><span>{d ? tx(`Shares bus ${refs.bus.get(d.usual_vehicle_id!)?.no} with ${shared.map((q) => q.name).join(" and ")}.`, `يتشارك الحافلة ${refs.bus.get(d.usual_vehicle_id!)?.no} مع ${shared.map((q) => q.name).join(" و")}.`) : <>{tx("Shared by:", "يتشاركها:")}{mates.map((q) => <span key={q.id} className="block"><bdi>{q.name}</bdi>{hoursText(q, tx, lang) ? <span className="text-muted">{sep(lang)}{hoursText(q, tx, lang)}</span> : null}</span>)}</>}</span></p>}
       {x.status !== "active" && x.status_note && <p className="mt-3 text-[13px] text-muted">{x.status_note}</p>}
       {d?.notes && <p className="mt-3 text-[13px] text-muted">{d.notes}</p>}
 
@@ -150,7 +153,7 @@ function TripLine({ t, kind, past = false }: { t: Past; kind: Kind; past?: boole
       <span className="w-[86px] shrink-0 text-muted">{shortDay(t.plan_date, lang)}</span>
       <DirMark d={t.direction} />
       <span className="w-[64px] shrink-0 tnum">{clock(t.depart_min, lang)}</span>
-      {past ? <Link className="min-w-0 flex-1 truncate text-fg hover:underline" href={`/transport/trips/${t.id}`}>{refs.line.get(t.line_id ?? "")?.name}</Link> : <span className="min-w-0 flex-1 truncate text-fg">{refs.line.get(t.line_id ?? "")?.name}</span>}
+      {past ? <Link className="min-w-0 flex-1 truncate text-fg hover:underline" href={`/transport/trips/${t.id}`}>{refs.nameOf(t)}</Link> : <span className="min-w-0 flex-1 truncate text-fg">{refs.nameOf(t)}</span>}
       {past ? <span className={cx("shrink-0 text-[13px]", t.outcome === "missed" ? "text-bad" : t.outcome === "late" ? "text-warn" : "text-muted")}>{t.outcome === "missed" ? tx("Missed", "لم تتم") : paceText(paceOfTrip(t.outcome), t.facts?.delay_s, tx, lang)}</span> : kind === "driver" ? <Plate n={refs.bus.get(t.vehicle_id ?? "")?.no} /> : <span className="shrink-0 text-muted">{shortName(refs.driver.get(t.driver_id ?? "")?.name)}</span>}
     </li>
   );
@@ -310,7 +313,11 @@ export function CodeDialog({ ids, onClose, given }: { ids: string[]; onClose: ()
 export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () => void; onSaved?: (id: string) => void }) {
   const { tx } = useT();
   const { refs, reload } = useTransport();
-  const [v, setV] = useState<Record<string, string>>({ name: d?.name ?? "", phone: phoneShow(d?.phone).replace(/ /g, ""), licence_type: d?.licence_type ?? "", licence_expiry: d?.licence_expiry ?? "", employment: d?.employment ?? "employee", contractor: d?.contractor ?? "", usual_vehicle_id: d?.usual_vehicle_id ?? "", home_name: d?.home_name ?? "", home_lat: d?.home_lat != null ? String(d.home_lat) : "", home_lng: d?.home_lng != null ? String(d.home_lng) : "", notes: d?.notes ?? "" });
+  const [v, setV] = useState<Record<string, string>>({ name: d?.name ?? "", phone: phoneShow(d?.phone).replace(/ /g, ""), licence_type: d?.licence_type ?? "", licence_expiry: d?.licence_expiry ?? "", employment: d?.employment ?? "employee", contractor: d?.contractor ?? "", usual_vehicle_id: d?.usual_vehicle_id ?? "", home_name: d?.home_name ?? "", home_lat: d?.home_lat != null ? String(d.home_lat) : "", home_lng: d?.home_lng != null ? String(d.home_lng) : "", notes: d?.notes ?? "", work_text: d?.work_text ?? "", name_aliases: (d?.name_aliases ?? []).join("، ") });
+  const hh = (m?: number | null) => (m == null ? "" : toInput(m));
+  const [h, setH] = useState({ a: hh(d?.work_start_min), b: d?.work_start_max !== d?.work_start_min ? hh(d?.work_start_max) : "", c: hh(d?.work_end_min), d: d?.work_end_max !== d?.work_end_min ? hh(d?.work_end_max) : "" });
+  const [car, setCar] = useState(!!d?.private_car);
+  const sheets = refs.sites.length > 0;
   const [round, setRound] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -318,7 +325,13 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
   const set = (k: string) => (e: { target: { value: string } }) => setV((x) => ({ ...x, [k]: e.target.value }));
   const save = async (more: boolean) => {
     setBusy(true); setErr(null);
-    const body = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.trim() === "" ? null : x.trim()]));
+    const { work_text, name_aliases, ...rest } = v;
+    const body: Record<string, unknown> = Object.fromEntries(Object.entries(rest).map(([k, x]) => [k, x.trim() === "" ? null : x.trim()]));
+    if (sheets) {
+      const start = fromInput(h.a), after = (m: number | null, from: number | null) => (m !== null && from !== null && m <= from ? m + 1440 : m);   // an end at or before the start is the next morning
+      const start2 = fromInput(h.b), end = after(fromInput(h.c), start);
+      Object.assign(body, { work_start_min: start, work_start_max: start2 ?? start, work_end_min: end, work_end_max: after(fromInput(h.d), start) ?? end, work_text: work_text.trim() || null, name_aliases: name_aliases.split(/[\n,،;]+/).map((x) => x.trim()).filter(Boolean), private_car: car });
+    }
     try {
       if (d) { await act(`/drivers/${d.id}`, body, "PATCH"); await reload(); onClose(); return; }
       const r = await act("/drivers", { ...body, with_code: true });
@@ -340,7 +353,18 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
         <Field label={tx("Licence", "نوع الرخصة")}><select className="field" value={v.licence_type} onChange={set("licence_type")}><option value="">–</option>{Object.entries(LICENCE).map(([k, w]) => <option key={k} value={k}>{tx(...w)}</option>)}</select></Field>
         <Field label={tx("Licence expires", "انتهاء الرخصة")}><input type="date" className="field" value={v.licence_expiry} onChange={set("licence_expiry")} /></Field>
         <Field label={tx("Usual bus", "الحافلة المعتادة")}><select className="field" value={v.usual_vehicle_id} onChange={set("usual_vehicle_id")}><option value="">–</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select></Field>
-        <Field label={tx("Lives in", "السكن")} hint={v.home_lat ? tx("Placed on the map, used to find who is nearest.", "حُدد مكانه على الخريطة، ويُستخدم لمعرفة الأقرب.") : tx("Pick it from the list, so it counts when looking for the nearest.", "اختره من القائمة ليُحسب عند البحث عن الأقرب.")}><PlaceSearch key={round} value={v.home_name} placeholder={tx("Area or street", "المنطقة أو الشارع")} onText={(t) => setV((x) => ({ ...x, home_name: t, home_lat: "", home_lng: "" }))} onPick={(r) => setV((x) => ({ ...x, home_name: r.name, home_lat: String(r.center[1]), home_lng: String(r.center[0]) }))} /></Field>
+        <Field label={sheets ? tx("The bus sleeps at", "مبيت الحافلة") : tx("Lives in", "السكن")} hint={v.home_lat ? tx("Placed on the map, used to find who is nearest.", "حُدد مكانه على الخريطة، ويُستخدم لمعرفة الأقرب.") : tx("Pick it from the list, so it counts when looking for the nearest.", "اختره من القائمة ليُحسب عند البحث عن الأقرب.")}><PlaceSearch key={round} value={v.home_name} placeholder={tx("Area or street", "المنطقة أو الشارع")} onText={(t) => setV((x) => ({ ...x, home_name: t, home_lat: "", home_lng: "" }))} onPick={(r) => setV((x) => ({ ...x, home_name: r.name, home_lat: String(r.center[1]), home_lng: String(r.center[0]) }))} /></Field>
+        {sheets && <>
+          <div className="sm:col-span-2"><span className="lbl">{tx("Working hours", "ساعات العمل")}</span>
+            <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-x-2.5 gap-y-2 text-[14px] text-muted sm:max-w-[420px]">
+              <span>{tx("From", "من")}</span><input type="time" className="field field-sm" aria-label={tx("Starts at", "يبدأ")} value={h.a} onChange={(e) => setH({ ...h, a: e.target.value })} /><span>{tx("or", "أو")}</span><input type="time" className="field field-sm" aria-label={tx("Or starts at", "أو يبدأ")} value={h.b} onChange={(e) => setH({ ...h, b: e.target.value })} />
+              <span>{tx("To", "إلى")}</span><input type="time" className="field field-sm" aria-label={tx("Ends at", "ينتهي")} value={h.c} onChange={(e) => setH({ ...h, c: e.target.value })} /><span>{tx("or", "أو")}</span><input type="time" className="field field-sm" aria-label={tx("Or ends at", "أو ينتهي")} value={h.d} onChange={(e) => setH({ ...h, d: e.target.value })} />
+            </div>
+            <p className="mt-1.5 text-[13px] text-muted">{tx("The second hour is only for “8 or 9”. An end before the start is the next morning.", "الساعة الثانية فقط إذا كان الموعد «٨ أو ٩». النهاية قبل البداية تعني صباح اليوم التالي.")}</p></div>
+          <Field label={tx("The hours in your words", "الساعات بكلماتك")}><input className="field" value={v.work_text} maxLength={120} onChange={set("work_text")} /></Field>
+          <Field label={tx("Other spellings of the name", "كتابات أخرى للاسم")}><input className="field" value={v.name_aliases} onChange={set("name_aliases")} /></Field>
+          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] sm:col-span-2"><Switch checked={car} label={tx("Drives a private car", "يقود سيارة خاصة")} onChange={setCar} />{tx("Drives a private car", "يقود سيارة خاصة")}</label>
+        </>}
         <Field label={tx("Works as", "جهة العمل")}><select className="field" value={v.employment} onChange={set("employment")}><option value="employee">{tx("Company driver", "سائق الشركة")}</option><option value="subcontractor">{tx("Subcontractor", "متعاقد")}</option></select></Field>
         {v.employment === "subcontractor" && <Field label={tx("Contractor", "اسم المقاول")}><input className="field" value={v.contractor} onChange={set("contractor")} /></Field>}
         <Field label={tx("Notes", "ملاحظات")} className="sm:col-span-2"><textarea className="field min-h-[60px]" value={v.notes} onChange={set("notes")} /></Field>
@@ -353,7 +377,8 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
 export function BusForm({ b, onClose }: { b?: Bus; onClose: () => void }) {
   const { tx } = useT();
   const { refs, reload } = useTransport();
-  const own = b ? refs.drivers.find((d) => d.usual_vehicle_id === b.id)?.id ?? "" : "";
+  const mates = refs.driversOf(b?.id), many = mates.length > 1;               // a shared bus is changed from each driver
+  const own = mates[0]?.id ?? "";
   const [v, setV] = useState<Record<string, string>>({ no: b?.no ?? "", plate: b?.plate ?? "", seats: b?.seats ? String(b.seats) : "", model: b?.model ?? "", ownership: b?.ownership ?? "owned", contractor: b?.contractor ?? "", licence_expiry: b?.licence_expiry ?? "" });
   const [who, setWho] = useState(own);
   const [err, setErr] = useState<string | null>(null);
@@ -379,7 +404,7 @@ export function BusForm({ b, onClose }: { b?: Bus; onClose: () => void }) {
         <Field label={tx("Seats", "عدد المقاعد")}><input className="field" inputMode="numeric" value={v.seats} onChange={(e) => setV((x) => ({ ...x, seats: e.target.value.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/\D/g, "") }))} /></Field>
         <Field label={tx("Model", "الطراز")}><input className="field" value={v.model} onChange={set("model")} /></Field>
         <Field label={tx("Licence expires", "انتهاء الرخصة")}><input type="date" className="field" value={v.licence_expiry} onChange={set("licence_expiry")} /></Field>
-        <Field label={tx("Usual driver", "السائق المعتاد")}><select className="field" value={who} onChange={(e) => setWho(e.target.value)}><option value="">–</option>{refs.drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+        <Field label={many ? tx("Usual drivers", "السائقون المعتادون") : tx("Usual driver", "السائق المعتاد")}>{many ? <p className="py-2 text-[14px] text-body">{mates.map((d) => d.name).join(" + ")}</p> : <select className="field" value={who} onChange={(e) => setWho(e.target.value)}><option value="">–</option>{refs.drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</Field>
         <Field label={tx("Owner", "الملكية")}><select className="field" value={v.ownership} onChange={set("ownership")}><option value="owned">{tx("The company", "الشركة")}</option><option value="subcontractor">{tx("Subcontractor", "متعاقد")}</option></select></Field>
         {v.ownership === "subcontractor" && <Field label={tx("Contractor", "اسم المقاول")}><input className="field" value={v.contractor} onChange={set("contractor")} /></Field>}
         <button type="submit" hidden />

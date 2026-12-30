@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Bus as Plate, Dot, cx, num, plural, type Tone } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { fmtSpan, fmtTime } from "@/lib/time";
-import { clock, dayName, shortName, type Dir, type Issue, type Off, type Refs, type Row, type Why } from "@/lib/transport";
+import { clock, dayName, shortName, type Dir, type Driver, type Issue, type Off, type Refs, type Row, type Why } from "@/lib/transport";
 
 type Tx = (en: string, ar: string) => string;
 
@@ -20,6 +20,14 @@ export const driversN = (n: number, lang: string) => plural(n, lang, ["driver", 
 export const tripsN = (n: number, lang: string) => plural(n, lang, ["trip", "trips"], ["رحلة واحدة", "رحلتان", "رحلات", "رحلة"]);
 export const stopsN = (n: number, lang: string) => plural(n, lang, ["stop", "stops"], ["محطة واحدة", "محطتان", "محطات", "محطة"]);
 export const busesN = (n: number, lang: string) => plural(n, lang, ["bus", "buses"], ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"]);
+export const peopleN = (n: number, lang: string) => plural(n, lang, ["person", "people"], ["موظف واحد", "موظفان", "موظفين", "موظفًا"]);
+/** A driver's own hours: "from 8:00 or 9:00 AM to 6:00 PM". The end may be past midnight. */
+export function hoursText(d: Pick<Driver, "work_start_min" | "work_start_max" | "work_end_min" | "work_end_max">, tx: (e: string, a: string) => string, lang: string): string | null {
+  const one = (a?: number | null, b?: number | null) => (a == null ? null : b != null && b !== a ? `${clock(a, lang)}${tx(" or ", " أو ")}${clock(b, lang)}` : clock(a, lang));
+  const s = one(d.work_start_min, d.work_start_max), e = one(d.work_end_min, d.work_end_max);
+  return s && e ? tx(`${s} to ${e}`, `من ${s} إلى ${e}`) : s ? tx(`from ${s}`, `من ${s}`) : e ? tx(`until ${e}`, `حتى ${e}`) : null;
+}
+export const rowsN = (n: number, lang: string) => plural(n, lang, ["row", "rows"], ["صف واحد", "صفان", "صفوف", "صفًا"]);
 /** A counted noun after a preposition: "في رحلتين", not "في رحلتان". */
 export const after = (counted: string) => counted.replace(/تان$/, "تين").replace(/قان$/, "قين").replace(/طان$/, "طين");
 
@@ -47,7 +55,7 @@ export function offText(off: Off, tx: Tx, lang: string): string {
 /** What is wrong, in one short line. */
 export function issueText(i: Issue, refs: Refs, byId: Map<string, Row>, tx: Tx, lang: string): string {
   const other = i.other ? byId.get(i.other) : undefined;
-  const on = other ? `${other.name ?? refs.line.get(other.line_id ?? "")?.name ?? ""}، ${clock(other.depart_min, lang)}`.replace("، ", lang === "ar" ? "، " : ", ") : "";
+  const on = other ? `${refs.nameOf(other)}، ${clock(other.depart_min, lang)}`.replace("، ", lang === "ar" ? "، " : ", ") : "";
   switch (i.code) {
     case "no_driver": {
       const who = i.usual ? shortName(refs.driver.get(i.usual)?.name) : "";

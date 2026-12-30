@@ -69,6 +69,9 @@ export function rank(cands: Cand[], q: string): Cand[] {
 
 /* ------------------------------------------------------- what a pick does --- */
 
+/** What is handed over together: both trips of a line, or a single trip that has no line. */
+const both = (r: Row) => r.line_id ?? r.id;
+
 /** The changes for giving `take` to a driver: with their bus or not, swapping when he is on another line. */
 export function giveDriver(refs: Refs, rows: Row[], take: Row[], did: string | null, day: string, withBus: boolean): { changes: Change[]; swapped?: Row[] } {
   const out = new Map<string, Partial<Row>>();
@@ -78,8 +81,8 @@ export function giveDriver(refs: Refs, rows: Row[], take: Row[], did: string | n
   if (!did) return { changes: [...out].map(([id, s]) => ({ id, set: s })) };
   const his = rows.filter((r) => alive(r) && r.driver_id === did && !ids.has(r.id));
   const clash = his.filter((r) => take.some((t) => r.depart_min < t.depart_min + t.duration_min && t.depart_min < r.depart_min + r.duration_min));
-  const lines = new Set(clash.map((r) => r.line_id));
-  const give = clash.length ? his.filter((r) => lines.has(r.line_id)) : [];
+  const lines = new Set(clash.map(both));
+  const give = clash.length ? his.filter((r) => lines.has(both(r))) : [];
   const from = take.find((t) => t.driver_id && t.driver_id !== did)?.driver_id ?? null;
   const fromBus = take.find((t) => t.vehicle_id)?.vehicle_id ?? null;
   for (const r of give) set(r, { driver_id: from });
@@ -105,8 +108,8 @@ export function giveBus(rows: Row[], take: Row[], vid: string | null): { changes
   if (!vid) return { changes: out };
   const its = rows.filter((r) => alive(r) && r.vehicle_id === vid && !ids.has(r.id));
   const clash = its.filter((r) => take.some((t) => r.depart_min < t.depart_min + t.duration_min && t.depart_min < r.depart_min + r.duration_min));
-  const lines = new Set(clash.map((r) => r.line_id));
-  const give = clash.length ? its.filter((r) => lines.has(r.line_id)) : [];
+  const lines = new Set(clash.map(both));
+  const give = clash.length ? its.filter((r) => lines.has(both(r))) : [];
   const from = take.find((t) => t.vehicle_id && t.vehicle_id !== vid)?.vehicle_id ?? null;
   for (const r of give) out.push({ id: r.id, set: { vehicle_id: from } });
   return { changes: out, swapped: give.length ? give : undefined };
@@ -189,7 +192,7 @@ export function Picker({ kind, refs, rows, take, day, ins, onPick, onClose, with
   );
 }
 
-const where = (r: Row | undefined, refs: Refs, lang: string) => (r ? `${r.name ?? refs.line.get(r.line_id ?? "")?.name ?? ""}${lang === "ar" ? "، " : ", "}${clock(r.depart_min, lang)}` : "");
+const where = (r: Row | undefined, refs: Refs, lang: string) => (r ? `${refs.nameOf(r)}${lang === "ar" ? "، " : ", "}${clock(r.depart_min, lang)}` : "");
 
 function DriverLine({ d, c, refs }: { d: Driver; c: Cand; refs: Refs }) {
   const { lang } = useT();

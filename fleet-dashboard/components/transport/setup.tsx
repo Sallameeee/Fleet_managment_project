@@ -21,13 +21,14 @@ export function useSetup(): Setup | null {
   const { data: dev } = useGet<{ feeds: { last_used_at: string | null }[]; devices: { vehicle_id: string | null; last_seen_at: string | null }[] }>(skip ? null : "/devices");
   const { data: days } = useGet<{ days: unknown[] }>(skip ? null : "/plan-days");
   if (skip) return null;
-  const d = refs.drivers.length, b = refs.buses.length, l = refs.lines.length;
+  const d = refs.drivers.length, b = refs.buses.length, l = refs.lines.length, site = refs.sites.length > 0;
   const heard = (dev?.devices ?? []).filter((x) => x.last_seen_at && x.vehicle_id).length;
   const steps: Step[] = [
     { key: "drivers", done: d > 0, title: tx("Add the drivers", "أضف السائقين"), text: d ? tx(`${driversN(d, "en")} added`, `أُضيف ${driversN(d, lang)}`) : tx("A name and a mobile number are enough to start.", "يكفي الاسم ورقم الموبايل للبداية."), button: tx("Add drivers", "أضف السائقين"), href: "/transport/drivers?new=1" },
     { key: "buses", done: b > 0, title: tx("Add the buses", "أضف الحافلات"), text: b ? tx(`${busesN(b, "en")} added`, `أُضيفت ${busesN(b, lang)}`) : tx("The bus number, its plate and its seats.", "رقم الحافلة ولوحتها وعدد مقاعدها."), button: tx("Add buses", "أضف الحافلات"), href: "/transport/buses?new=1" },
     { key: "gps", done: heard > 0, title: tx("Connect the GPS", "اربط أجهزة التتبع"), text: heard ? tx(`${busesN(heard, "en")} sending their position`, `${busesN(heard, lang)} ${agree(heard, "ترسل موقعها", "ترسلان موقعهما", "ترسل مواقعها", "ترسل مواقعها")}`) : tx("So every bus appears on the map by itself.", "لتظهر كل حافلة على الخريطة تلقائيًا."), button: tx("Connect GPS", "اربط الأجهزة"), href: "/transport/settings?tab=tracking" },
-    { key: "plan", done: !!days?.days.length, title: tx("Prepare the first plan", "جهّز أول خطة"), text: l ? tx(`${linesN(l, "en")} ready. Give each one a driver and a bus, then publish.`, `لديك ${linesN(l, lang)}. حدد سائقًا وحافلة لكل خط، ثم انشر الخطة.`) : tx("Start with the lines: their stops and times.", "ابدأ بالخطوط: محطاتها ومواعيدها."), button: l ? tx("Open the plan", "افتح الخطة") : tx("Add a line", "أضف خطًا"), href: l ? "/transport/plan" : "/transport/lines?new=1" },
+    site ? { key: "plan", done: !!days?.days.length, title: tx("Upload the first sheet", "ارفع أول شيت"), text: tx("The site's Excel sheet becomes the day's trips.", "شيت Excel القادم من الموقع يتحول إلى رحلات اليوم."), button: tx("Upload the sheet", "ارفع الشيت"), href: "/transport/plan?upload=1" }
+      : { key: "plan", done: !!days?.days.length, title: tx("Prepare the first plan", "جهّز أول خطة"), text: l ? tx(`${linesN(l, "en")} ready. Give each one a driver and a bus, then publish.`, `لديك ${linesN(l, lang)}. حدد سائقًا وحافلة لكل خط، ثم انشر الخطة.`) : tx("Start with the lines: their stops and times.", "ابدأ بالخطوط: محطاتها ومواعيدها."), button: l ? tx("Open the plan", "افتح الخطة") : tx("Add a line", "أضف خطًا"), href: l ? "/transport/plan" : "/transport/lines?new=1" },
   ];
   const left = steps.filter((x) => !x.done);
   if (dev && days && !left.length) return null;

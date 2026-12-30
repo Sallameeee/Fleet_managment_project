@@ -14,7 +14,7 @@ import { PACE_TONE, paceOfTrip, paceText } from "@/components/transport/pace";
 import { useGet, useTransport } from "@/components/transport/store";
 import { DirMark, LineName, tripsN } from "@/components/transport/words";
 
-type Li = { id: string; plan_date: string; line_id: string | null; client_id: string | null; direction: Dir; name: string | null; depart_min: number; driver_id: string | null; vehicle_id: string | null; status: string; outcome: string | null; started_at: string | null; ended_at: string | null; cover: Cover | null; code: string | null; delay_s: number | null; km: number | null; speeding: number | null };
+type Li = { id: string; plan_date: string; line_id: string | null; site_id?: string | null; zone_ids?: string[] | null; client_id: string | null; direction: Dir; name: string | null; depart_min: number; driver_id: string | null; vehicle_id: string | null; status: string; outcome: string | null; started_at: string | null; ended_at: string | null; cover: Cover | null; code: string | null; delay_s: number | null; km: number | null; speeding: number | null };
 const SPANS = ["1", "7", "30", "90"] as const;
 
 export default function TripsPage() {
@@ -74,7 +74,7 @@ export default function TripsPage() {
               <tr key={r.id} className="cursor-pointer" onClick={() => router.push(href)}>
                 <td className="whitespace-nowrap"><Link href={href} className="tnum text-muted hover:text-fg hover:underline" onClick={(e) => e.stopPropagation()}><bdi>{r.code ?? "–"}</bdi></Link></td>
                 <td className="whitespace-nowrap"><span className="flex items-center gap-1.5 tnum"><DirMark d={r.direction} />{clock(r.depart_min, lang)}</span></td>
-                <td className="min-w-[190px]"><LineName name={r.name ?? refs.line.get(r.line_id ?? "")?.name} client={refs.client.get(r.client_id ?? "")?.name} /></td>
+                <td className="min-w-[190px]"><LineName name={refs.nameOf(r)} client={refs.forOf(r)} /></td>
                 <td className="min-w-[150px]"><bdi>{refs.driver.get(r.driver_id ?? "")?.name ?? "–"}</bdi>{r.cover?.kind === "driver" || r.cover?.kind === "swap" ? <span className="block text-[13px] text-info">{tx("Covered for ", "بدلًا من ")}{refs.driver.get(r.cover.from_driver_id ?? "")?.name ?? "–"}</span> : r.cover?.kind === "helper" ? <span className="block text-[13px] text-info">{tx("Also carried another line", "نقلت خطًا آخر معها")}</span> : null}</td>
                 <td><Plate n={refs.bus.get(r.vehicle_id ?? "")?.no} /></td>
                 <td className="whitespace-nowrap"><span className="flex items-center gap-2"><Dot tone={x.tone} hollow={x.tone === "none"} /><span className={x.tone === "bad" ? "text-bad" : x.tone === "warn" ? "text-warn" : "text-fg"}>{x.t}</span></span>{!!r.speeding && <span className="ms-[15px] block text-[13px] text-warn">{tx(`Speeding ${r.speeding}`, `تجاوز السرعة ${num(r.speeding, lang)}`)}</span>}</td>

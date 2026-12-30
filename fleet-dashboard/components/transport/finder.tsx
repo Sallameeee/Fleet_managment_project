@@ -35,6 +35,7 @@ export function Finder() {
     ...refs.drivers.map((d) => ({ key: "d" + d.id, icon: "person" as const, label: <bdi>{d.name}</bdi>, note: <bdi dir="ltr">{phoneShow(d.phone)}</bdi>, hay: fold(`${d.name} ${d.phone ?? ""}`), go: () => setWho(["driver", d.id]), d })),
     ...refs.buses.map((b) => ({ key: "b" + b.id, icon: "bus" as const, label: <Plate n={b.no} />, note: b.plate, hay: fold(`${b.no} ${b.plate ?? ""} ${tx("bus", "حافلة باص")} ${b.no}`), go: () => setWho(["vehicle", b.id]), b })),
     ...refs.lines.map((l) => ({ key: "l" + l.id, icon: "route" as const, label: l.name, note: refs.client.get(l.client_id ?? "")?.name, hay: fold(`${l.name} ${l.code} ${refs.client.get(l.client_id ?? "")?.name ?? ""}`), go: () => router.push(`/transport/lines?line=${l.id}`), l })),
+    ...refs.sites.flatMap((s) => refs.zonesOf(s.id).map((z) => ({ key: "z" + z.id, icon: "locate" as const, label: z.name, note: s.name, hay: fold(`${z.name} ${s.name}`), go: () => router.push(`/transport/plan?q=${encodeURIComponent(z.name)}`) }))),
   ], [refs, tx, router]);
   const hits = useMemo(() => {
     const s = fold(q);

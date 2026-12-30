@@ -8,13 +8,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Avatar, Bus as Plate, Dialog, Dot, Empty, Ic, Menu, PageHeader, SearchBox, cx, num, plural, telHref, type Tone } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
-import { act, fold, match, phoneShow, today, type Driver, type Line } from "@/lib/transport";
+import { act, fold, match, phoneShow, today, shortName, type Driver, type Line } from "@/lib/transport";
 import { Filters, Pick } from "@/components/transport/filters";
 import { ImportDialog } from "@/components/transport/import";
 import { CodeDialog, DriverForm, LeaveDialog, PersonDrawer, expiry, stateOf } from "@/components/transport/person";
 import { Score, type Board } from "@/components/transport/rating";
 import { useGet, useTransport } from "@/components/transport/store";
-import { driversN } from "@/components/transport/words";
+import { driversN, hoursText } from "@/components/transport/words";
 
 type F = "all" | "off" | "noline" | "expiring" | "nocode" | "suspended" | "removed";
 export default function DriversPage() {
@@ -66,9 +66,9 @@ export default function DriversPage() {
             return (
               <tr key={d.id} className="cursor-pointer" onClick={() => setOpen(d.id)}>
                 {me.can_edit && <td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" aria-label={d.name} checked={sel.has(d.id)} onChange={(ev) => setSel((s) => { const x = new Set(s); if (ev.target.checked) x.add(d.id); else x.delete(d.id); return x; })} /></td>}
-                <td className="min-w-[210px]"><span className="flex items-center gap-2.5"><Avatar name={d.name} size={28} /><bdi className="block truncate font-medium text-fg">{d.name}</bdi></span></td>
-                <td onClick={(ev) => ev.stopPropagation()}><Inline can={me.can_edit && d.status !== "removed"} value={phoneShow(d.phone)} ltr empty={tx("Missing", "غير مسجل")} onSave={async (v) => { await act(`/drivers/${d.id}`, { phone: v }, "PATCH"); await reload(); }} /></td>
-                <td onClick={(ev) => ev.stopPropagation()}>{me.can_edit && d.status !== "removed" ? <select className="tr-pick" aria-label={tx("Usual bus", "الحافلة المعتادة")} value={d.usual_vehicle_id ?? ""} onChange={async (ev) => { try { await act(`/drivers/${d.id}`, { usual_vehicle_id: ev.target.value || null }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.bus.get(ls[0]?.default_vehicle_id ?? "")?.no ?? "–"}</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select> : <Plate n={refs.bus.get(d.usual_vehicle_id ?? ls[0]?.default_vehicle_id ?? "")?.no} />}</td>
+                <td className="min-w-[210px]"><span className="flex items-center gap-2.5"><Avatar name={d.name} size={28} /><span className="min-w-0"><bdi className="block truncate font-medium text-fg">{d.name}</bdi>{refs.sites.length > 0 && hoursText(d, tx, lang) && <span className="block truncate text-[13px] text-muted">{hoursText(d, tx, lang)}</span>}</span></span></td>
+                <td onClick={(ev) => ev.stopPropagation()}><Inline can={me.can_edit && d.status !== "removed"} value={phoneShow(d.phone)} ltr calm={refs.sites.length > 0} empty={tx("Missing", "غير مسجل")} onSave={async (v) => { await act(`/drivers/${d.id}`, { phone: v }, "PATCH"); await reload(); }} /></td>
+                <td onClick={(ev) => ev.stopPropagation()}>{me.can_edit && d.status !== "removed" ? <select className="tr-pick" aria-label={tx("Usual bus", "الحافلة المعتادة")} value={d.usual_vehicle_id ?? ""} onChange={async (ev) => { try { await act(`/drivers/${d.id}`, { usual_vehicle_id: ev.target.value || null }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.bus.get(ls[0]?.default_vehicle_id ?? "")?.no ?? "–"}</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select> : <Plate n={refs.bus.get(d.usual_vehicle_id ?? ls[0]?.default_vehicle_id ?? "")?.no} />}{refs.driversOf(d.usual_vehicle_id).length > 1 && <span className="block text-[13px] text-muted">{tx("shared with", "مشتركة مع")} {refs.driversOf(d.usual_vehicle_id).filter((x) => x.id !== d.id).map((x) => shortName(x.name)).join(" + ")}</span>}</td>
                 <td className="whitespace-nowrap"><Now st={st} />{e && e.tone !== "none" && <span className={cx("block text-[13px]", e.tone === "bad" ? "text-bad" : "text-warn")}>{e.tone === "bad" ? tx("Licence expired", "انتهت رخصته") : tx(`Licence ends ${e.text}`, `تنتهي رخصته ${e.text}`)}</span>}</td>
                 <td className="max-w-[190px] truncate">{d.home_name || <span className="text-faint">–</span>}</td>
                 <td className="num">{board ? <Score x={rate.get(d.id)} /> : null}</td>
@@ -98,13 +98,13 @@ export function Now({ st }: { st: { tone: Tone; text: string } }) {
 }
 
 /** A value that turns into a field when tapped; Enter saves, Esc puts it back. */
-export function Inline({ value, onSave, can, ltr, empty }: { value: string; onSave: (v: string) => Promise<void>; can: boolean; ltr?: boolean; empty: string }) {
+export function Inline({ value, onSave, can, ltr, empty, calm }: { value: string; onSave: (v: string) => Promise<void>; can: boolean; ltr?: boolean; empty: string; calm?: boolean }) {
   const [on, setOn] = useState(false);
   const [v, setV] = useState(value);
   const toast = useToast();
   const { tx } = useT();
   const done = async () => { setOn(false); if (v.trim() === value.trim()) return; try { await onSave(v.trim()); toast.success(tx("Saved", "تم الحفظ")); } catch (e) { toast.error((e as Error).message); setV(value); } };
-  if (!on) return <button className={cx("tr-cell -mx-1.5 whitespace-nowrap px-1.5 tnum", !value && "text-warn")} disabled={!can} onClick={() => { setV(value); setOn(true); }}><bdi dir={ltr ? "ltr" : undefined}>{value || empty}</bdi></button>;
+  if (!on) return <button className={cx("tr-cell -mx-1.5 whitespace-nowrap px-1.5 tnum", !value && (calm ? "text-muted" : "text-warn"))} disabled={!can} onClick={() => { setV(value); setOn(true); }}><bdi dir={ltr ? "ltr" : undefined}>{value || empty}</bdi></button>;
   return <input autoFocus className="field field-sm tnum !w-[136px]" dir={ltr ? "ltr" : undefined} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => void done()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(value); setOn(false); } }} />;
 }
 

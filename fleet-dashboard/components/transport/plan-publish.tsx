@@ -27,10 +27,10 @@ export function DiffList({ items, refs, sent }: { items: D[]; refs: Refs; sent: 
   return (
     <ul className="divide-y divide-line">
       {[...by.values()].sort((a, b) => a[0].r.depart_min - b[0].r.depart_min).map((ds) => {
-        const { r, was } = ds[0], line = refs.line.get(r.line_id ?? "");
+        const { r, was } = ds[0];
         const same = (k: "driver_id" | "vehicle_id") => ds.every((d) => d.r[k] === r[k] && (d.was[k] ?? null) === (was[k] ?? null));
         const out: React.ReactNode[] = [];
-        const fresh = sent ? !r.pub : !r.run_id;
+        const fresh = sent ? !r.pub : !r.run_id && !r.site_id;
         const gone = ds.filter((d) => d.r.status === "cancelled");
         if (gone.length) out.push(<span className="text-bad">{gone.length === ds.length && ds.length > 1 ? tx("Cancelled", "ملغى") : gone.map((d) => (d.r.direction === "in" ? tx("Morning trip cancelled", "أُلغيت رحلة الذهاب") : tx("Return cancelled", "أُلغيت رحلة العودة"))).join(" ")}</span>);
         else if (fresh) out.push(<span className="flex items-center gap-1.5">{sent ? tx("New", "جديدة") : tx("Extra trip", "رحلة إضافية")}: {name(r.driver_id)} <Plate n={refs.bus.get(r.vehicle_id ?? "")?.no} /></span>);
@@ -43,7 +43,7 @@ export function DiffList({ items, refs, sent }: { items: D[]; refs: Refs; sent: 
         return (
           <li key={r.id} className="grid items-start gap-x-5 gap-y-1 py-2.5 sm:grid-cols-[64px_minmax(0,1fr)_minmax(0,1.1fr)]">
             <span className="text-[13px] tnum text-muted">{clock(r.depart_min, lang)}</span>
-            <LineName name={r.name ?? line?.name} client={refs.client.get(r.client_id ?? "")?.name} />
+            <LineName name={refs.nameOf(r)} client={refs.forOf(r)} />
             <span className="space-y-1 text-[13px]">{out.map((x, i) => <span key={i} className="block">{x}</span>)}</span>
           </li>
         );

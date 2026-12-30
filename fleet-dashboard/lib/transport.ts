@@ -13,23 +13,31 @@ export type Shift = { id: string; name: string; start_min: number | null; end_mi
 export type Line = { id: string; client_id: string | null; shift_id: string | null; code: string; name: string; days: number[]; min_seats: number | null; expected: number | null; price?: number | null; active: boolean; default_driver_id: string | null; default_vehicle_id: string | null; notes?: string | null };
 export type Run = { id: string; line_id: string; direction: Dir; route_id: string | null; depart_min: number; duration_min: number; first: Pt | null; last: Pt | null; stops_n: number };
 export type Dir = "in" | "out";
-export type Driver = { id: string; name: string; phone: string | null; phone_norm?: string | null; status: "active" | "suspended" | "removed"; status_note?: string | null; employment: "employee" | "subcontractor" | null; contractor?: string | null; licence_type?: string | null; licence_expiry?: string | null; usual_vehicle_id?: string | null; home_name?: string | null; home_lat?: number | null; home_lng?: number | null; notes?: string | null; has_code?: boolean; code_set_at?: string | null; last_login_at?: string | null; app_seen_at?: string | null; off: Off };
+export type Driver = { id: string; name: string; phone: string | null; phone_norm?: string | null; status: "active" | "suspended" | "removed"; status_note?: string | null; employment: "employee" | "subcontractor" | null; contractor?: string | null; licence_type?: string | null; licence_expiry?: string | null; usual_vehicle_id?: string | null; home_name?: string | null; home_lat?: number | null; home_lng?: number | null; notes?: string | null; has_code?: boolean; code_set_at?: string | null; last_login_at?: string | null; app_seen_at?: string | null; off: Off;
+  work_start_min?: number | null; work_start_max?: number | null; work_end_min?: number | null; work_end_max?: number | null; work_text?: string | null; name_aliases?: string[] | null; private_car?: boolean };
+/** A work site that sends a daily sheet, and the zones its people come from. */
+export type Site = { id: string; name: string; words: string[]; lat: number | null; lng: number | null; address?: string | null; archived_at?: string | null };
+export type Zone = { id: string; site_id: string; name: string; aliases: string[]; lat: number | null; lng: number | null; approx: boolean; always_with: string[]; fits_with: string[]; archived_at?: string | null };
+export type SheetRules = { seats: number; bus_from: number; before_min: number; leave_within_min: number; cutoff_min: number; stop_min: number };
 export type Bus = { id: string; no: string; plate: string | null; seats: number | null; model?: string | null; ownership?: string | null; contractor?: string | null; status: "active" | "maintenance" | "out" | "removed"; status_note?: string | null; licence_expiry?: string | null; off: Off };
 export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
-export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string };
-export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[] };
+export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules };
+export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 
 export type Issue = { code: string; sev: "stop" | "empty" | "warn"; ok?: boolean; other?: string; gap?: number; need?: number; known?: boolean; usual?: string | null; why?: string; until?: string | null; reason?: string | null; note?: string | null; seats?: number; want?: number; expected?: number | null; type?: string; on?: string; hours?: number; side?: string };
-export type Cover = { kind: "driver" | "swap" | "merged" | "helper"; from_driver_id?: string | null; reason?: string; by?: string; at?: string; ready_at?: string; merge_id?: string; for_line_id?: string; late_min?: number };
+export type Cover = { kind: "driver" | "swap" | "merged" | "helper"; from_driver_id?: string | null; reason?: string; by?: string; at?: string; ready_at?: string; merge_id?: string; for_line_id?: string; for_name?: string; late_min?: number };
 export type Problem = { kind: string; note?: string | null; at: string; driver_id: string; resolved_at?: string | null };
 export type Row = {
   id: string; line_id: string | null; run_id: string | null; client_id: string | null; direction: Dir; route_id: string | null; name: string | null; depart_min: number; duration_min: number; expected: number | null; min_seats: number | null;
   driver_id: string | null; vehicle_id: string | null; status: "planned" | "cancelled" | "merged"; cancel_reason?: string | null; source: string; locked: boolean; note: string | null; base: Partial<Row> | null; pub: Partial<Row> | null;
   published_at: string | null; sent_at: string | null; seen_at: string | null; confirmed_at: string | null; problem: Problem | null; cover: Cover | null; merge_id: string | null; outcome: "done" | "late" | "missed" | null; started_at: string | null; ended_at: string | null;
   trip_id: string | null; rev: number; ack: string[] | null; keep: Partial<Row> | null; sim?: boolean; facts?: Record<string, unknown> | null;
+  site_id?: string | null; zone_ids?: string[] | null; import_id?: string | null; shift_min?: number | null; vehicle_kind?: "car" | "bus" | null; points?: { name: string; n: number }[] | null; duration_est?: boolean; sheet?: { date: string } | null;
 };
+/** Enough of a trip to say what it is called. */
+export type Named = { name?: string | null; line_id?: string | null; site_id?: string | null; zone_ids?: string[] | null; client_id?: string | null } | null | undefined;
 export type Counts = { total: number; ready: number; need: number; empty: number; impossible: number; cancelled: number };
 export type DayOut = { date: string; revision: number; published_at: string | null; source_date: string | null; chosen: boolean; sim: boolean; refs: string | number; now: string; rows: Row[]; issues: Record<string, Issue[]>; counts: Counts; same?: boolean; ids?: string[]; batch?: string | null; removed?: string[]; result?: PublishResult };
 export type PublishResult = { published: number; cancelled: number; left: { id: string; why: string[] }[]; drivers: number; whatsapp: { active: boolean; sent: number; failed: number; not_sent: number; off: boolean }; first: boolean };
@@ -40,13 +48,13 @@ export type Why = { code: string; [k: string]: unknown };
 export type Suggest = Record<string, { ids: string[]; driver?: { driver_id: string; vehicle_id: string | null; bus: string; fit: string; score: number; why: Why[] }[]; bus?: { vehicle_id: string; fit: string; spare: number; used: number }[] }>;
 
 export type LiveState = {
-  s: "upcoming" | "running" | "done" | "done_late" | "missed" | "cancelled" | "merged"; need?: string; red?: boolean; late?: boolean; ok?: "sent" | "seen" | "confirmed";
+  s: "upcoming" | "running" | "done" | "done_late" | "missed" | "cancelled" | "merged"; need?: string; open?: boolean; red?: boolean; late?: boolean; ok?: "sent" | "seen" | "confirmed";
   trip_id?: string; lat?: number | null; lng?: number | null; kmh?: number | null; heading?: number | null; at?: string | null; ago_s?: number | null; source?: "device" | "phone";
   next?: { id: string; name: string; k: number; eta: string | null; planned: string | null; at_stop: boolean } | null; stops_n?: number; done_n?: number; delay_s?: number | null; pct?: number; end_eta?: string | null;
   lost?: boolean; not_moving?: boolean; still_s?: number; off_route?: boolean;
 };
 export type Attention = { id: string; kind: string; red: boolean; in_min: number; late_min?: number; problem?: string; note?: string; since?: string; why?: string; was?: string; other?: string; eta?: string; seen?: boolean };
-export type Tally = { lines: number; covered: number; uncovered: number; need: number; trips: number; done: number; late: number; running: number; upcoming: number; missed: number; confirmed: number; to_confirm: number };
+export type Tally = { lines: number; open?: number; covered: number; uncovered: number; need: number; trips: number; done: number; late: number; running: number; upcoming: number; missed: number; confirmed: number; to_confirm: number };
 export type TodayOut = { day: string; now: string; minute: number; revision: number; published_at: string | null; states: Record<string, LiveState>; attention: Attention[]; sum: Tally; parked: { v: string; lat: number; lng: number; at: string; kmh: number; heading: number | null; src: string }[]; extra: Row[] };
 
 /* ---------------------------------------------------------------- calls --- */
@@ -102,6 +110,8 @@ export class Refs {
   driver: Map<string, Driver>;
   bus: Map<string, Bus>;
   shift: Map<string, Shift>;
+  site: Map<string, Site>;
+  zone: Map<string, Zone>;
   runsOf: Map<string, Run[]>;
   byRoute: Map<string, Run>;
   private withBus: Map<string, string>;
@@ -114,6 +124,8 @@ export class Refs {
     this.driver = m(raw.drivers);
     this.bus = m(raw.vehicles);
     this.shift = m(raw.shifts);
+    this.site = m(raw.sites ?? []);
+    this.zone = m(raw.zones ?? []);
     this.runsOf = new Map();
     this.byRoute = new Map();
     this.withBus = new Map(raw.lines.filter((l) => l.active && l.default_driver_id && l.default_vehicle_id).map((l) => [l.default_driver_id!, l.default_vehicle_id!]));
@@ -127,6 +139,27 @@ export class Refs {
   own(driverId: string | null | undefined): string | null { return driverId ? this.withBus.get(driverId) ?? null : null; }
   get drivers() { return this.raw.drivers.filter((d) => d.status !== "removed"); }
   get buses() { return this.raw.vehicles.filter((b) => b.status !== "removed"); }
+  get sites() { return (this.raw.sites ?? []).filter((s) => !s.archived_at); }
+  zonesOf(site: string) { return (this.raw.zones ?? []).filter((z) => z.site_id === site && !z.archived_at); }
+  /** What to call a trip on every screen: its own name, its line's, its zones', its site's. */
+  nameOf(r: Named): string {
+    if (!r) return "";
+    return r.name || this.line.get(r.line_id ?? "")?.name || this.zoneNames(r.zone_ids) || this.site.get(r.site_id ?? "")?.name || "";
+  }
+  zoneNames(ids: string[] | null | undefined): string { return (ids ?? []).map((i) => this.zone.get(i)?.name).filter(Boolean).join("، "); }
+  /** Who a trip is for: the client, or the work site. */
+  forOf(r: Named): string { return (r && (this.client.get(r.client_id ?? "")?.name || this.site.get(r.site_id ?? "")?.name)) || ""; }
+  /** Everyone who usually drives this bus: two drivers may share one. */
+  driversOf(busId: string | null | undefined): Driver[] { return busId ? this.drivers.filter((d) => d.usual_vehicle_id === busId) : []; }
+  /** Where a trip begins and ends: its road's stops, or its zone's centre and its site. */
+  endsOf(r: Row): { first: Pt | null; last: Pt | null } | undefined {
+    if (r.route_id) return this.byRoute.get(r.route_id);
+    const pt = (x?: Site | Zone): Pt | null => (x && x.lat != null && x.lng != null ? { name: x.name, lat: x.lat, lng: x.lng } : null);
+    const site = pt(this.site.get(r.site_id ?? "")), zones = (r.zone_ids ?? []).map((i) => pt(this.zone.get(i))).filter((x): x is Pt => !!x);
+    if (!this.site.has(r.site_id ?? "")) return undefined;
+    const far = !zones.length ? null : !site ? zones[0] : zones.reduce((a, b) => ((b.lat - site.lat) ** 2 + (b.lng - site.lng) ** 2 > (a.lat - site.lat) ** 2 + (a.lng - site.lng) ** 2 ? b : a));
+    return r.direction === "in" ? { first: far, last: site } : { first: site, last: far };
+  }
   get lines() { return this.raw.lines.filter((l) => l.active); }
   get clients() { return this.raw.clients.filter((c) => c.active && !c.archived); }
   absence(kind: "driver" | "vehicle", id: string, day: string): Absence | undefined {
@@ -186,7 +219,7 @@ export type Fit = { fit: "free" | "tight" | "busy"; other?: Row; gap?: number; n
 /** Can someone whose day is `mine` also do `take`? */
 export function fitOf(mine: Row[], take: Row[], refs: Refs, turn: number): Fit {
   let out: Fit = { fit: "free" };
-  const place = (r: Row) => (r.route_id ? refs.byRoute.get(r.route_id) : undefined);
+  const place = (r: Row) => refs.endsOf(r);
   for (const t of take) {
     const clash = mine.find((m) => m.depart_min < endMin(t) && t.depart_min < endMin(m));
     if (clash) return { fit: "busy", other: clash };
@@ -226,7 +259,7 @@ function df(locale: string, o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat 
   return f;
 }
 export function clock(min: number | null | undefined, lang: string): string {
-  if (min === null || min === undefined) return "–";
+  if (min === null || min === undefined || Number.isNaN(min)) return "–";
   const m = ((Math.round(min) % 1440) + 1440) % 1440;
   const d = new Date(Date.UTC(2026, 0, 1, Math.floor(m / 60), m % 60));
   return df(localeFor(lang), { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }).format(d);

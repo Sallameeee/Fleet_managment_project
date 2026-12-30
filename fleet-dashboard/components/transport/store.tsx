@@ -88,6 +88,8 @@ export type Plan = {
   undo: () => Promise<void>;
   redo: () => Promise<void>;
   take: (d: DayOut) => void;
+  /** A change with its own address (divide a trip, join two): the same queue and the same undo. */
+  post: (path: string, body: unknown, say?: string) => Promise<boolean>;
 };
 
 type Snap = { rows: Map<string, Row>; issues: Record<string, Issue[]>; counts: Counts | null; meta: Plan["meta"] };
@@ -236,6 +238,21 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
     });
   }, [day, lang, merge, put, reload, run, setStacks, toast, tx]);
 
+  const post = useCallback<Plan["post"]>((path, body, say) => run(async () => {
+    try {
+      const d = await api<DayOut>(`/plan/${day}${path}`, { method: "POST", body });
+      merge(d, false, true);
+      setSavedAt(Date.now());
+      if (d.batch) setStacks((x) => ({ undo: [...x.undo, d.batch!].slice(-60), redo: [] }));
+      if (say) toast.success(say, d.batch ? { label: tx("Undo", "تراجع"), run: () => back.current() } : undefined);
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      await reload();
+      return false;
+    }
+  }), [day, merge, reload, run, setStacks, toast, tx]);
+
   // waits its turn behind the changes still being saved, so it always takes back the latest one
   const step = useCallback(async (from: "undo" | "redo") => {
     await run(async () => {
@@ -261,7 +278,7 @@ export function usePlan(day: string, { poll = 7000 }: { poll?: number } = {}): P
   const rows = useMemo(() => (snap ? [...snap.rows.values()].sort((a, b) => a.depart_min - b.depart_min) : []), [snap]);
   return {
     day, rows, byId: snap?.rows ?? new Map(), issues: snap?.issues ?? {}, counts: snap?.counts ?? null, meta: snap?.meta ?? null, loading: !snap && !error, error, saving, savedAt, fresh,
-    canUndo: stacks.undo.length > 0 || saving > 0, canRedo: stacks.redo.length > 0, reload, change, undo: () => step("undo"), redo: () => step("redo"), take: (d) => merge(d, true, true),
+    canUndo: stacks.undo.length > 0 || saving > 0, canRedo: stacks.redo.length > 0, reload, change, undo: () => step("undo"), redo: () => step("redo"), take: (d) => merge(d, true, true), post,
   };
 }
 

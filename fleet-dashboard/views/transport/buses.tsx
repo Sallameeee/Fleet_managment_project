@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bus as Plate, Empty, Ic, Menu, PageHeader, SearchBox, cx, num, plural } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
-import { act, fold, match, today, type Bus, type Line } from "@/lib/transport";
+import { act, fold, match, shortName, today, type Bus, type Line } from "@/lib/transport";
 import { Filters, Pick } from "@/components/transport/filters";
 import { ImportDialog } from "@/components/transport/import";
 import { BusForm, LeaveDialog, PersonDrawer, expiry, stateOf } from "@/components/transport/person";
@@ -39,7 +39,7 @@ export default function BusesPage() {
     if (b.status === "removed") return false;
     switch (k) { case "shop": return !!refs.busOff(b.id, day); case "noline": return !refs.busOff(b.id, day) && !lines.has(b.id); case "nodriver": return !own.has(b.id) && !lines.get(b.id)?.some((l) => l.default_driver_id); case "expiring": return !!b.licence_expiry && Date.parse(b.licence_expiry) - Date.parse(day) <= 30 * 86400000; default: return true; }
   };
-  const base = useMemo(() => { const s = fold(q); return refs.raw.vehicles.filter((b) => (!size || String(b.seats) === size) && (!s || match(fold(`${b.no} ${b.plate ?? ""} ${b.model ?? ""} ${own.get(b.id)?.name ?? ""} ${(lines.get(b.id) ?? []).map((l) => l.name).join(" ")}`), s) > 0)); }, [refs, q, size, own, lines]);
+  const base = useMemo(() => { const s = fold(q); return refs.raw.vehicles.filter((b) => (!size || String(b.seats) === size) && (!s || match(fold(`${b.no} ${b.plate ?? ""} ${b.model ?? ""} ${refs.driversOf(b.id).map((d) => d.name).join(" ")} ${(lines.get(b.id) ?? []).map((l) => l.name).join(" ")}`), s) > 0)); }, [refs, q, size, own, lines]);
   const list = useMemo(() => base.filter((b) => has(b, f)).sort((a, b) => a.no.localeCompare(b.no, "en", { numeric: true })), [base, f]); // eslint-disable-line react-hooks/exhaustive-deps
   const ending = base.filter((b) => has(b, "expiring")).length;
   const tabs: [F, string][] = [["all", tx("All", "الكل")], ["shop", tx("Not in service", "خارج الخدمة")], ["noline", tx("Spare", "احتياطية")], ["nodriver", tx("No usual driver", "بلا سائق معتاد")], ["expiring", tx("Licence ending", "رخصة تنتهي قريبًا")], ["removed", tx("Removed", "تمت إزالتها")]];
@@ -64,8 +64,8 @@ export default function BusesPage() {
                 {me.can_edit && <td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" aria-label={b.no} checked={sel.has(b.id)} onChange={(ev) => setSel((s) => { const x = new Set(s); if (ev.target.checked) x.add(b.id); else x.delete(b.id); return x; })} /></td>}
                 <td className="whitespace-nowrap"><Plate n={b.no} /></td>
                 <td className="whitespace-nowrap"><bdi>{b.plate || <span className="text-faint">–</span>}</bdi></td>
-                <td className="num tnum">{b.seats ? num(b.seats, lang) : <span className="text-warn">–</span>}</td>
-                <td className="min-w-[150px]" onClick={(ev) => ev.stopPropagation()}>{me.can_edit && b.status !== "removed" ? <select className="tr-pick !max-w-[190px]" aria-label={tx("Usual driver", "السائق المعتاد")} value={d?.id ?? ""} onChange={async (ev) => { const to = ev.target.value; try { if (d) await act(`/drivers/${d.id}`, { usual_vehicle_id: null }, "PATCH"); if (to) await act(`/drivers/${to}`, { usual_vehicle_id: b.id }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.driver.get(lines.get(b.id)?.find((l) => l.default_driver_id)?.default_driver_id ?? "")?.name ?? "–"}</option>{refs.drivers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : <bdi>{d?.name ?? refs.driver.get(lines.get(b.id)?.find((l) => l.default_driver_id)?.default_driver_id ?? "")?.name ?? "–"}</bdi>}</td>
+                <td className="num tnum">{b.seats ? num(b.seats, lang) : <span className={refs.sites.length ? "text-faint" : "text-warn"}>–</span>}</td>
+                <td className="min-w-[150px]" onClick={(ev) => ev.stopPropagation()}>{refs.driversOf(b.id).length > 1 ? <button type="button" className="text-start" onClick={() => setOpen(b.id)}><bdi className="block text-fg">{refs.driversOf(b.id).map((x) => shortName(x.name)).join(" + ")}</bdi><span className="block text-[13px] text-muted">{tx("two drivers share it", "يتشاركها سائقان")}</span></button> : me.can_edit && b.status !== "removed" ? <select className="tr-pick !max-w-[190px]" aria-label={tx("Usual driver", "السائق المعتاد")} value={d?.id ?? ""} onChange={async (ev) => { const to = ev.target.value; try { if (d) await act(`/drivers/${d.id}`, { usual_vehicle_id: null }, "PATCH"); if (to) await act(`/drivers/${to}`, { usual_vehicle_id: b.id }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.driver.get(lines.get(b.id)?.find((l) => l.default_driver_id)?.default_driver_id ?? "")?.name ?? "–"}</option>{refs.drivers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : <bdi>{d?.name ?? refs.driver.get(lines.get(b.id)?.find((l) => l.default_driver_id)?.default_driver_id ?? "")?.name ?? "–"}</bdi>}</td>
                 <td className="whitespace-nowrap"><Now st={st} />{e && e.tone !== "none" && <span className={cx("block text-[13px]", e.tone === "bad" ? "text-bad" : "text-warn")}>{e.tone === "bad" ? tx("Licence expired", "انتهت رخصتها") : tx(`Licence ends ${e.text}`, `تنتهي رخصتها ${e.text}`)}</span>}</td>
               </tr>
             );

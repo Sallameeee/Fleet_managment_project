@@ -16,8 +16,8 @@ import { DirMark, minutes, whyText } from "./words";
 
 type From = { lat?: number; lng?: number; src: "bus" | "phone" | "trip" | "plan" | "home" | "none"; free_at?: string | null; at?: string | null };
 type TL = { name: string; lat: number; lng: number; was: number | null; new: number; of: "own" | "added" | "both"; was_added?: number };
-type Part = { plan_id: string; line_id: string; driver_id: string; vehicle_id: string; running: boolean; done_n: number; timeline: TL[]; added: number; extra_min: number; extra_km: number; own_late_min: number; added_late_min: number; pickup_late_min: number; own_late: boolean; added_late: boolean; seats: { cap: number | null; own: number | null; free: number | null }; coords: [number, number][]; road: boolean };
-type Opt = { also?: { id: string; line_id: string | null; direction: "in" | "out"; depart_min: number }[]; key: string; kind: "driver" | "merge" | "swap"; best: boolean; reason: Why[]; late_min: number | null; ready_at?: string; eta_min?: number; km?: number | null; driver_id?: string; vehicle_id?: string | null; bus?: "own" | "line" | "spare" | "none"; from?: From; why?: Why[]; parts?: Part[]; need?: number | null; seats_ok?: boolean | null; any_late?: boolean; extra_min?: number; extra_km?: number; other?: { plan_id: string; line_id: string; depart_min: number; driver_id: string; vehicle_id: string; late_min: number } };
+type Part = { plan_id: string; name?: string; line_id: string; driver_id: string; vehicle_id: string; running: boolean; done_n: number; timeline: TL[]; added: number; extra_min: number; extra_km: number; own_late_min: number; added_late_min: number; pickup_late_min: number; own_late: boolean; added_late: boolean; seats: { cap: number | null; own: number | null; free: number | null }; coords: [number, number][]; road: boolean };
+type Opt = { also?: { id: string; name?: string; line_id: string | null; direction: "in" | "out"; depart_min: number }[]; key: string; kind: "driver" | "merge" | "swap"; best: boolean; reason: Why[]; late_min: number | null; ready_at?: string; eta_min?: number; km?: number | null; driver_id?: string; vehicle_id?: string | null; bus?: "own" | "line" | "spare" | "none"; from?: From; why?: Why[]; parts?: Part[]; need?: number | null; seats_ok?: boolean | null; any_late?: boolean; extra_min?: number; extra_km?: number; other?: { plan_id: string; name?: string; line_id: string; depart_min: number; driver_id: string; vehicle_id: string; late_min: number } };
 type Out = { plan_id: string; in_min: number; options: Opt[]; none_in_time: boolean; unknown_places: number; positions: boolean; no_mixing: number; expected: number | null; stops: { name: string; lat: number; lng: number; min: number }[] };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
@@ -109,7 +109,7 @@ export function CoverSheet({ row, why, onClose, onDone }: { row: Row; why: strin
         <header className={cx("relative overflow-hidden px-5 pb-4 pt-4 transition-colors duration-700", done ? "bg-accent-soft" : "bg-bad-soft")}>
           <button className="btn btn-icon btn-sm absolute end-3 top-3" onClick={onClose} aria-label={tx("Close", "إغلاق")}><Ic n="close" size={18} /></button>
           <p className={cx("flex items-center gap-1.5 pe-8 text-[13px] font-medium", done ? "text-accent" : "text-bad")}><Ic n={done ? "check" : "warn"} size={15} />{done ? tx("The line is covered", "تمت تغطية الخط") : why}</p>
-          <h2 className="mt-1 text-[21px] font-semibold leading-snug text-fg">{row.name ?? line?.name}</h2>
+          <h2 className="mt-1 text-[21px] font-semibold leading-snug text-fg">{refs.nameOf(row)}</h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13.5px] text-body"><DirMark d={row.direction} /><span className="tnum">{clock(row.depart_min, lang)}</span>{data && <><i className="h-3 w-px bg-line-strong" aria-hidden /><span className="text-muted">{T > 0 ? tx(`leaves in ${minutes(T, "en")}`, `يتحرك بعد ${minutes(T, lang)}`) : T < 0 ? tx(`${minutes(-T, "en")} past its time`, `مضى على موعده ${minutes(-T, lang)}`) : tx("leaves now", "يتحرك الآن")}</span></>}{client && <><i className="h-3 w-px bg-line-strong" aria-hidden /><span className="text-muted">{client.name}</span></>}{data && <><i className="h-3 w-px bg-line-strong" aria-hidden /><span className="text-muted">{data.expected != null ? tx(`${data.expected} people`, `${num(data.expected, lang)} موظفًا`) : tx("Number of people unknown", "عدد الموظفين غير معروف")}</span></>}</p>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
@@ -178,7 +178,7 @@ function Option({ o, on, i, row, onPick, onApply, busy, can }: { o: Opt; on: boo
           {o.kind === "merge" ? <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[6px] bg-hover text-muted"><Ic n="route" size={18} /></span> : <Avatar name={d?.name} size={34} />}
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0 truncate font-medium text-fg">{o.kind === "merge" ? (o.parts!.length > 1 ? tx("Split between two buses", "تقسيم المحطات على حافلتين") : tx(`The bus of ${refs.line.get(o.parts![0].line_id)?.name}`, `حافلة ${refs.line.get(o.parts![0].line_id)?.name}`)) : <bdi>{d?.name}</bdi>}</span>
+              <span className="min-w-0 truncate font-medium text-fg">{o.kind === "merge" ? (o.parts!.length > 1 ? tx("Split between two buses", "تقسيم المحطات على حافلتين") : tx(`The bus of ${(o.parts![0].name ?? refs.line.get(o.parts![0].line_id)?.name)}`, `حافلة ${(o.parts![0].name ?? refs.line.get(o.parts![0].line_id)?.name)}`)) : <bdi>{d?.name}</bdi>}</span>
               <span className={cx("shrink-0 text-[13px] font-medium", late.c)}>{late.t}</span>
             </span>
             <span className="mt-0.5 block text-[13px] text-muted">{reason}</span>
@@ -196,7 +196,7 @@ function Option({ o, on, i, row, onPick, onApply, busy, can }: { o: Opt; on: boo
             </dl>
           )}
           {!!o.also?.length && can && <label className="mb-3 flex cursor-pointer items-start gap-2.5 text-[13.5px] text-body"><input type="checkbox" className="mt-1" checked={also} onChange={(e) => setAlso(e.target.checked)} /><span>{alsoText(o.also, refs, row, tx, lang)}</span></label>}
-          {o.other && <p className="note note-info mb-3 text-[13px]"><span>{tx(`${shortName(refs.driver.get(o.other.driver_id)?.name)} takes ${refs.line.get(o.other.line_id)?.name} at ${clock(o.other.depart_min, "en")} instead, on time.`, `ويتولى ${shortName(refs.driver.get(o.other.driver_id)?.name)} خط ${refs.line.get(o.other.line_id)?.name} ${clock(o.other.depart_min, lang)} بدلًا منه، في الموعد.`)}</span></p>}
+          {o.other && <p className="note note-info mb-3 text-[13px]"><span>{tx(`${shortName(refs.driver.get(o.other.driver_id)?.name)} takes ${(o.other.name ?? refs.line.get(o.other.line_id)?.name)} at ${clock(o.other.depart_min, "en")} instead, on time.`, `ويتولى ${shortName(refs.driver.get(o.other.driver_id)?.name)} خط ${(o.other.name ?? refs.line.get(o.other.line_id)?.name)} ${clock(o.other.depart_min, lang)} بدلًا منه، في الموعد.`)}</span></p>}
           {can && <button type="button" className="btn btn-primary btn-lg w-full" disabled={busy} onClick={() => onApply(also)}>{busy ? tx("Applying…", "جارٍ التنفيذ…") : o.kind === "merge" ? (o.parts!.length > 1 ? tx("Split the stops between them", "قسّم المحطات بينهما") : tx("Give it these stops", "أضف المحطات إليها")) : o.kind === "swap" ? tx("Do the swap", "نفّذ التبديل") : tx("Send them to this line", "عيّنه على هذا الخط")}</button>}
         </div>
       )}
@@ -205,9 +205,9 @@ function Option({ o, on, i, row, onPick, onApply, busy, can }: { o: Opt; on: boo
 }
 /** "…and the return trip at 5:10": what else the absent driver leaves behind today. */
 function alsoText(list: NonNullable<Opt["also"]>, refs: ReturnType<typeof useTransport>["refs"], row: Row, tx: (e: string, a: string) => string, lang: string) {
-  const one = list[0], same = one.line_id === row.line_id;
+  const one = list[0], same = !!one.line_id && one.line_id === row.line_id;
   if (list.length === 1 && same) return tx(`Also the ${one.direction === "out" ? "return" : "morning"} trip today at ${clock(one.depart_min, "en")}`, `ومعها رحلة ${one.direction === "out" ? "العودة" : "الذهاب"} اليوم ${clock(one.depart_min, lang)}`);
-  return tx(`Also the other trips today: ${list.map((x) => `${refs.line.get(x.line_id ?? "")?.name} ${clock(x.depart_min, "en")}`).join(", ")}`, `ومعها باقي رحلات اليوم: ${list.map((x) => `${refs.line.get(x.line_id ?? "")?.name} ${clock(x.depart_min, lang)}`).join("، ")}`);
+  return tx(`Also the other trips today: ${list.map((x) => `${(x.name ?? refs.line.get(x.line_id ?? "")?.name)} ${clock(x.depart_min, "en")}`).join(", ")}`, `ومعها باقي رحلات اليوم: ${list.map((x) => `${(x.name ?? refs.line.get(x.line_id ?? "")?.name)} ${clock(x.depart_min, lang)}`).join("، ")}`);
 }
 const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[13px] text-faint">{k}</dt><dd className="text-body">{children}</dd></div>;
 
@@ -218,7 +218,7 @@ function MergePart({ p, need, multi, row }: { p: Part; need: number | null; mult
   const s = p.seats;
   return (
     <div className="mb-3 border-t border-line pt-3">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]"><Plate n={refs.bus.get(p.vehicle_id)?.no} /><bdi className="text-fg">{refs.driver.get(p.driver_id)?.name}</bdi>{multi && <span className="text-muted">{refs.line.get(p.line_id)?.name}</span>}<span className="text-muted">{p.running ? tx("on the road now", "على الطريق الآن") : tx("not started yet", "لم يبدأ بعد")}</span></p>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]"><Plate n={refs.bus.get(p.vehicle_id)?.no} /><bdi className="text-fg">{refs.driver.get(p.driver_id)?.name}</bdi>{multi && <span className="text-muted">{p.name ?? refs.line.get(p.line_id)?.name}</span>}<span className="text-muted">{p.running ? tx("on the road now", "على الطريق الآن") : tx("not started yet", "لم يبدأ بعد")}</span></p>
       <p className="mt-1 text-[13px] text-muted">
         {p.extra_km < 0.1 ? tx("No extra distance", "بلا مسافة إضافية") : tx(`+${minutes(p.extra_min, "en")}, +${p.extra_km} km`, `زيادة ${minutes(p.extra_min, lang)} و${num(p.extra_km, lang, 1)} كم`)}{sep(lang)}
         {s.free == null ? <span className="text-warn">{tx("free seats unknown (its passenger count is missing)", "المقاعد الخالية غير معروفة (عدد ركابها غير مسجل)")}</span> : <span className={need != null && s.free < need ? "text-bad" : ""}>{tx(`${s.free} free seats of ${s.cap}`, `${num(s.free, lang)} مقعدًا خاليًا من ${num(s.cap, lang)}`)}{need != null ? tx(`, ${need} needed`, `، والمطلوب ${num(need, lang)}`) : ""}</span>}
@@ -236,7 +236,7 @@ function MergePart({ p, need, multi, row }: { p: Part; need: number | null; mult
           );
         })}
       </ol>
-      <p className="mt-1.5 text-[13px] text-faint">{tx(`Blue stops come from ${refs.line.get(row.line_id ?? "")?.name}. The change is against each line's plan.`, `المحطات الزرقاء من ${refs.line.get(row.line_id ?? "")?.name}. الفرق محسوب عن خطة كل خط.`)}</p>
+      <p className="mt-1.5 text-[13px] text-faint">{tx(`Blue stops come from ${refs.nameOf(row)}. The change is against each line's plan.`, `المحطات الزرقاء من ${refs.nameOf(row)}. الفرق محسوب عن خطة كل خط.`)}</p>
     </div>
   );
 }

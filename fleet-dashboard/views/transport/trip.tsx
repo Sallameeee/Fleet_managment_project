@@ -20,13 +20,13 @@ import FleetMap, { type Fit, type MapBus, type MapLine, type MapStop } from "@/c
 import { busTone } from "@/components/transport/live";
 import { PACE_TONE, gapText, paceOf, paceOfDelay, paceOfTrip, paceText } from "@/components/transport/pace";
 import { useGet, useTransport } from "@/components/transport/store";
-import { PROBLEM, after, dirWord, minutes, stopsN } from "@/components/transport/words";
+import { PROBLEM, after, dirWord, minutes, peopleN, stopsN } from "@/components/transport/words";
 
 type Stop = { id: string; name: string; lat: number; lng: number; planned: string | null; arrived: string | null; left: string | null; delta_s: number | null; stood_s: number | null; status: string | null; added: boolean; by?: string; expected?: string | null };
 type Ep = { at: string; s: number; peak: number; limit?: number; road?: string | null; lat?: number; lng?: number; peak_at?: string };
 type Stand = { at: string; s: number; lat: number; lng: number; near?: string | null; near_m?: number | null; road?: string | null };
 type Ev = { at: string; kind: string; [k: string]: unknown };
-type Merge = { id: string; status: string; plan_id: string; by: string | null; at: string; can_undo: boolean; helpers: { plan_id: string; line_id: string; driver_id: string; vehicle_id: string; stops: { id: string; name: string; new: number }[]; extra_min?: number; extra_km?: number }[] };
+type Merge = { id: string; status: string; plan_id: string; by: string | null; at: string; can_undo: boolean; helpers: { plan_id: string; name?: string; line_id: string; driver_id: string; vehicle_id: string; stops: { id: string; name: string; new: number }[]; extra_min?: number; extra_km?: number }[] };
 type Detail = {
   trip: Row & { code: string | null; source_gps: string | null; facts: Record<string, unknown> | null };
   now: string; running: boolean; stops: Stop[]; live: LiveState | null; merge?: Merge; route: [number, number][];
@@ -146,8 +146,8 @@ export default function TripPage() {
   return (
     <>
       <PageHeader back={{ href: "/transport/trips", label: tx("Trips", "الرحلات") }}
-        title={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">{r.name ?? line?.name}<Chip tone={res.tone} live={d.running && !d.live?.lost}>{res.word}</Chip></span>}
-        meta={<>{dirWord(r.direction, tx)}{comma}{day ? dayName(day, lang) : ""}{client ? <>{comma}{client.name}</> : null}{r.code ? <>{comma}<bdi className="tnum">{r.code}</bdi></> : null}</>}
+        title={<span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">{refs.nameOf(r)}<Chip tone={res.tone} live={d.running && !d.live?.lost}>{res.word}</Chip></span>}
+        meta={<>{dirWord(r.direction, tx)}{comma}{day ? dayName(day, lang) : ""}{client ? <>{comma}{client.name}</> : r.site_id ? <>{comma}{refs.site.get(r.site_id)?.name}</> : null}{r.code ? <>{comma}<bdi className="tnum">{r.code}</bdi></> : null}</>}
         actions={<span className="flex flex-wrap items-center gap-2 print:hidden">
           <Menu label={tx("More", "المزيد")} width={250} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[near(d.near.prev, tx("The day before", "اليوم السابق"), true), near(d.near.next, tx("The day after", "اليوم التالي"), false), (d.near.prev || d.near.next) && "line", { label: tx("Print", "طباعة"), icon: "print", onClick: () => window.print() }]} />
           {me.can_edit && r.status === "planned" && !r.ended_at && !r.outcome && <button className="btn btn-line" onClick={() => setCover(true)}>{tx("Replace the driver", "استبدال السائق")}</button>}</span>} />
@@ -178,7 +178,8 @@ export default function TripPage() {
         </div>
 
         <section className="min-w-0">
-          <h2 className="t-sec mb-2">{tx("Stops", "المحطات")}</h2>
+          <h2 className="t-sec mb-2">{r.site_id && !d.stops.length ? tx("Pickup points", "نقاط الركوب") : tx("Stops", "المحطات")}</h2>
+          {r.site_id && !d.stops.length && <ul className="text-[14px]">{(r.points ?? []).map((p, i) => <li key={i} className="flex justify-between gap-4 border-t border-line py-2.5 last:border-b"><bdi className="min-w-0 text-body">{p.name || tx("Not written", "غير مكتوبة")}</bdi><span className="tnum text-muted">{num(p.n, lang)}</span></li>)}{!r.points?.length && <li className="border-t border-line py-4 text-muted">{tx("Not written.", "غير مكتوبة.")}</li>}</ul>}
           <ol className="xl:max-h-[430px] xl:overflow-y-auto print:max-h-none">{d.stops.map((s, i) => {
             const eta = !s.arrived && d.live?.next && i >= d.live.next.k ? (d.live.next.id === s.id ? d.live.next.eta : null) : null;
             const late = !!s.arrived && paceOfDelay(s.delta_s, lateMin) === "late", lost = s.status === "skipped" && !d.running;
@@ -268,6 +269,11 @@ function result(d: Detail, tx: (e: string, a: string) => string, lang: string): 
     return { tone: PACE_TONE[p], word: p === "late" ? tx("Late", "متأخرة") : tx("On the way, on time", "في الطريق وفي الموعد"), sentence: n ? tx(`${n.at_stop ? "At" : "Next:"} ${n.name}${n.eta && !n.at_stop ? ` at ${fmtTime(n.eta, "en")}` : ""}. ${paceText(p, d.live.delay_s, tx, "en")}.`, `${n.at_stop ? "عند" : "المحطة التالية"} ${n.name}${n.eta && !n.at_stop ? ` ${fmtTime(n.eta, lang)}` : ""}، ${paceText(p, d.live.delay_s, tx, lang)}.`) : tx("On the way.", "في الطريق.") };
   }
   if (r.started_at) return { tone: "info", word: tx("Started", "بدأت"), sentence: tx(`Started at ${fmtTime(r.started_at, "en")}.`, `بدأت ${fmtTime(r.started_at, lang)}.`) };
+  if (r.site_id) {                                          // no line, so no stops: the shift and the people say what it is
+    const n = r.expected != null ? peopleN(r.expected, lang) : "", s = r.shift_min != null ? clock(r.shift_min, lang) : "", inn = r.direction === "in";
+    return { tone: "none", word: r.driver_id ? tx("Not started", "لم تبدأ") : tx("Not given out yet", "لم تُوزّع بعد"),
+      sentence: tx(`Leaves about ${clock(r.depart_min, "en")}${s ? ` ${inn ? "for" : "after"} the ${s} shift${inn ? "" : " end"}` : ""}${n ? `, ${n}` : ""}.`, `تتحرك نحو ${clock(r.depart_min, lang)}${s ? ` ${inn ? "لوردية" : "بعد انتهاء وردية"} ${s}` : ""}${n ? `، ${n}` : ""}.`) };
+  }
   return { tone: "none", word: tx("Not started", "لم تبدأ"), sentence: tx(`Leaves ${d.stops[0]?.name ?? ""} at ${clock(r.depart_min, "en")}, ${stopsN(d.stops.length, "en")}.`, `تتحرك من ${d.stops[0]?.name ?? ""} ${clock(r.depart_min, lang)}، وبها ${stopsN(d.stops.length, lang)}.`) };
 }
 
@@ -281,7 +287,7 @@ function MergeNote({ d, undo, busy }: { d: Detail; undo?: () => void; busy: bool
       <Ic n="route" size={18} className="mt-0.5" />
       <div className="min-w-0 flex-1 text-[14px]">
         <p className="font-medium">{gone ? tx("A merge with a nearby line was undone.", "تم التراجع عن دمج مع خط قريب.") : mine ? tx("The stops of this line were given to a nearby line.", "أُسندت محطات هذا الخط إلى خط قريب.") : tx(`This bus also serves ${stopsN(own?.stops.length ?? 0, "en")} of another line.`, `تصل هذه الحافلة أيضًا إلى ${after(stopsN(own?.stops.length ?? 0, lang))} من خط آخر.`)}</p>
-        {!gone && <ul className="mt-1 text-body">{m.helpers.filter((h) => mine || h.plan_id === d.trip.id).map((h) => <li key={h.plan_id}>{mine ? <Link className="link" href={`/transport/trips/${h.plan_id}`}>{refs.line.get(h.line_id)?.name}</Link> : null}{mine ? `${lang === "ar" ? "، " : ", "}` : ""}{tx(`bus ${refs.bus.get(h.vehicle_id)?.no}, `, `الحافلة ${refs.bus.get(h.vehicle_id)?.no}، `)}<bdi>{refs.driver.get(h.driver_id)?.name}</bdi>: {h.stops.map((s) => `${s.name} ${clock(s.new, lang)}`).join(lang === "ar" ? "، " : ", ")}</li>)}</ul>}
+        {!gone && <ul className="mt-1 text-body">{m.helpers.filter((h) => mine || h.plan_id === d.trip.id).map((h) => <li key={h.plan_id}>{mine ? <Link className="link" href={`/transport/trips/${h.plan_id}`}>{h.name ?? refs.line.get(h.line_id)?.name}</Link> : null}{mine ? `${lang === "ar" ? "، " : ", "}` : ""}{tx(`bus ${refs.bus.get(h.vehicle_id)?.no}, `, `الحافلة ${refs.bus.get(h.vehicle_id)?.no}، `)}<bdi>{refs.driver.get(h.driver_id)?.name}</bdi>: {h.stops.map((s) => `${s.name} ${clock(s.new, lang)}`).join(lang === "ar" ? "، " : ", ")}</li>)}</ul>}
         <p className="mt-1 text-[13px] text-muted">{m.by}{lang === "ar" ? "، " : ", "}{fmtTime(m.at, lang)}</p>
       </div>
       {undo && m.can_undo && <button className="btn btn-line btn-sm print:hidden" disabled={busy} onClick={undo}>{tx("Undo the merge", "تراجع عن الدمج")}</button>}
@@ -304,7 +310,7 @@ function Timeline({ ev, onShow, hasTrack, lateMin }: { ev: Ev[]; lateMin: number
   const by = (e: Ev) => (e.by ? tx(` by ${e.by}`, `، ${e.by}`) : "");
   const say = (e: Ev): [string, string?] => {
     switch (e.kind) {
-      case "planned": return [tx("Planned", "أُدرجت في الخطة"), e.driver ? D(e.driver) : undefined];
+      case "planned": return [e.src === "sheet" ? tx("Made from the sheet", "أُنشئت من الشيت") : tx("Planned", "أُدرجت في الخطة"), e.driver ? D(e.driver) : e.by ? String(e.by) : undefined];
       case "sent": return [tx("Sent to the driver", "أُرسلت إلى السائق"), e.driver ? D(e.driver) : undefined];
       case "seen": return [tx("Seen by the driver", "شاهدها السائق")];
       case "confirmed": return [e.how === "office" || e.how === "phone" ? tx("Confirmed by phone", "أكّدها السائق هاتفيًا") : tx("Confirmed by the driver", "أكّدها السائق")];
