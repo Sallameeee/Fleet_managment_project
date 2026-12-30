@@ -6,3 +6,7 @@ qa/__pycache__/
 
 # Demo logins with passwords (local only, never commit)
 docs/*.local.md
+
+# One client's own setup notes and screenshots (local only, never commit)
+docs/c*-screens/
+docs/*-setup-report.md
