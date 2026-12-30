@@ -252,6 +252,9 @@ app.include_router(_transport.router)
 from routers import transport_day as _transport_day  # noqa: E402
 
 app.include_router(_transport_day.router)
+from routers import transport_dispatch as _transport_dispatch  # noqa: E402
+
+app.include_router(_transport_dispatch.router)
 
 
 @app.on_event("startup")

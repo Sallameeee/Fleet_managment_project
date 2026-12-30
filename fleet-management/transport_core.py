@@ -52,10 +52,18 @@ DEFAULTS: dict = {
               "leave_within_min": 30,  # after a shift ends the vehicle may leave up to this much later
               "cutoff_min": 180,       # a departure before this hour belongs to the day before
               "stop_min": 4},          # added to a drive for each pickup point
+    # how the engine shares the trips out (transport_dispatch.py)
+    "dispatch": {"soft_hours": 14,     # a driver's day, from his first trip to the end of his last: rather not longer than this ...
+                 "hard_hours": 16,     # ... and never longer than this
+                 "handover_min": 15,   # between two drivers of one bus
+                 "margin_min": 0,      # kept free between two trips, on top of the drive and turnaround_min
+                 "drive_pct": 100},    # 110 = every drive is taken to be a tenth slower
 }
 BOUNDS = {"turnaround_min": (0, 90), "rest_hours": (0, 14), "day_hours": (0, 24), "late_min": (1, 60), "unconfirmed_min": (10, 600),
           "prepare_hour": (0, 23), "device_silent_min": (1, 30)}
 SHEET_BOUNDS = {"seats": (1, 60), "bus_from": (1, 60), "before_min": (0, 120), "leave_within_min": (0, 120), "cutoff_min": (0, 359), "stop_min": (0, 30)}
+DISPATCH_BOUNDS = {"soft_hours": (4, 20), "hard_hours": (4, 20), "handover_min": (0, 90), "margin_min": (0, 60), "drive_pct": (80, 200)}
+WHOLE = {"sheet": SHEET_BOUNDS, "dispatch": DISPATCH_BOUNDS}
 
 
 def _whole(v, lo, hi, default):
@@ -297,7 +305,7 @@ def merge_settings(saved: dict) -> dict:
             continue
         if isinstance(DEFAULTS[k], dict):
             if isinstance(v, dict):
-                out[k].update({a: (_whole(b, *SHEET_BOUNDS[a], DEFAULTS[k][a]) if k == "sheet" else b) for a, b in v.items() if a in DEFAULTS[k] and b is not None})
+                out[k].update({a: (_whole(b, *WHOLE[k][a], DEFAULTS[k][a]) if k in WHOLE else b) for a, b in v.items() if a in DEFAULTS[k] and b is not None})
         elif k in BOUNDS:
             try:
                 lo, hi = BOUNDS[k]
@@ -466,6 +474,7 @@ class Refs:
         s = _spot(site)
         z = [x for x in (_spot(self.zones.get(i)) for i in row.get("zone_ids") or []) if x]
         far = max(z, key=lambda p: (p["lat"] - s["lat"]) ** 2 + (p["lng"] - s["lng"]) ** 2) if z and s else (z[0] if z else None)
+        far = {**far, "area": True} if far else None             # the middle of an area, not a stop on a street
         return {"first": far, "last": s} if row.get("direction") == "in" else {"first": s, "last": far}
 
     def row_name(self, row: dict) -> str:

@@ -1134,6 +1134,9 @@ def save_zone(refs: tc.Refs, body: dict, who: dict, zid: Optional[str] = None) -
     _spot(body, f)
     if "lat" in body:
         f["approx"] = bool(body.get("approx", False)) and f.get("lat") is not None
+    for k in ("far", "reserved"):                            # read by the engine that hands the trips out
+        if k in body:
+            f[k] = bool(body[k])
     if "archived" in body:
         f["archived_at"] = tc.now_utc().isoformat() if body["archived"] else None
     for k in ("always_with", "fits_with"):

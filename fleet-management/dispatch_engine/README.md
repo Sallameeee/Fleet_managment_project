@@ -77,3 +77,28 @@ day. `checker.py` imports none of them and works every rule out again from the r
 
 The solver does a fixed amount of work (`effort`), so the same input gives the same plan. Only when `time_limit_s` ends the search
 first does that no longer hold, and then `plan.solver["reproducible"]` is false.
+
+## In the transport module
+
+`python -m dispatch_engine` runs one job in a process of its own (JSON in, JSON out, see `__main__.py`), so a minute of planning never
+holds up the server. `transport_dispatch.py` turns a saved day into the input above and keeps every plan in `tr_dispatch`;
+`routers/transport_dispatch.py` has the routes:
+
+| route under `/transport/dispatch` | what it does |
+|---|---|
+| `POST /{day}/plan` `{keep}` | asks for a plan and answers at once with its id. `keep: "given"` leaves every trip that has a driver with him, `"locked"` only the locked ones |
+| `GET /{day}` | the day's plans, newest first, without their contents |
+| `GET /plans/{id}` | one plan: `status` (queued, running, done, failed, cancelled), the plan, `changes` (what it would write) and `usable` (is the day still what it was made from) |
+| `POST /plans/{id}/cancel` | stops it |
+| `POST /plans/{id}/apply` | writes drivers, buses, starts and lengths on the trips, all or nothing. Refused when the day has changed since. Nothing is published and nobody is told |
+| `POST /plans/{id}/undo` | the day as it was before |
+| `POST /{day}/changes` `{changes}` | a driver is off or late, a bus broke, a trip is given to somebody: the difference as a plan of its own. An empty list covers for whoever is written as off |
+| `GET /{day}/candidates/{trip}` | who can take one trip, and why the others cannot |
+
+A trip that a person locked at a time that is too late, or outside the driver's hours, stays as it is: `plan.check.notes` says so and
+`summary.locked_notes` counts them.
+
+`{day}` is a date, `today` or `tomorrow`. What the engine cannot be given (no zone, no shift hour, no number of people) comes back in
+`left_out` with the reason. A trip of a fixed line, or one in a reserved zone, that a person gave to a driver is not planned but keeps its
+driver and bus busy. A driver whose hours are not written gets nothing. How long a day may be and what is kept free between trips are the
+company's settings, group `dispatch`.

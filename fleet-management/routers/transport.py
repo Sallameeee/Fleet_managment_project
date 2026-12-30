@@ -599,6 +599,8 @@ class ZoneIn(BaseModel):
     approx: Optional[bool] = None
     always_with: Optional[list[str]] = Field(None, max_length=100)
     fits_with: Optional[list[str]] = Field(None, max_length=100)
+    far: Optional[bool] = None                               # counts as two trips when work is shared out
+    reserved: Optional[bool] = None                          # belongs to somebody outside the plan
     archived: Optional[bool] = None
 
 

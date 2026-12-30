@@ -18,6 +18,8 @@ import math
 from datetime import date, timedelta
 from typing import Callable, Optional
 
+from dispatch_engine.travel import speed
+
 # Egyptian professional licences: the biggest bus each may drive (seats)
 LICENCE_SEATS = {"third": 17, "second": 26, "first": 200, "private": 9}
 STOP, EMPTY, WARN = "stop", "empty", "warn"
@@ -40,6 +42,8 @@ def drive_min(a: Optional[dict], b: Optional[dict], minute: float = 600) -> Opti
     if km is None:
         return None
     road = km * 1.35
+    if a.get("area") or b.get("area"):                   # to or from a work site's zone: the engine's estimate, so that both say the same
+        return road / speed(minute) * 60.0 if road > 0.25 else 0.0
     h = (minute % 1440) / 60.0
     rush = 6.5 <= h <= 9.5 or 15 <= h <= 19
     v = 22.0 if road < 6 else 30.0 if road < 20 else 46.0
@@ -59,11 +63,24 @@ def live(r: dict) -> bool:
     return r.get("status") == "planned"
 
 
-def day_limit(d: Optional[dict], general: float) -> float:
-    """How long this driver's day may be: his own hours when the office wrote them, the company's rule otherwise."""
+def own_hours(d: Optional[dict]) -> Optional[tuple]:
+    """(first, last) shift hour the office wrote for this driver."""
     d = d or {}
     a, b = d.get("work_start_min"), d.get("work_end_max") if d.get("work_end_max") is not None else d.get("work_end_min")
-    return float(b - a) if a is not None and b is not None and b > a else general
+    return (a, b) if a is not None and b is not None and b > a else None
+
+
+def day_limit(d: Optional[dict], general: float, soft: float = 0) -> float:
+    """How long this driver's day may be: the company's rule, or his own hours when the office wrote them. Those are the hours of
+    the shifts he serves, so the road to the first and back from the last come on top, up to the company's longest usual day (`soft`)."""
+    h = own_hours(d)
+    return max(float(h[1] - h[0]), min(h[1] - h[0] + 240.0, soft)) if h else general
+
+
+def by_night(d: Optional[dict], cut: float) -> bool:
+    """His duty goes on past the end of the plan day: one day holds the end of last night's duty and the start of tonight's."""
+    h = own_hours(d)
+    return bool(h) and (h[0] < cut or h[1] >= 1440 + cut)
 
 
 def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, driver_off: Callable, vehicle_off: Callable,
@@ -75,6 +92,7 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
     turn = float(settings.get("turnaround_min") or 0)
     rest = float(settings.get("rest_hours") or 0) * 60
     longest = float(settings.get("day_hours") or 0) * 60
+    soft, cut = float((settings.get("dispatch") or {}).get("soft_hours") or 0) * 60, float((settings.get("sheet") or {}).get("cutoff_min") or 0)
     for r in rows:
         if not live(r):
             continue
@@ -130,19 +148,23 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
                     continue
                 b = rs[i + 1]
                 gap = b["depart_min"] - end_min(a)
-                go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a))
+                off = 1 if a.get("site_id") else 0       # the length of a work site's trip is written in whole minutes, rounded up
+                go = drive_min((place(a) or {}).get("last"), (place(b) or {}).get("first"), end_min(a) - off)
                 need = (go if go is not None else 0) + turn
-                if gap < need - 0.5:
+                if gap + off < need - 0.5:
                     if key == "vehicle_id" and a.get("driver_id") and a.get("driver_id") == b.get("driver_id"):
                         continue                      # the same pair: said once, on the driver
                     out[b["id"]].append({"code": tight, "sev": WARN, "other": a["id"], "gap": round(gap), "need": round(need),
                                          "known": go is not None})
-            limit = day_limit(drivers.get(who), longest)
+            night = key == "driver_id" and by_night(drivers.get(who), cut)
+            limit = day_limit(drivers.get(who), longest, soft)
             if key == "driver_id" and limit and len(rs) > 1:
-                last = max(rs, key=end_min)
-                if end_min(last) - rs[0]["depart_min"] > limit + 0.5:
-                    out[last["id"]].append({"code": "driver_long", "sev": WARN, "hours": round((end_min(last) - rs[0]["depart_min"]) / 60)})
-            if key == "driver_id" and rest:
+                at = next((i for i in range(1, len(rs)) if rs[i]["depart_min"] - end_min(rs[i - 1]) >= rest), len(rs)) if night and rest else len(rs)
+                for part in (rs[:at], rs[at:]):
+                    last = max(part, key=end_min, default=None)
+                    if last and end_min(last) - part[0]["depart_min"] > limit + 0.5:
+                        out[last["id"]].append({"code": "driver_long", "sev": WARN, "hours": round((end_min(last) - part[0]["depart_min"]) / 60)})
+            if key == "driver_id" and rest and not night:
                 first, last = rs[0], max(rs, key=end_min)
                 if who in prev_last and first["depart_min"] - prev_last[who] < rest - 0.5:
                     out[first["id"]].append({"code": "driver_rest", "sev": WARN, "hours": round((first["depart_min"] - prev_last[who]) / 60, 1),
@@ -291,7 +313,7 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
             score -= 30
             why.append({"code": "short_rest", "hours": round((first["depart_min"] - prev_last[did]) / 60, 1)})
         whole = max(end_min(t) for t in [*mine, *take]) - min(t["depart_min"] for t in [*mine, *take])
-        most = day_limit(d, longest)
+        most = day_limit(d, longest, float((settings.get("dispatch") or {}).get("soft_hours") or 0) * 60)
         if most and mine and whole > most:
             score -= 32
             why.append({"code": "long_day", "hours": round(whole / 60)})

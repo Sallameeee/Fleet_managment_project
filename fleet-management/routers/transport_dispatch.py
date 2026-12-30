@@ -1,0 +1,83 @@
+"""/transport/dispatch — plans made by the engine: ask, look, apply, undo; and what to do when something happens.
+
+A plan is made in the background: POST …/plan answers at once with an id, GET …/plans/{id} says how far it is."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+
+import transport_core as tc
+import transport_dispatch as td
+from routers.transport import _day, packed
+from routers.transport_day import _uuid
+
+router = APIRouter(prefix="/transport/dispatch", tags=["transport"])
+
+
+class PlanIn(BaseModel):
+    keep: Literal["given", "locked"] = "given"               # trips that already have a driver stay his / only the locked ones do
+
+
+@router.post("/{day}/plan", status_code=202)
+def plan_ask(day: str, body: PlanIn, request: Request, user: dict = Depends(tc.editor)):
+    return td.start(user["org_id"], _day(day), user, body.keep)
+
+
+@router.get("/{day}")
+def plans_of_day(day: str, request: Request, user: dict = Depends(tc.caller)):
+    return packed(request, {"plans": td.of_day(user["org_id"], _day(day))})
+
+
+@router.get("/plans/{pid}")
+def plan_one(pid: str, request: Request, user: dict = Depends(tc.caller)):
+    return packed(request, td.one(user["org_id"], _uuid(pid)))
+
+
+@router.post("/plans/{pid}/cancel")
+def plan_cancel(pid: str, user: dict = Depends(tc.editor)):
+    return td.cancel(user["org_id"], _uuid(pid))
+
+
+@router.post("/plans/{pid}/apply")
+def plan_apply(pid: str, user: dict = Depends(tc.editor)):
+    """Writes the plan's drivers, buses and times on the day's trips. Nothing is published and nobody is told."""
+    return td.apply(user["org_id"], _uuid(pid), user)
+
+
+@router.post("/plans/{pid}/undo")
+def plan_undo(pid: str, user: dict = Depends(tc.editor)):
+    return td.undo(user["org_id"], _uuid(pid), user)
+
+
+class ChangeIn(BaseModel):
+    kind: Literal["driver_absent", "bus_broken", "driver_late", "trip_given"]
+    driver: Optional[str] = None
+    bus: Optional[str] = None
+    trip: Optional[str] = None
+    minutes: Optional[int] = Field(None, ge=1, le=720)
+    from_min: Optional[int] = Field(None, ge=0, le=2880)
+    to_min: Optional[int] = Field(None, ge=0, le=2880)
+
+
+class ChangesIn(BaseModel):
+    changes: list[ChangeIn] = Field(default_factory=list, max_length=20)      # empty = cover for whoever is written as off
+
+
+NEEDS = {"driver_absent": ("driver",), "bus_broken": ("bus",), "driver_late": ("driver", "minutes"), "trip_given": ("trip", "driver")}
+
+
+@router.post("/{day}/changes")
+def plan_changes(day: str, body: ChangesIn, request: Request, user: dict = Depends(tc.editor)):
+    """What to do about it: a proposal with its own id. Applied like any other plan."""
+    asks = [c.model_dump(exclude_none=True) for c in body.changes]
+    for a in asks:
+        tc.need(all(k in a for k in NEEDS[a["kind"]]), 422, f"{a['kind']} needs {' and '.join(NEEDS[a['kind']])}.")
+    return packed(request, td.change(user["org_id"], _day(day), user, asks))
+
+
+@router.get("/{day}/candidates/{trip_id}")
+def plan_candidates(day: str, trip_id: str, request: Request, user: dict = Depends(tc.caller), limit: int = 3):
+    return packed(request, td.candidates(user["org_id"], _day(day), _uuid(trip_id), max(1, min(limit, 20))))
