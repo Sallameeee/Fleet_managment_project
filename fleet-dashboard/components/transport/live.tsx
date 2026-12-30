@@ -11,7 +11,8 @@ import { fmtTime } from "@/lib/time";
 import { clock, today, type Attention, type LiveState, type Refs, type Row, type TodayOut } from "@/lib/transport";
 import type { BusTone, MapBus } from "./map";
 import { useGet, usePlan, useTransport } from "./store";
-import { PROBLEM, delayText, minutes, offText, untilText } from "./words";
+import { PACE_TONE, paceOf, paceText } from "./pace";
+import { PROBLEM, minutes, offText, untilText } from "./words";
 
 type Tx = (e: string, a: string) => string;
 export type LiveDay = ReturnType<typeof useLiveDay>;
@@ -42,11 +43,10 @@ export function stateText(r: Row, s: LiveState | undefined, refs: Refs, minute: 
     case "missed": return { tone: "bad", text: tx("Did not run", "لم تتم") };
     case "done": return { tone: "good", text: tx("Arrived", "وصلت"), sub: r.ended_at ? fmtTime(r.ended_at, lang) : undefined };
     case "done_late": return { tone: "warn", text: tx("Arrived late", "وصلت متأخرة"), sub: s.delay_s ? minutes(s.delay_s / 60, lang) : r.ended_at ? fmtTime(r.ended_at, lang) : undefined };
-    case "running":
-      if (s.lost) return { tone: "warn", text: tx("No signal", "انقطعت الإشارة"), sub: s.at ? tx(`since ${fmtTime(s.at, "en")}`, `منذ ${fmtTime(s.at, lang)}`) : undefined };
-      if (s.not_moving) return { tone: "warn", text: tx("Started, not moving", "بدأت ولم تتحرك") };
-      if (s.late) return { tone: "warn", text: delayText(s.delay_s, tx, lang) };
-      return { tone: "good", text: s.next?.at_stop ? tx("At a stop", "عند محطة") : tx("On the way", "في الطريق"), sub: s.delay_s != null ? delayText(s.delay_s, tx, lang) : undefined };
+    case "running": {
+      const p = paceOf(s);
+      return { tone: s.red ? "bad" : PACE_TONE[p], text: paceText(p, s.delay_s, tx, lang), sub: p === "no_signal" && s.at ? tx(`since ${fmtTime(s.at, "en")}`, `منذ ${fmtTime(s.at, lang)}`) : undefined };
+    }
     default: {
       const bad: Record<string, [string, string]> = { no_driver: ["No driver", "بلا سائق"], no_bus: ["No bus", "بلا حافلة"], absent: ["Driver absent", "السائق غائب"], problem: ["Driver has a problem", "السائق أبلغ عن مشكلة"], bus_out: ["Bus not available", "الحافلة غير متاحة"], not_started: ["Not started", "لم تبدأ"], will_miss: ["Will not make it", "لن يلحق بالموعد"], driver_twice: ["Driver on two trips", "السائق على رحلتين"], bus_twice: ["Bus on two trips", "الحافلة على رحلتين"], breakdown: ["Broke down", "تعطلت"] };
       if (s.need && bad[s.need]) return { tone: "bad", text: tx(...bad[s.need]), sub: untilText(left, tx, lang) };
@@ -56,7 +56,8 @@ export function stateText(r: Row, s: LiveState | undefined, refs: Refs, minute: 
   }
 }
 
-export function busTone(s: LiveState): BusTone { return s.lost ? "idle" : s.red ? "bad" : s.late || s.not_moving ? "late" : "ok"; }
+/** The same rule on the map: green on time, amber late, grey no signal, red broken down. */
+export function busTone(s: LiveState): BusTone { return s.red ? "bad" : ({ on_time: "ok", late: "late", still: "late", no_signal: "idle" } as const)[paceOf(s)]; }
 
 export function useBuses(day: LiveDay, pick: string | null, show: (r: Row, s: LiveState) => boolean, parked: boolean): MapBus[] {
   const { live, byId, refs } = day;
@@ -79,27 +80,26 @@ export function BusCard({ r, s, onClose, onCover, minute }: { r: Row; s: LiveSta
   const { refs, me } = useTransport();
   const d = refs.driver.get(r.driver_id ?? ""), say = stateText(r, s, refs, minute, tx, lang);
   const line = refs.line.get(r.line_id ?? "");
-  const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[12px] text-faint">{k}</dt><dd className="truncate text-fg">{children}</dd></div>;
+  const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[13px] text-muted">{k}</dt><dd className="truncate text-fg">{children}</dd></div>;
   return (
-    <div className="map-card rise w-[320px] max-w-full p-3.5 text-[13.5px]">
+    <div className="map-card rise w-[320px] max-w-full p-4 text-[14px]">
       <div className="flex items-start gap-2.5">
         <Plate n={refs.bus.get(r.vehicle_id ?? "")?.no} className="mt-0.5" />
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium text-fg">{r.name ?? line?.name}</span><span className="block truncate text-[12.5px] text-muted">{refs.client.get(r.client_id ?? "")?.name}</span></span>
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium text-fg">{r.name ?? line?.name}</span><bdi className="block truncate text-[13px] text-muted">{d?.name}</bdi></span>
         <button onClick={onClose} className="btn btn-icon btn-sm -me-1.5 -mt-1" aria-label={tx("Close", "إغلاق")}><Ic n="close" size={16} /></button>
       </div>
-      <p className="mt-2.5 flex items-center gap-2"><Dot tone={say.tone} live={s.s === "running" && !s.lost} /><span className={cx("font-medium", say.tone === "good" ? "text-accent" : say.tone === "warn" ? "text-warn" : say.tone === "bad" ? "text-bad" : "text-fg")}>{say.text}</span>{say.sub && <span className="text-muted">{say.sub}</span>}</p>
-      {s.stops_n ? <div className="mt-2"><StopLine total={s.stops_n} done={s.done_n ?? 0} live={s.s === "running"} width={288} /></div> : null}
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <Fact k={tx("Driver", "السائق")}><bdi>{d?.name ?? "–"}</bdi></Fact>
-        <Fact k={tx("Speed", "السرعة")}><span className="tnum">{s.kmh != null ? `${num(s.kmh, lang)} ${tx("km/h", "كم/س")}` : "–"}</span></Fact>
+      <p className="mt-3 flex items-center gap-2"><Dot tone={say.tone} hollow={say.tone === "none"} live={s.s === "running" && !s.lost} /><span className={cx("font-medium", say.tone === "warn" ? "text-warn" : say.tone === "bad" ? "text-bad" : "text-fg")}>{say.text}</span>{say.sub && <span className="text-muted">{say.sub}</span>}</p>
+      {s.stops_n ? <div className="mt-2.5"><StopLine total={s.stops_n} done={s.done_n ?? 0} live={s.s === "running"} width={286} /></div> : null}
+      <dl className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact k={tx("Next stop", "المحطة التالية")}>{s.next?.name ?? "–"}</Fact>
         <Fact k={tx("Arrives", "يصل إليها")}><span className="tnum">{s.next?.eta ? fmtTime(s.next.eta, lang) : "–"}</span></Fact>
+        <Fact k={tx("Speed", "السرعة")}><span className="tnum">{s.kmh != null ? `${num(s.kmh, lang)} ${tx("km/h", "كم/س")}` : "–"}</span></Fact>
         <Fact k={tx("End of the line", "نهاية الخط")}><span className="tnum">{s.end_eta ? fmtTime(s.end_eta, lang) : clock(r.depart_min + r.duration_min, lang)}</span></Fact>
-        <Fact k={tx("Last update", "آخر تحديث")}><span className="tnum">{s.ago_s == null ? "–" : s.ago_s < 20 ? tx("now", "الآن") : s.ago_s < 90 ? tx(`${s.ago_s} s ago`, `منذ ${num(s.ago_s, lang)} ث`) : fmtTime(s.at, lang)}</span>{s.source && <span className="text-muted">{lang === "ar" ? "، " : ", "}{s.source === "device" ? tx("device", "جهاز الحافلة") : tx("phone", "هاتف السائق")}</span>}</Fact>
       </dl>
-      <div className="mt-3 flex gap-2 border-t border-line pt-3">
+      <p className="mt-3 text-[13px] text-muted">{tx("Updated ", "آخر تحديث ")}<span className="tnum">{s.ago_s == null ? "–" : s.ago_s < 20 ? tx("now", "الآن") : s.ago_s < 90 ? tx(`${s.ago_s} s ago`, `منذ ${num(s.ago_s, lang)} ث`) : fmtTime(s.at, lang)}</span>{s.source ? `${lang === "ar" ? "، " : ", "}${s.source === "device" ? tx("from the bus device", "من جهاز الحافلة") : tx("from the driver's phone", "من هاتف السائق")}` : ""}</p>
+      <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
         <Link className="btn btn-line btn-sm" href={`/transport/trips/${r.id}`}>{tx("Trip details", "تفاصيل الرحلة")}</Link>
-        {telHref(d?.phone) && <a className="btn btn-line btn-sm" href={telHref(d?.phone)!}><Ic n="phone" size={14} />{tx("Call", "اتصال")}</a>}
+        {telHref(d?.phone) && <a className="btn btn-quiet btn-sm" href={telHref(d?.phone)!}>{tx("Call", "اتصال")}</a>}
         {onCover && me.can_edit && <button className="btn btn-quiet btn-sm" onClick={onCover}>{tx("Replace", "استبدال")}</button>}
       </div>
     </div>
