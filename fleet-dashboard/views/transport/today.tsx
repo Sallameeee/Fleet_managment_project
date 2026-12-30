@@ -62,7 +62,8 @@ export default function TodayPage() {
   const params = useSearchParams(), router = useRouter(), path = usePathname();
   const view = params.get("view") === "trips" ? "trips" : "now";
   // nothing has ever run here: the page is the guide, not a row of zeros
-  const begin = nothing && setup && setup.steps.some((x) => x.key === "plan" && !x.done);
+  const { refs } = useTransport();
+  const begin = (nothing || (!live && !refs.lines.length)) && setup &&setup.steps.some((x) => x.key === "plan" && !x.done);
 
   return (
     <>

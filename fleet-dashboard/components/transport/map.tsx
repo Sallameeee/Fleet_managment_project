@@ -5,7 +5,7 @@
 // where it is heading, and its number on a plate that hides politely when the
 // map is crowded. Buses glide between two positions instead of jumping.
 
-import { useCallback, useEffect, useRef } from "react";
+import { Component, useCallback, useEffect, useRef, type ReactNode } from "react";
 import type mapboxgl from "mapbox-gl";
 import MapView from "@/components/MapView";
 import { hasMapboxToken } from "@/lib/mapbox";
@@ -159,6 +159,14 @@ export default function FleetMap({ buses, lines = [], stops = [], fit, onPick, g
     m.on("mousemove", (e) => { m.getCanvas().style.cursor = now.current.onStopMove && stopAt(e) ? "grab" : now.current.onMapClick ? "crosshair" : now.current.onPick && hit(e) ? "pointer" : ""; });
     onReady?.(m);
   };
-  if (!hasMapboxToken()) return <div className={`grid place-items-center bg-sunken text-muted ${className}`}>{tx("The map is not available.", "الخريطة غير متاحة.")}</div>;
-  return <MapView className={className} zoom={9.4} center={[31.32, 30.03]} styleSwitcher={switcher} early bounds={open.current} onReady={ready} onStyleChange={(m) => { if (map.current) setup(m); }} />;
+  const off = <div className={`grid place-items-center bg-sunken px-6 text-center text-muted ${className}`}>{tx("The map is not available on this device right now. Everything else works.", "الخريطة غير متاحة على هذا الجهاز الآن. باقي الصفحة يعمل كالمعتاد.")}</div>;
+  if (!hasMapboxToken()) return off;
+  return <MapGuard off={off}><MapView className={className} zoom={9.4} center={[31.32, 30.03]} styleSwitcher={switcher} early bounds={open.current} onReady={ready} onStyleChange={(m) => { if (map.current) setup(m); }} /></MapGuard>;
+}
+
+/** A computer that cannot draw a map (no graphics, no memory left) loses the map, never the page. */
+class MapGuard extends Component<{ off: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.off : this.props.children; }
 }
