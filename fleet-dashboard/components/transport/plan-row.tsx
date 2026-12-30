@@ -107,8 +107,8 @@ export const PlanRow = memo(function PlanRow({ g, refs, rows, byId, day, ins, ed
                   <Ic n="warn" size={14} className="mt-[3px]" /><span>{g.live.length > 1 && !["no_driver", "no_bus"].includes(x.code) ? `${dirWord(r.direction, tx)}: ` : ""}{issueText(x, refs, byId, tx, lang)}</span>
                 </span>
               ))}
-              {g.open.length > 2 && <span className="text-[12.5px] text-muted">{tx(`and ${g.open.length - 2} more`, `و${num(g.open.length - 2, lang)} غيرها`)}</span>}
-              {edit && !g.empty && !g.stop && <button type="button" className="link-quiet text-[12.5px]" onClick={() => act.accept(g)}>{tx("Accept it as it is", "اقبله كما هو")}</button>}
+              {g.open.length > 2 && <span className="text-[13px] text-muted">{tx(`and ${g.open.length - 2} more`, `و${num(g.open.length - 2, lang)} غيرها`)}</span>}
+              {edit && !g.empty && !g.stop && <button type="button" className="link-quiet text-[13px]" onClick={() => act.accept(g)}>{tx("Accept it as it is", "اقبله كما هو")}</button>}
             </span>
           ) : published ? <span className="block text-[13px]">{g.unsent ? <span className="text-info">{tx("Changed, not sent yet", "تغيّر ولم يُرسل بعد")}</span> : g.live.every((r) => !!r.confirmed_at) ? <Told r={g.live[g.live.length - 1]} /> : <Told r={g.live.find((r) => !r.confirmed_at) ?? g.live[0]} />}</span>
           : <Change g={g} refs={refs} />}
@@ -166,7 +166,7 @@ function TimeForm({ r, onSave, label }: { r: Row; onSave: (m: number) => void; l
   const go = () => { const m = fromInput(v, r.depart_min); if (m !== null) onSave(m); };
   return (
     <form onSubmit={(e) => { e.preventDefault(); go(); }}>
-      <p className="mb-1.5 text-[12.5px] text-muted">{label}</p>
+      <p className="mb-1.5 text-[13px] text-muted">{label}</p>
       <div className="flex gap-2"><input autoFocus data-focus type="time" value={v} onChange={(e) => setV(e.target.value)} className="field field-sm !h-[34px] flex-1" /><button className="btn btn-primary">{tx("Save", "حفظ")}</button></div>
       <div className="mt-2 flex gap-1.5">{[-15, -5, 5, 15].map((n) => <button key={n} type="button" className="btn btn-line btn-sm flex-1 !px-0 tnum" dir="ltr" onClick={() => { const m = fromInput(v, r.depart_min); if (m !== null) setV(toInput(m + n)); }}>{n > 0 ? "+" : "−"}{num(Math.abs(n), lang)}</button>)}</div>
     </form>

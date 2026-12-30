@@ -104,10 +104,10 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
                     else if (x.g && x.g !== g.key) act.drop(x.g, g.key, "driver");
                   }}
                   className={cx("tr-tile", need && "is-empty", at === g.key && "is-at", over === g.key && "is-over", done === g.key && "is-done", stop && "is-stop")}>
-                  <span className="w-[62px] shrink-0 text-[12.5px] font-medium tnum text-fg">{clock(g.first, lang)}</span>
+                  <span className="w-[62px] shrink-0 text-[13px] font-medium tnum text-fg">{clock(g.first, lang)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] text-fg" title={g.name}>{g.name}</span>
-                    <span className="flex h-[20px] items-center gap-1.5 text-[12.5px]">
+                    <span className="flex h-[20px] items-center gap-1.5 text-[13px]">
                       {d ? <bdi className="truncate text-body">{refs.driver.get(d)?.name}</bdi> : <span className="text-bad">{tx("No driver", "بلا سائق")}</span>}
                       {b ? <Plate n={refs.bus.get(b)?.no} /> : <span className="text-bad">{d ? tx("no bus", "بلا حافلة") : ""}</span>}
                     </span>
@@ -130,7 +130,7 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
             <Segmented value={side} onChange={setSide} options={[{ value: "driver", label: <>{tx("Drivers", "السائقون")} <span className="tnum text-faint">{num(leftD, lang)}</span></> }, { value: "bus", label: <>{tx("Buses", "الحافلات")} <span className="tnum text-faint">{num(leftB, lang)}</span></> }]} />
             <SearchBox value={pq} onChange={setPq} placeholder={tx("Search", "بحث")} className="min-w-0 flex-1" onEnter={() => cur && people[0] && place(cur, people[0].id, side)} />
           </div>
-          {side === "driver" && <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked={withBus} onChange={(e) => setWithBus(e.target.checked)} />{tx("The bus moves with its driver", "تنتقل الحافلة مع سائقها")}</label>}
+          {side === "driver" && <label className="mt-2 flex cursor-pointer items-center gap-2 text-[13px] text-muted"><input type="checkbox" checked={withBus} onChange={(e) => setWithBus(e.target.checked)} />{tx("The bus moves with its driver", "تنتقل الحافلة مع سائقها")}</label>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {people.map((c) => {
@@ -141,7 +141,7 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
                 className={cx("tr-person", c.best && "is-best", !cur && "cursor-grab")}>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{d ? d.name : tx(`${b?.seats ?? "?"} seats`, b?.seats ? `${num(b.seats, lang)} مقعدًا` : "المقاعد غير معروفة")}</bdi></span>
-                  {(c.warn || c.note || c.group === "tight") && <span className={cx("block truncate text-[12px]", c.warn || c.group === "tight" ? "text-warn" : c.best ? "text-accent" : "text-muted")}>{c.warn ?? (c.group === "tight" ? tx("The time is tight", "الوقت ضيق") : c.note)}</span>}
+                  {(c.warn || c.note || c.group === "tight") && <span className={cx("block truncate text-[13px]", c.warn || c.group === "tight" ? "text-warn" : c.best ? "text-accent" : "text-muted")}>{c.warn ?? (c.group === "tight" ? tx("The time is tight", "الوقت ضيق") : c.note)}</span>}
                 </span>
                 {own && <Plate n={own.no} />}
                 {b && <Plate n={b.no} />}
@@ -150,7 +150,7 @@ export function PlanBoard({ groups, refs, rows, day, ins, act, withBus, setWithB
           })}
           {!people.length && <p className="px-3 py-8 text-[13px] text-muted">{side === "driver" ? tx("Every available driver is on a line.", "كل السائقين المتاحين على خطوطهم.") : tx("Every available bus is on a line.", "كل الحافلات المتاحة على خطوطها.")}</p>}
         </div>
-        <p className="border-t border-line px-3 py-2 text-[12.5px] text-muted">
+        <p className="border-t border-line px-3 py-2 text-[13px] text-muted">
           {tx("Left: ", "المتبقي: ")}{driversN(leftD, lang)}{lang === "ar" ? "، " : ", "}{busesN(leftB, lang)}{lang === "ar" ? "، " : ", "}<span className={empty.length ? "text-bad" : "text-accent"}>{empty.length ? tx(`${linesN(empty.length, "en")} empty`, `${linesN(empty.length, lang)} بلا تعيين`) : tx("no empty lines", "لا خطوط فارغة")}</span>
         </p>
       </aside>

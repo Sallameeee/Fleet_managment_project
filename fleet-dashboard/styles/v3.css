@@ -445,3 +445,43 @@ html.v3:not(.light) .dark-wa > div { background: #202c33; color: #e9edef; }
 .tr-pick:hover, .tr-pick:focus { border-color: rgb(var(--line-strong)); background: rgb(var(--raised)); }
 /* a name in the other script keeps the side of the page it stands on */
 .v3 bdi.block, .v3 bdi.flex-1 { text-align: -webkit-match-parent; text-align: match-parent; }
+
+/* ------------------------------------------- transport: a calmer register ---
+   Only inside the transport shell (html.tr). University and School share the
+   classes above and keep their own sizes. Nothing here is below 13px. */
+html.v3.tr :is(.t-label, .t-small, .hint, .chip, .plate, .btn-sm, .tbl th, .tbl .sub, .tabs .n) { font-size: 13px; }
+html.v3.tr :is(.text-\[10px\], .text-\[11px\], .text-\[11\.5px\], .text-\[12px\], .text-\[12\.5px\]) { font-size: 13px; }
+html.v3.tr main svg text { font-size: 13px; }
+html.v3.tr [data-tip]:hover::after { font-size: 13px; }
+/* tables: one row height, one middle line, the same air on every page */
+html.v3.tr .tbl td { height: 58px; padding-block: 9px; vertical-align: middle; }
+html.v3.tr .tbl th { padding-block: 9px; }
+/* a figure keeps its distance from the word that starts beside it */
+html.v3.tr .tbl .num + :is(td, th):not(.num) { padding-inline-start: 38px; }
+/* a value you may change in place reads as text until the row is pointed at */
+@media (hover: hover) { html.v3.tr .tbl tr:not(:hover) .tr-pick:not(:focus) { appearance: none; } }
+html.v3.tr .tbl .plate { line-height: 20px; padding: 0 6px; }
+html.v3.tr .tr-bar { gap: 10px; margin-bottom: 14px; }
+html.v3.tr .tr-todo { padding-block: 14px; }
+html.v3.tr .tr-todo.is-red::before { inset-block: 14px; animation: none; }
+html.v3.tr .field-sm { height: 34px; font-size: 13.5px; }
+html.v3.tr .seg button { height: 30px; }
+/* a row of a list that is not a table */
+.tr-item { display: flex; align-items: center; gap: 16px; min-height: 54px; padding-block: 9px; border-top: 1px solid rgb(var(--line)); }
+.tr-item:last-child { border-bottom: 1px solid rgb(var(--line)); }
+/* something kept out of the way until it is asked for */
+.tr-more { border-top: 1px solid rgb(var(--line)); }
+.tr-more:last-of-type { border-bottom: 1px solid rgb(var(--line)); }
+.tr-more > summary { display: flex; align-items: center; gap: 12px; min-height: 58px; cursor: pointer; list-style: none; }
+.tr-more > summary::-webkit-details-marker { display: none; }
+.tr-more > summary .chev { margin-inline-start: auto; color: rgb(var(--muted)); transition: transform .15s; }
+.tr-more[open] > summary .chev { transform: rotate(180deg); }
+.tr-more > summary:hover .t-sec { color: rgb(var(--accent)); }
+.tr-more > .in { padding: 4px 0 26px; }
+/* an empty page: the tabs already drew the line above it */
+.tr-none.border-y { border-width: 0; padding-block: 14px 40px; }
+/* on a phone the words come first and the buttons go under them */
+@media (max-width: 639px) {
+  html.v3.tr .tr-todo > :first-child { flex-basis: 100%; }
+  html.v3.tr .tr-bar > .w-full:first-child { width: auto; flex: 1 1 170px; }
+}

@@ -162,17 +162,17 @@ export function Picker({ kind, refs, rows, take, day, ins, onPick, onClose, with
             }} />
         </div>
         {kind === "driver" && (
-          <label className="mt-2 flex cursor-pointer items-center gap-2 px-0.5 text-[12.5px] text-muted">
+          <label className="mt-2 flex cursor-pointer items-center gap-2 px-0.5 text-[13px] text-muted">
             <input type="checkbox" checked={withBus} onChange={(e) => setWithBus(e.target.checked)} />
             {tx("The bus moves with its driver", "تنتقل الحافلة مع سائقها")}
           </label>
         )}
-        {notes.map((n) => <p key={n.id} className="mt-2 flex gap-1.5 px-0.5 text-[12.5px] text-warn"><Ic n="info" size={14} className="mt-0.5" />{n.note}</p>)}
+        {notes.map((n) => <p key={n.id} className="mt-2 flex gap-1.5 px-0.5 text-[13px] text-warn"><Ic n="info" size={14} className="mt-0.5" />{n.note}</p>)}
       </div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto py-1.5">
         {list.map((c, i) => (
           <div key={c.id}>
-            {(i === 0 || list[i - 1].group !== c.group) && <p className="px-3 pb-1 pt-2 text-[12px] text-faint">{title[c.group]} <span className="tnum">{num(list.filter((x) => x.group === c.group).length, lang)}</span></p>}
+            {(i === 0 || list[i - 1].group !== c.group) && <p className="px-3 pb-1 pt-2 text-[13px] text-faint">{title[c.group]} <span className="tnum">{num(list.filter((x) => x.group === c.group).length, lang)}</span></p>}
             <button type="button" disabled={c.group === "off"} onMouseMove={() => setAt(i)} onClick={() => onPick(c.id)} className={cx("pop-item !items-start !py-1.5", i === at && c.group !== "off" && "is-active", c.group === "off" && "opacity-60")}>
               {kind === "driver" ? <DriverLine d={refs.driver.get(c.id)!} c={c} refs={refs} /> : <BusLine b={refs.bus.get(c.id)!} c={c} refs={refs} />}
             </button>
@@ -199,7 +199,7 @@ function DriverLine({ d, c, refs }: { d: Driver; c: Cand; refs: Refs }) {
       <Avatar name={d.name} size={28} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{d.name}</bdi>{bus && c.group !== "swap" && c.group !== "off" && <Plate n={bus.no} />}</span>
-        <span className="block truncate text-[12.5px] text-muted">
+        <span className="block truncate text-[13px] text-muted">
           {c.warn ? <span className="text-warn">{c.warn}</span> : c.group === "swap" || c.group === "tight" ? where(c.other, refs, lang) : c.note ?? [d.home_name, phoneShow(d.phone)].filter(Boolean)[0]}
         </span>
       </span>
@@ -215,7 +215,7 @@ function BusLine({ b, c, refs }: { b: Bus; c: Cand; refs: Refs }) {
       <span className="w-[44px] shrink-0 pt-0.5"><Plate n={b.no} /></span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-fg">{b.seats ? tx(`${b.seats} seats`, `${num(b.seats, lang)} مقعدًا`) : tx("Seats unknown", "المقاعد غير معروفة")}{b.model ? <span className="text-muted">{lang === "ar" ? "، " : ", "}{b.model}</span> : null}</span>
-        <span className="block truncate text-[12.5px] text-muted">{c.warn ? <span className="text-warn">{c.warn}</span> : c.group === "swap" || c.group === "tight" ? where(c.other, refs, lang) : c.note ?? b.plate}</span>
+        <span className="block truncate text-[13px] text-muted">{c.warn ? <span className="text-warn">{c.warn}</span> : c.group === "swap" || c.group === "tight" ? where(c.other, refs, lang) : c.note ?? b.plate}</span>
       </span>
       {c.group === "swap" && <Ic n="refresh" size={14} className="mt-1 text-faint" />}
     </>

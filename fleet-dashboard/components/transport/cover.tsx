@@ -121,7 +121,7 @@ export function CoverSheet({ row, why, onClose, onDone }: { row: Row; why: strin
               <ul className="space-y-2">
                 {data.options.map((o, i) => <Option key={o.key} o={o} on={o.key === pick} i={i} row={row} onPick={() => setPick(o.key)} busy={busy} can={me.can_edit} onApply={(also) => void apply(o, also)} />)}
               </ul>
-              <div className="mt-4 space-y-1 text-[12.5px] text-muted">
+              <div className="mt-4 space-y-1 text-[13px] text-muted">
                 {!data.positions && data.options.length > 0 && <p>{tx("No live positions right now: distances come from the schedule and home areas.", "لا توجد مواقع مباشرة الآن: المسافات محسوبة من الجدول ومناطق السكن.")}</p>}
                 {data.unknown_places > 0 && data.positions && <p>{tx(`The place of ${data.unknown_places} free drivers is unknown.`, `مكان ${num(data.unknown_places, lang)} من السائقين المتفرغين غير معروف.`)}</p>}
                 {data.no_mixing > 0 && <p>{tx(`${data.no_mixing} nearby buses are not offered because their clients do not share a bus. You can allow it on the client's page.`, `لم نعرض ${num(data.no_mixing, lang)} حافلات قريبة لأن عملاءها لا يشاركون الحافلة. يمكن السماح بذلك من صفحة العميل.`)}</p>}
@@ -209,7 +209,7 @@ function alsoText(list: NonNullable<Opt["also"]>, refs: ReturnType<typeof useTra
   if (list.length === 1 && same) return tx(`Also the ${one.direction === "out" ? "return" : "morning"} trip today at ${clock(one.depart_min, "en")}`, `ومعها رحلة ${one.direction === "out" ? "العودة" : "الذهاب"} اليوم ${clock(one.depart_min, lang)}`);
   return tx(`Also the other trips today: ${list.map((x) => `${refs.line.get(x.line_id ?? "")?.name} ${clock(x.depart_min, "en")}`).join(", ")}`, `ومعها باقي رحلات اليوم: ${list.map((x) => `${refs.line.get(x.line_id ?? "")?.name} ${clock(x.depart_min, lang)}`).join("، ")}`);
 }
-const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[12px] text-faint">{k}</dt><dd className="text-body">{children}</dd></div>;
+const Fact = ({ k, children }: { k: string; children: React.ReactNode }) => <div className="min-w-0"><dt className="text-[13px] text-faint">{k}</dt><dd className="text-body">{children}</dd></div>;
 
 /** New arrival times at every stop of both lines, added stops marked. */
 function MergePart({ p, need, multi, row }: { p: Part; need: number | null; multi: boolean; row: Row }) {
@@ -231,12 +231,12 @@ function MergePart({ p, need, multi, row }: { p: Part; need: number | null; mult
               <span className="relative grid h-full place-items-center"><span className={cx("absolute inset-y-[-4px] w-[2px]", i === 0 ? "top-1/2" : "", i === p.timeline.length - 1 ? "bottom-1/2" : "", "bg-line-strong")} /><span className={cx("relative h-[9px] w-[9px] rounded-full border-2 bg-canvas", t.of === "own" ? "border-muted" : "border-info-solid", t.of !== "own" && "!bg-info-solid")} /></span>
               <span className={cx("truncate", t.of === "own" ? "text-body" : "font-medium text-info")}>{t.name}{t.of === "both" ? <span className="font-normal text-muted"> {tx("(both lines)", "(الخطان)")}</span> : ""}</span>
               <span className="tnum text-fg">{clock(t.new, lang)}</span>
-              <span className={cx("w-[74px] text-end text-[12px] tnum", Math.abs(diff) < 1 ? "text-faint" : diff > 10 ? "text-warn" : "text-muted")}>{Math.abs(diff) < 1 ? tx("same", "كما كان") : <><bdi dir="ltr">{diff > 0 ? "+" : "−"}{num(Math.abs(diff), lang)}</bdi> {tx("min", "د")}</>}</span>
+              <span className={cx("w-[74px] text-end text-[13px] tnum", Math.abs(diff) < 1 ? "text-faint" : diff > 10 ? "text-warn" : "text-muted")}>{Math.abs(diff) < 1 ? tx("same", "كما كان") : <><bdi dir="ltr">{diff > 0 ? "+" : "−"}{num(Math.abs(diff), lang)}</bdi> {tx("min", "د")}</>}</span>
             </li>
           );
         })}
       </ol>
-      <p className="mt-1.5 text-[12px] text-faint">{tx(`Blue stops come from ${refs.line.get(row.line_id ?? "")?.name}. The change is against each line's plan.`, `المحطات الزرقاء من ${refs.line.get(row.line_id ?? "")?.name}. الفرق محسوب عن خطة كل خط.`)}</p>
+      <p className="mt-1.5 text-[13px] text-faint">{tx(`Blue stops come from ${refs.line.get(row.line_id ?? "")?.name}. The change is against each line's plan.`, `المحطات الزرقاء من ${refs.line.get(row.line_id ?? "")?.name}. الفرق محسوب عن خطة كل خط.`)}</p>
     </div>
   );
 }

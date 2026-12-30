@@ -47,7 +47,7 @@ export function Finder() {
   return (
     <>
       <button onClick={() => setOpen(true)} className="flex h-[34px] w-full items-center gap-2 rounded-[6px] bg-rail-hover px-2.5 text-[13px] text-rail-muted transition-colors hover:text-rail-fg max-lg:h-10 max-lg:w-10 max-lg:justify-center max-lg:bg-transparent max-lg:text-rail-fg" aria-label={tx("Search", "بحث")}>
-        <Ic n="search" size={16} /><span className="flex-1 text-start max-lg:hidden">{tx("Search", "بحث")}</span><kbd className="rounded-[4px] border border-rail-line px-1.5 font-sans text-[11px] leading-[17px] max-lg:hidden" dir="ltr">Ctrl K</kbd>
+        <Ic n="search" size={16} /><span className="flex-1 text-start max-lg:hidden">{tx("Search", "بحث")}</span><kbd className="rounded-[4px] border border-rail-line px-1.5 font-sans text-[13px] leading-[17px] max-lg:hidden" dir="ltr">Ctrl K</kbd>
       </button>
       {open && createPortal(
         <div className="fixed inset-0 z-[90] flex items-start justify-center p-3 pt-[12vh]" role="dialog" aria-modal="true" aria-label={tx("Search", "بحث")}>
@@ -60,8 +60,8 @@ export function Finder() {
             <div ref={list} className="max-h-[50vh] overflow-y-auto py-2">
               {hits.map((h, i) => (
                 <div key={h.key} onMouseMove={() => setAt(i)} className={cx("pop-item !px-4 !py-0", i === at && "is-active")}>
-                  <button className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-start" onClick={() => act(h.go)}><Ic n={h.icon} size={17} className="text-muted" /><span className="min-w-0 truncate text-fg">{h.label}</span>{h.note && <span className="min-w-0 truncate text-[12.5px] text-muted">{h.note}</span>}</button>
-                  {i === at && (h.d || h.b || h.l) && <span className="flex shrink-0 gap-3 text-[12.5px]">
+                  <button className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-start" onClick={() => act(h.go)}><Ic n={h.icon} size={17} className="text-muted" /><span className="min-w-0 truncate text-fg">{h.label}</span>{h.note && <span className="min-w-0 truncate text-[13px] text-muted">{h.note}</span>}</button>
+                  {i === at && (h.d || h.b || h.l) && <span className="flex shrink-0 gap-3 text-[13px]">
                     <button className="link" onClick={() => act(() => router.push(`/transport/plan?q=${encodeURIComponent(h.d?.name ?? h.b?.no ?? h.l!.name)}`))}>{tx("In tomorrow's plan", "في خطة الغد")}</button>
                     {h.d && telHref(h.d.phone) && <a className="link" href={telHref(h.d.phone)!}>{tx("Call", "اتصال")}</a>}
                     {h.l && <button className="link" onClick={() => act(() => router.push(`/transport/trips?line=${h.l!.id}`))}>{tx("Trips", "الرحلات")}</button>}

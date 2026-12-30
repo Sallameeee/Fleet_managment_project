@@ -91,7 +91,7 @@ export function PublishDialog({ plan, groups, open, onClose, onDone, only }: { p
     <Dialog open onClose={onClose} size="lg" title={sent ? tx("Send the changes", "إرسال التعديلات") : tx(`Publish ${dayName(plan.day, "en")}`, `نشر خطة ${dayName(plan.day, "ar")}`)}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-[46ch] text-[12.5px] text-muted">
+          <p className="max-w-[46ch] text-[13px] text-muted">
             {sent ? tx("Only the drivers whose trips changed are told, and they confirm again.", "يصل الإشعار إلى السائقين الذين تغيّرت رحلاتهم فقط، ويؤكدون من جديد.") : tx("Every driver gets their own schedule in the app and confirms it.", "يصل إلى كل سائق جدوله في التطبيق ويؤكده.")}
           </p>
           <div className="flex gap-2">
