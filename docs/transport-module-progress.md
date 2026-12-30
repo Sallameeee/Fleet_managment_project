@@ -101,3 +101,13 @@ What the module must therefore have working and good-looking in Arabic: plan alr
 **State (2026-12-24, evening): the video is finished with a new voice.** The first voice (edge-tts Shakir) was rejected: it read Egyptian text as formal Arabic. The approved voice is Gemini `ar-eg-commercial-1`. Full film (96 seconds) and 40-second version are in the project folder; report in the local file `docs/transport-video-report.local.md`. Scene 7 says "with one press" instead of "automatically" until the WhatsApp credentials exist. To rebuild: set `VOICE_DIR` to `voice/egfull/` or `voice/egshort/`, then `tools/audio.py` (sound), `tools/film.py render` (full), `tools/short.py video` (short, with `SHORT=1`).
 
 **Still open:** the hosted backend needs a Railway plan; then redeploy, confirm the commit and repeat the main checks on the live site.
+
+## Calmer dashboard and first-day guide (2026-12-30)
+
+Every transport screen was reduced: main facts first, the rest one tap away. Nothing was removed. The rules are in `docs/design-system.md`
+("Transport: a calmer register"). New files: `components/transport/pace.ts` (the one rule for on time / late / no signal), `filters.tsx` (one filter
+button), `setup.tsx` (the four-step guide of a new company; never shown to a demo company). Plan logic is untouched on purpose: a new planning
+feature replaces its core next.
+
+Building on a small machine: `next dev` runs out of memory. Use a production build into `.next-local` (stop the local backend and the page server
+first), then `next start -p 3000`. A build that stops halfway still leaves `BUILD_ID`, so check that `prerender-manifest.json` exists too.

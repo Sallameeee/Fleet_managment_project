@@ -97,6 +97,32 @@ direction (left in Arabic).
 120–180ms, ease-out, only for things that appear (menus, dialogs, drawers) and for
 buses moving. Live dots pulse slowly. Everything respects `prefers-reduced-motion`.
 
+## Transport: a calmer register
+
+The transport module (`html.tr`) uses the same parts with more air. Its rules live in one
+block at the end of `styles/v3.css`; every shared class is overridden only under `html.v3.tr`,
+so University and School render exactly as before.
+
+- **One question per screen, one filled button per screen.** Everything else is one tap away:
+  a filter button, a "More" menu, or a closed section (`.tr-more`).
+- **One toolbar** (`.tr-bar`): search, `Filters` (one button that counts what is chosen), and at
+  most one line of text. A filter that came with a link is written out, with "Clear".
+- **Nothing below 13px.** Table rows are at least 58px, one middle line, main columns only. A figure keeps
+  38px from the word beside it. A value that can be changed in place looks like text until its row
+  is pointed at.
+- **One rule for time**, in `components/transport/pace.ts`, used by every screen: on time = green,
+  late (beyond the company's own limit) = amber, no signal = grey, pressed start but not moving = amber.
+  Never write another. A difference that is not "late" is shown in grey, without judging it.
+- **Amber and red only where someone must act.** A licence, for example, appears in the drivers list only
+  when it has expired or expires within 30 days.
+- **At most three figures** in a row at the top of a page, each with what it is compared to.
+- **At most four follow-ups** on Today, then "Show all".
+- **One mark for a rating:** the number out of 100. No stars beside it.
+- **Empty pages** (`.tr-none`): what is missing, one sentence, one button. No zeros, no empty tables, no
+  silent maps. A new company sees a four-step guide on Today (`components/transport/setup.tsx`); each step ticks
+  itself from real data and the guide leaves when the four are done.
+- On a phone the words of a row come first and its buttons go under them.
+
 ## The never-AI checklist
 
 Every screen is checked against this list:
@@ -110,7 +136,9 @@ Every screen is checked against this list:
 7. Spacing with hierarchy: tight inside a group, generous between groups.
 8. No decorative charts: every chart answers a question and has an axis or a comparison.
 9. Every empty state says what is missing and gives the next step.
-10. Same quality in Arabic and English, light and dark, and in both modules (University, School), each with its own words.
+10. Same quality in Arabic and English, light and dark, and in every module (University, School, Transport), each with its own words.
+11. No wall of figures: if a number does not change what the reader does next, it is one tap away.
+12. No state said twice (a coloured dot, a chip and a sentence that repeat, or disagree with, each other).
 
 ## Switching back
 
