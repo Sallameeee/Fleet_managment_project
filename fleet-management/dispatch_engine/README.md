@@ -47,9 +47,9 @@ next day's input.
 | `sites` | id, name, lat, lng |
 | `zones` | id, name, lat, lng, `far` (counts as two trips), `reserved` (its trips are left out and listed) |
 | `buses` | id, name, `seats`, `out` = [[from, to], …], null = no limit on that side |
-| `drivers` | id, name, `bus`, `car_only`, `home`, `absent`, `away` = [[from, to], …], `windows`, `last_duty_end` |
-| `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name |
-| `locks` | trip, driver (null = given to someone outside), start_min |
+| `drivers` | id, name, `bus`, `car_only`, `home`, `absent`, `away` = [[from, to], …], `windows`, `last_duty_end`, `only_given` (keeps what a person gives him and gets nothing else) |
+| `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name, `other` (another site's trip that has a driver: it keeps him and his bus busy and is not counted) |
+| `locks` | trip, driver (null = given to someone outside), start_min, `open` (nobody gets it, it waits), `hand` (a person decided it: a rule it breaks is named, not hidden) |
 | `yesterday` | site, direction, zones, shift_min, driver |
 | `history` | driver, points, days |
 | `travel` | from, to, minutes, km, by_time = [[from, to, minutes], …]; places are site ids, zone ids and `home:<driver id>` |
@@ -65,6 +65,11 @@ from the straight line; a table can cover only some pairs.
 - `ok`: the independent checker found nothing
 - `locks_break_rules`: a person locked trips that cannot be done as they are; they are kept, and `check.problems` says what is wrong
 - `failed_check`: do not use the plan
+
+Changes that `replan` takes: `driver_absent` (`from_min`, `to_min`), `bus_broken` (`from_min`), `driver_late` (`minutes`),
+`trip_given` (`driver`, null = outside; `keep` = he runs late instead of others taking what clashes), `trip_open` (nobody) and
+`trip_free` (the engine chooses again). A driver given a trip he cannot do by the rules keeps it: the plan says what breaks.
+The outside vehicles are counted on from those of the plan before, so a correction takes seconds.
 
 Every sentence is a pair of `ar` and `en`. An open trip may carry a `suggestion`: the driver who could take it if some trips start
 up to `slack_min` later. The engine never applies one by itself. A suggestion counts on the ones before it in the list.
@@ -86,14 +91,23 @@ holds up the server. `transport_dispatch.py` turns a saved day into the input ab
 
 | route under `/transport/dispatch` | what it does |
 |---|---|
-| `POST /{day}/plan` `{keep}` | asks for a plan and answers at once with its id. `keep: "given"` leaves every trip that has a driver with him, `"locked"` only the locked ones |
+| `POST /{day}/plan` `{keep, sites}` | asks for a plan and answers at once with its id. `sites` are the ones to share out, for this plan only; without it, those of the company's settings. `keep: "given"` leaves every trip that has a driver with him, `"locked"` only the locked ones |
 | `GET /{day}` | the day's plans, newest first, without their contents |
 | `GET /plans/{id}` | one plan: `status` (queued, running, done, failed, cancelled), the plan, `changes` (what it would write) and `usable` (is the day still what it was made from) |
 | `POST /plans/{id}/cancel` | stops it |
 | `POST /plans/{id}/apply` | writes drivers, buses, starts and lengths on the trips, all or nothing. Refused when the day has changed since. Nothing is published and nobody is told |
 | `POST /plans/{id}/undo` | the day as it was before |
-| `POST /{day}/changes` `{changes}` | a driver is off or late, a bus broke, a trip is given to somebody: the difference as a plan of its own. An empty list covers for whoever is written as off |
-| `GET /{day}/candidates/{trip}` | who can take one trip, and why the others cannot |
+| `POST /plans/{id}/changes` `{changes, look}` | corrects a proposal that is not applied yet. `look` answers what it would give and stores nothing |
+| `POST /plans/{id}/back` | takes back the last correction of a proposal |
+| `GET /plans/{id}/candidates/{trip}` | who can take one trip of a proposal, and why the others cannot |
+| `GET /{day}/live` | the day as it stands now, read as a plan: numbers, notes, what breaks a rule |
+| `POST /{day}/changes` `{changes, look}` | a driver is off or late, a bus broke, a trip is given to somebody: the difference as a plan of its own, to apply or undo like any other. An empty list covers for whoever is written as off |
+| `GET /{day}/candidates/{trip}` | the same as for a proposal, in the day |
+| `GET /{day}/messages` | the list for the group (one sheet, one list) and each driver's message, ready to paste, and which were changed after they were copied (`transport_texts.py`) |
+| `POST /{day}/messages/copied` | remembers that a text was copied. Nothing is ever sent |
+
+What a person decided by hand is locked, and a new proposal starts from it: his trips, who is off, which bus is broken. The trips of a
+site that is not shared out are not in the plan and not in its numbers; a driver who has one is busy then.
 
 A trip that a person locked at a time that is too late, or outside the driver's hours, stays as it is: `plan.check.notes` says so and
 `summary.locked_notes` counts them.
