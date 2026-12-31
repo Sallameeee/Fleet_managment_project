@@ -96,6 +96,8 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
     for r in rows:
         if not live(r):
             continue
+        if r.get("outside"):                             # a vehicle from outside the company has it
+            continue
         add = out[r["id"]].append
         base = r.get("base") or {}
         if not r.get("driver_id"):
@@ -107,7 +109,7 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
             add({"code": "no_bus", "sev": EMPTY, "usual": base.get("vehicle_id"), **(why or {})})
         d, v = drivers.get(r.get("driver_id")), vehicles.get(r.get("vehicle_id"))
         if r.get("driver_id"):
-            off = driver_off(r["driver_id"], day)
+            off = driver_off(r["driver_id"], day, end_min(r))
             if off:
                 add({"code": "driver_off", "sev": WARN, **off})
             exp = (d or {}).get("licence_expiry")
@@ -120,7 +122,7 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
             if p and p["kind"] in ("never", "avoid"):
                 add({"code": f"pref_{p['kind']}", "sev": WARN, "note": p.get("note"), "on": "line" if p.get("line_id") else "client"})
         if r.get("vehicle_id"):
-            off = vehicle_off(r["vehicle_id"], day)
+            off = vehicle_off(r["vehicle_id"], day, end_min(r))
             if off:
                 add({"code": "bus_off", "sev": WARN, **off})
             exp = (v or {}).get("licence_expiry")
@@ -259,6 +261,7 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
     bus_now = next(iter(kept)) if len(kept) == 1 and all(t.get("vehicle_id") for t in take) else None
     if need_bus:
         bus_now = None
+    over = max(map(end_min, take), default=0)
     loads = [load.get(d, 0) for d in drivers]
     mean = sum(loads) / len(loads) if loads else 0
 
@@ -266,7 +269,7 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
         """The bus this driver would use: the line's own, theirs, or the smallest free one that fits."""
         def ok(vid):
             v = vehicles.get(vid)
-            return bool(v) and not vehicle_off(vid, day) and (v.get("seats") or 0) >= want \
+            return bool(v) and not vehicle_off(vid, day, over) and (v.get("seats") or 0) >= want \
                 and _fit(by_v.get(vid, []), take, place, turn)[0] != "busy"
         if bus_now and ok(bus_now):
             return bus_now, "line"
@@ -280,7 +283,7 @@ def suggest(take: list, rows: list, *, day: date, drivers: dict, vehicles: dict,
 
     out = []
     for did, d in drivers.items():
-        if driver_off(did, day):
+        if driver_off(did, day, over):
             continue
         p = pref(did, line_id, client_id)
         if p and p["kind"] == "never":
@@ -367,7 +370,7 @@ def suggest_bus(take: list, rows: list, *, day: date, vehicles: dict, vehicle_of
             by_v.setdefault(r["vehicle_id"], []).append(r)
     out = []
     for vid, v in vehicles.items():
-        if vehicle_off(vid, day) or (v.get("seats") or 0) < want:
+        if vehicle_off(vid, day, max(map(end_min, take), default=0)) or (v.get("seats") or 0) < want:
             continue
         fit, _f = _fit(by_v.get(vid, []), take, place, turn)
         if fit == "busy":

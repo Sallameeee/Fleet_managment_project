@@ -293,7 +293,7 @@ export function useInsights(day: string, stamp: number): Insights | null {
 }
 
 /** GET with refresh; keeps the last answer on screen while the next one loads. */
-export function useGet<T>(path: string | null, every = 0): { data: T | null; error: string | null; loading: boolean; reload: () => Promise<void> } {
+export function useGet<T>(path: string | null, every = 0): { data: T | null; error: string | null; loading: boolean; reload: () => Promise<void>; put: (d: T) => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -325,7 +325,7 @@ export function useGet<T>(path: string | null, every = 0): { data: T | null; err
       document.removeEventListener("visibilitychange", wake);
     };
   }, [path, every, load]);
-  return { data, error, loading, reload: load };
+  return { data, error, loading, reload: load, put: setData };
 }
 
 export { act };

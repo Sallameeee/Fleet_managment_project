@@ -13,3 +13,6 @@ docs/*-setup-report.md
 
 # Reports about one client stay on this computer
 docs/*-import-report.md
+
+# Everything that names a client, its drivers or its people: reports and screenshots (local only, never commit)
+docs/private/

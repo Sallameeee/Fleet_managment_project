@@ -94,6 +94,7 @@ class Driver:
     away: tuple = ()                  # ((from, to), …) when he cannot drive; None = no limit on that side
     windows: tuple = ()
     last_duty_end: Optional[float] = None   # when his previous duty ended, if it is not one of the windows
+    only_given: bool = False          # his hours are not known: he drives what a person gives him and nothing else
 
 
 @dataclass(frozen=True)
@@ -108,14 +109,17 @@ class Trip:
     earliest_start: Optional[float] = None  # None = from the shift hour and the settings
     latest_start: Optional[float] = None
     name: str = ""
+    other: bool = False               # work that is not part of this plan: it keeps its driver busy and is counted nowhere
 
 
 @dataclass(frozen=True)
 class Lock:
-    """A decision a person made. driver None = given to someone outside this plan."""
+    """What must stay. driver None = given to someone outside this plan, or with `open` to nobody for now."""
     trip: str
     driver: Optional[str] = None
     start_min: Optional[float] = None
+    open: bool = False                # a person wants it to wait: nobody gets it, and it counts as not covered
+    hand: bool = False                # a person decided this for this trip, it is not only what the day already had
 
 
 @dataclass(frozen=True)
@@ -406,7 +410,7 @@ def _read_day(obj: Any) -> DayInput:
             r.bad(f"{w}.riders", f"is {riders}, one vehicle takes at most {st.vehicle_max_riders}: split the trip first")
         trips.append(Trip(r.text(d, "id", w, True), r.text(d, "site", w, True), direction, tuple(zs),
                           r.num(d, "shift_min", w, need=True, low=-1440, high=4320) or 0, riders or 1,
-                          r.num(d, "duration_min", w, low=1, high=600), a, b, r.text(d, "name", w)))
+                          r.num(d, "duration_min", w, low=1, high=600), a, b, r.text(d, "name", w), r.flag(d, "other", w)))
 
     site_of, zone_of, bus_of = r.unique(sites, "sites"), r.unique(zones, "zones"), r.unique(buses, "buses")
     driver_of, trip_of = r.unique(drivers, "drivers"), r.unique(trips, "trips")
@@ -432,7 +436,9 @@ def _read_day(obj: Any) -> DayInput:
     for i, v in enumerate(r.rows(top.get("locks"), "locks")):
         w = f"locks[{i}]"
         d = r.obj(v, w, _names(Lock))
-        k = Lock(r.text(d, "trip", w, True), r.text(d, "driver", w) or None, r.num(d, "start_min", w))
+        k = Lock(r.text(d, "trip", w, True), r.text(d, "driver", w) or None, r.num(d, "start_min", w), r.flag(d, "open", w), r.flag(d, "hand", w))
+        if k.open and k.driver:
+            r.bad(w, "has a driver and is open; it can only be one of them")
         if k.trip and k.trip not in trip_of:
             r.bad(f"{w}.trip", f"there is no trip '{k.trip}'")
         if k.driver and k.driver not in driver_of:
@@ -515,7 +521,7 @@ def _read_driver(r: _Reader, v: Any, w: str) -> Driver:
         if x.running and j:
             r.bad(f"{w}.windows[{j}].running", "only the first window can be a duty that is already running")
     return Driver(r.text(d, "id", w, True), r.text(d, "name", w), r.text(d, "bus", w) or None, r.flag(d, "car_only", w), home,
-                  r.flag(d, "absent", w), r.spans(d.get("away"), w + ".away"), tuple(wins), r.num(d, "last_duty_end", w))
+                  r.flag(d, "absent", w), r.spans(d.get("away"), w + ".away"), tuple(wins), r.num(d, "last_duty_end", w), r.flag(d, "only_given", w))
 
 
 # ── a helper for the caller ─────────────────────────────────────────────────

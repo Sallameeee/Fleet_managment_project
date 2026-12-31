@@ -175,7 +175,8 @@ def code_message(refs: tc.Refs, d: dict, code: str) -> str:
 
 # ── drivers ─────────────────────────────────────────────────────────────────
 INFO = ("employment", "contractor", "licence_type", "licence_expiry", "usual_vehicle_id", "home_name", "home_lat", "home_lng", "notes",
-        "work_start_min", "work_start_max", "work_end_min", "work_end_max", "work_text", "name_aliases", "private_car")
+        "work_start_min", "work_start_max", "work_end_min", "work_end_max", "work_text", "name_aliases", "private_car",
+        "home_approx")
 
 
 def _info(body: dict, refs: tc.Refs) -> dict:
@@ -190,6 +191,9 @@ def _info(body: dict, refs: tc.Refs) -> dict:
     for k in ("home_lat", "home_lng"):
         if k in f:
             f[k] = float(f[k]) if f[k] not in (None, "") else None
+            f.setdefault("home_approx", False)           # whoever writes a point has placed it, unless they say it is only the area
+    if "home_approx" in f:
+        f["home_approx"] = bool(f["home_approx"])
     hours = [k for k in ("work_start_min", "work_start_max", "work_end_min", "work_end_max") if k in f]
     for k in hours:
         f[k] = int(f[k]) if f[k] not in (None, "") else None
@@ -287,6 +291,8 @@ def edit_driver(refs: tc.Refs, did: str, body: dict) -> None:
     tc.need(d is not None, 404, "Driver not found.")
     prof: dict = {}
     info = _info(body, refs)
+    if "home_approx" not in body and "home_lat" in info and (info["home_lat"], info.get("home_lng")) == (d.get("home_lat"), d.get("home_lng")):
+        info.pop("home_approx", None)                    # the same point came back with the rest of the form: nobody placed it
     if "name" in body:
         prof["name"] = tc.clean(body["name"])
         if len(prof["name"]) < 2:

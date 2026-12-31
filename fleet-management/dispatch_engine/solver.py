@@ -42,7 +42,7 @@ class Solved:
 
 def fair_share(b: Board, covered: float) -> dict:
     """How many trips each driver should have: by the hours he is available, corrected by the last days."""
-    return shares(b.day, {d: [s.window for s in ss] for d, ss in b.slots_of.items()}, covered)
+    return shares(b.day, {d: [s.window for s in ss] for d, ss in b.slots_of.items() if not b.driver[d].only_given}, covered)
 
 
 def shares(day, windows: dict, covered: float) -> dict:

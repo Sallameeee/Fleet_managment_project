@@ -9,10 +9,13 @@ replan(day, plan, change, now_min) -> Change
   {"kind": "trips_added",   "trips": [trip, …]}
   {"kind": "trips_removed", "trips": [id, …]}
   {"kind": "trip_moved",    "trip", and any of "shift_min", "earliest_start" + "latest_start", "riders", "zones", "duration_min"}
-  {"kind": "trip_given",    "trip", "driver"}     a person chose: the trip is locked to this driver (None = someone outside)
+  {"kind": "trip_given",    "trip", "driver", "keep"?, "start_min"?, "hand"?}   a person chose: the trip is locked to this driver (None = someone outside).
+                            What this driver can no longer do goes to others; with "keep" he keeps all of it and is late instead
+  {"kind": "trip_open",     "trip"}     a person wants it to wait: nobody gets it
+  {"kind": "trip_free",     "trip"}     the person's choice for this trip is dropped: it stays where it is, and may move again
 
 A trip that has started (its start is not after now_min) or that a person locked is never
-given to somebody else. The search goes from the smallest change to larger ones:
+given to somebody else, unless its driver or his bus can no longer do it. The search goes from the smallest change to larger ones:
   1. the free trips go into gaps; nobody else's times move
   2. a trip next to the gap moves inside its allowed time
   3. one other trip goes to another driver to make room
@@ -34,7 +37,8 @@ from .travel import Travel, trip_times
 
 KINDS = {"driver_absent": {"driver", "from_min", "to_min"}, "bus_broken": {"bus", "from_min", "to_min"}, "driver_late": {"driver", "minutes"},
          "trips_added": {"trips"}, "trips_removed": {"trips"},
-         "trip_moved": {"trip", "shift_min", "earliest_start", "latest_start", "riders", "zones", "duration_min"}, "trip_given": {"trip", "driver"}}
+         "trip_moved": {"trip", "shift_min", "earliest_start", "latest_start", "riders", "zones", "duration_min"},
+         "trip_given": {"trip", "driver", "keep", "start_min", "hand"}, "trip_open": {"trip"}, "trip_free": {"trip"}}
 A_TRIP, A_DRIVER = 100000, 3000        # what covering one more trip and leaving one more driver alone are worth here
 
 
@@ -83,6 +87,8 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
         return start if start is None else max([start, *ends])
 
     free_of: dict = {}                                      # locked trips that can no longer be kept: trip -> driver
+    again: set = set()                                      # trips nobody has that may be given out again
+    delayed: dict = {}                                      # driver who is late -> when he can start
 
     def unlock(drivers: set, a: Optional[float], z: Optional[float]) -> None:
         for k in raw["locks"]:
@@ -123,7 +129,8 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
             if road:                                        # the trip he is on takes longer
                 rows[road[-1]]["duration_min"] = round(length[road[-1]] + c["minutes"], 2)
             elif todo:
-                people[c["driver"]]["away"].append([now_min, todo[0][0] + c["minutes"]])
+                delayed[c["driver"]] = todo[0][0] + c["minutes"]
+                people[c["driver"]]["away"].append([now_min, delayed[c["driver"]]])
             loose |= {t for _s, t in todo}
         elif kind == "trips_added":
             for t in c["trips"]:
@@ -159,13 +166,24 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
                     "الرحلة بدأت بالفعل، فلم يتغير سائقها.", "The trip has already started, so its driver was not changed.")})
                 continue
             free_of.pop(t, None)
-            raw["locks"] = [k for k in raw["locks"] if k["trip"] != t] + [{"trip": t, "driver": c["driver"], "start_min": None}]
+            raw["locks"] = [k for k in raw["locks"] if k["trip"] != t] + [{"trip": t, "driver": c["driver"], "start_min": c.get("start_min"), "hand": c.get("hand", True)}]
             loose.add(t)
+            if c.get("keep") and c["driver"]:
+                _keep_all(raw, tr, was, gone, t, c["driver"], now_min)
+        elif kind in ("trip_open", "trip_free"):
+            t = c["trip"]
+            if t in gone:
+                continue
+            free_of.pop(t, None)
+            raw["locks"] = [k for k in raw["locks"] if k["trip"] != t] + ([{"trip": t, "driver": None, "open": True, "hand": True}] if kind == "trip_open" else [])
+            if kind == "trip_free" and t not in was:
+                again.add(t)
 
-    # a lock that can no longer be kept waits for a person; what has started is fixed
+    # a lock that can no longer be kept is given up; what has started is fixed
     free_of = {t: d for t, d in free_of.items() if t not in removed}
+    chosen = {k["trip"] for k in raw["locks"] if k.get("hand")}
     raw["locks"] = [k for k in raw["locks"] if k["trip"] not in gone and k["trip"] not in free_of]
-    raw["locks"] += [{"trip": t, "driver": was[t][0], "start_min": was[t][2]} for t in sorted(gone)]
+    raw["locks"] += [{"trip": t, "driver": was[t][0], "start_min": was[t][2], "hand": t in chosen} for t in sorted(gone)]
     new = DayInput.from_json(raw)
     tr = Travel(new)
     pins = {t: x[2] for t, x in was.items() if t not in loose and t not in removed}
@@ -177,13 +195,15 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
         b.link()
     stuck = stuck_locks(b)                                  # what has started stays as it is, even when it cannot be true
     p, freed = _keep(b, was, gone, removed)
-    free_of = {t: d for t, d in free_of.items() if t in b.at and p.where[b.at[t]] is None}
+    here = {b.trips[i].id for i in freed}
+    freed = b.order([*freed, *(b.at[t] for t in free_of if t in b.at and t not in here and p.where[b.at[t]] is None)])
     for t, d in free_of.items():
-        who = b.driver[d].name or d
-        notes.append({"code": "locked_open", "driver": d, "trips": [t], **words.pair(
-            "الرحلة مثبتة للسائق {who} ولم يعد قادرًا عليها. اختر سائقًا آخر.", "The trip is locked to {who}, who can no longer take it. Choose another driver.", who=who)})
-    todo = [i for i in freed if b.trips[i].id not in free_of]
-    todo += [i for i in p.open() if b.trips[i].id not in was and any(c["kind"] == "trips_added" and any(t["id"] == b.trips[i].id for t in c["trips"]) for c in changes)]
+        if t in chosen and t in b.at and p.where[b.at[t]] is None:
+            notes.append({"code": "choice_dropped", "driver": d, "trips": [t], **words.pair(
+                "كنت قد اخترت {who} لهذه الرحلة ولم يعد قادرًا عليها.", "You had chosen {who} for this trip, who can no longer take it.", who=b.driver[d].name or d)})
+    todo = [i for i in freed if not b.trips[i].other]
+    new_ones = again | {t["id"] for c in changes if c["kind"] == "trips_added" for t in c["trips"]}
+    todo += [i for i in p.open() if b.trips[i].id not in was and b.trips[i].id in new_ones]
     for i in todo:                                          # a free trip may use all of its time, but nobody can be told in the past
         lo, hi = b.window[i]
         b.allow(i, lo if now_min is None else max(lo, up(now_min + b.st.notice_min)), hi)
@@ -195,8 +215,51 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
         left = [i for i in left if p.where[i] is None]
     if left:
         _make_room(b, p, left, now_min)
-    out = describe(b, p, stuck, quick=True)
+    late = [i for i in b.order(left) if p.where[i] is None and was.get(b.trips[i].id, (None,))[0] in delayed]
+    if late:                                                # nobody else can: he does it late, while the riders still reach their shift
+        kept = Change(True, "", [], [], {}, [], new, describe(b, p, stuck, quick=None))
+        for i in late:
+            t = b.trips[i].id
+            d = was[t][0]
+            r = replan(kept.day, kept.plan, {"kind": "trip_given", "trip": t, "driver": d, "keep": True, "start_min": delayed[d], "hand": False}, now_min)
+            if r.ok and _in_time(b, r.plan, d):
+                kept = r
+        if kept.day is not new:
+            b = Board(kept.day, Travel(kept.day), pins={t: at for _d, _w, ids in read_duties(kept.plan) for t, at in ids})
+            new, p = kept.day, _keep(b, {t: (d, w, at) for d, w, ids in read_duties(kept.plan) for t, at in ids}, set(), [])[0]
+            stuck = stuck_locks(b)
+    out = describe(b, p, stuck, quick=True, known=_hired(plan))
     return _difference(day, new, was, out, removed, notes, now_min)
+
+
+def look(day: Any, plan: Any) -> DayPlan:
+    """A day as people made it, read as a plan: numbers, reasons and what breaks a rule. Nobody's trip moves."""
+    raw = as_input(day).to_json()
+    was = {t: (d, w, at) for d, w, ids in read_duties(plan) for t, at in ids if any(x["id"] == t for x in raw["trips"])}
+    for _turn in range(4):
+        new = DayInput.from_json(raw)
+        b = Board(new, Travel(new), pins={t: x[2] for t, x in was.items()})
+        stuck = stuck_locks(b)
+        p, freed = _keep(b, was, set(), [])
+        lost = {was[b.trips[i].id][0] for i in freed}
+        have = {k["trip"] for k in raw["locks"]}
+        more = [{"trip": t, "driver": d, "start_min": at} for t, (d, _w, at) in was.items() if d in lost and t not in have]
+        if not more:                                        # what cannot be true is kept as it is, and the check says so
+            break
+        raw["locks"] += more
+    return describe(b, p, stuck, quick=True, known=_hired(plan))
+
+
+def _hired(plan: Any) -> tuple:
+    """The outside vehicles a plan counts on, when it says."""
+    ext = plan.get("external") if isinstance(plan, dict) else getattr(plan, "external", None)
+    many = (ext or {}).get("vehicles") or []
+    return tuple([t["trip"] for t in (v["trips"] if isinstance(v, dict) else v.trips)] for v in many)
+
+
+def _in_time(b: Board, plan: DayPlan, driver: str) -> bool:
+    """Nobody comes to work after the shift began, and nobody waits after it more than that much longer than usual."""
+    return all(at <= b.window[b.at[t]][1] + b.st.arrive_before_min + 0.5 for d, _w, ids in read_duties(plan) if d == driver for t, at in ids)
 
 
 def _bad(c: Any, day: DayInput) -> list:
@@ -217,6 +280,33 @@ def _bad(c: Any, day: DayInput) -> list:
         elif not all(isinstance(t, dict) for t in c["trips"]):
             out.append({"where": "change.trips", "message": "each trip must be an object"})
     return out
+
+
+def _keep_all(raw: dict, tr: Travel, was: dict, gone: set, trip: str, driver: str, now: Optional[float]) -> None:
+    """This driver takes the trip and keeps every other one: where the times do not fit, trips start later than they should,
+    each as soon as he can really be there. All of it is locked, so that the plan is what will happen on the road."""
+    b = Board(DayInput.from_json(raw), tr, pins={t: x[2] for t, x in was.items() if t != trip})
+    i = b.at.get(trip)
+    s = next((s for s in b.slots if i is not None and b.may[s.i][i]), None)
+    if s is None:
+        return
+    mine = sorted((x[2], t) for t, x in was.items() if x[0] == driver and x[1] == s.w and t != trip and t in b.at)
+    best = None
+    for n in range(sum(t in gone for _at, t in mine), len(mine) + 1):
+        ids = [b.at[t] for _at, t in mine]
+        chain, starts, last = ids[:n] + [i] + ids[n:], [], None
+        for q in chain:
+            t = max(b.e[q], b.sd[s.i][q] if last is None else starts[-1] + b.T[last][q], -10 ** 6 if q != i or now is None else up(now) + 1)
+            starts.append(int(up(t)))
+            last = q
+        late = [max(0, t - b.window[q][1]) for q, t in zip(chain, starts)]
+        if best is None or (max(late), sum(late), starts[-1]) < best[0]:
+            best = ((max(late), sum(late), starts[-1]), chain, starts)
+    locks = {k["trip"]: k for k in raw["locks"]}
+    for q, t in zip(best[1], best[2]):
+        k = locks.setdefault(b.trips[q].id, {"trip": b.trips[q].id, "driver": driver, "hand": False})
+        k["start_min"] = t
+    raw["locks"] = list(locks.values())
 
 
 def _keep(b: Board, was: dict, gone: set, removed: list) -> tuple:

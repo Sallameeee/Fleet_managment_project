@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, Bus as Plate, Chip, Ic, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { LICENCE_SEATS, alive, clock, fitOf, fold, match, phoneShow, shortName, type Bus, type Change, type Driver, type Insights, type Refs, type Row } from "@/lib/transport";
-import { offText } from "./words";
+import { fleet, offText } from "./words";
 
 export type Cand = { id: string; group: "free" | "then" | "tight" | "swap" | "off"; other?: Row; note?: string; warn?: string; best?: boolean; score: number; hay: string };
 
@@ -20,10 +20,10 @@ export function driverCands(refs: Refs, rows: Row[], take: Row[], day: string, i
   for (const r of rows) if (alive(r) && r.driver_id && !ids.has(r.id)) by.set(r.driver_id, [...(by.get(r.driver_id) ?? []), r]);
   const turn = refs.raw.settings.turnaround_min;
   const line = take[0]?.line_id ?? null, client = take[0]?.client_id ?? null;
-  const seats = busId ? refs.bus.get(busId)?.seats ?? 0 : 0;
+  const seats = busId ? refs.bus.get(busId)?.seats ?? 0 : 0, till = Math.max(...take.map((t) => t.depart_min + t.duration_min));
   return refs.drivers.map((d) => {
     const mine = by.get(d.id) ?? [];
-    const off = refs.driverOff(d.id, day);
+    const off = refs.driverOff(d.id, day, till);
     const f = fitOf(mine, take, refs, turn);
     const p = refs.pref(d.id, line, client);
     const fam = (line && ins?.fam[line]?.[d.id]) || 0;
@@ -33,7 +33,7 @@ export function driverCands(refs: Refs, rows: Row[], take: Row[], day: string, i
     if (p?.kind === "never") score -= 90;
     score += ((ins?.rating[d.id] ?? 80) - 80) * 0.3;
     const warn = p?.kind === "never" ? tx("Not allowed here", "ممنوع هنا") : p?.kind === "avoid" ? tx("Better avoided here", "يُفضَّل تجنبه هنا")
-      : d.licence_expiry && d.licence_expiry < day ? tx("Licence expired", "رخصته منتهية") : seats && d.licence_type && seats > (LICENCE_SEATS[d.licence_type] ?? 200) ? tx("Licence too small for this bus", "رخصته لا تسمح بهذه الحافلة") : undefined;
+      : d.licence_expiry && d.licence_expiry < day ? tx("Licence expired", "رخصته منتهية") : seats && d.licence_type && seats > (LICENCE_SEATS[d.licence_type] ?? 200) ? tx("Licence too small for this bus", fleet(refs).small) : undefined;
     const note = p?.kind === "prefer" ? tx("Preferred here", "مفضَّل هنا") : fam ? tx(`Drove it ${fam} times`, `قاده ${num(fam, lang)} مرة`) : p?.note ?? undefined;
     const group: Cand["group"] = off ? "off" : f.fit === "busy" ? "swap" : f.fit === "tight" ? "tight" : mine.length ? "then" : "free";
     return { id: d.id, group, other: f.other, note: off ? offText(off, tx, lang) : note, warn, score, hay: fold(`${d.name} ${d.phone ?? ""} ${d.contractor ?? ""} ${d.home_name ?? ""}`) };
@@ -48,7 +48,7 @@ export function busCands(refs: Refs, rows: Row[], take: Row[], day: string, tx: 
   const turn = refs.raw.settings.turnaround_min;
   return refs.buses.map((b) => {
     const mine = by.get(b.id) ?? [];
-    const off = refs.busOff(b.id, day);
+    const off = refs.busOff(b.id, day, Math.max(...take.map((t) => t.depart_min + t.duration_min)));
     const f = fitOf(mine, take, refs, turn);
     const small = b.seats !== null && want > 0 && b.seats < want;
     return {
@@ -156,7 +156,7 @@ export function Picker({ kind, refs, rows, take, day, ins, onPick, onClose, with
         {top}
         <div className="relative">
           <Ic n="search" size={15} className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input autoFocus data-focus value={q} onChange={(e) => setQ(e.target.value)} className="field field-sm !h-[34px] !ps-8" placeholder={kind === "driver" ? tx("Driver's name or phone", "اسم السائق أو هاتفه") : tx("Bus number or plate", "رقم الحافلة أو اللوحة")}
+          <input autoFocus data-focus value={q} onChange={(e) => setQ(e.target.value)} className="field field-sm !h-[34px] !ps-8" placeholder={kind === "driver" ? tx("Driver's name or phone", "اسم السائق أو هاتفه") : tx("Bus number or plate", `رقم ${fleet(refs).the} أو اللوحة`)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setAt((x) => Math.min(list.length - 1, x + 1)); }
               else if (e.key === "ArrowUp") { e.preventDefault(); setAt((x) => Math.max(0, x - 1)); }
@@ -167,7 +167,7 @@ export function Picker({ kind, refs, rows, take, day, ins, onPick, onClose, with
         {kind === "driver" && (
           <label className="mt-2 flex cursor-pointer items-center gap-2 px-0.5 text-[13px] text-muted">
             <input type="checkbox" checked={withBus} onChange={(e) => setWithBus(e.target.checked)} />
-            {tx("The bus moves with its driver", "تنتقل الحافلة مع سائقها")}
+            {tx("The bus moves with its driver", fleet(refs).moves)}
           </label>
         )}
         {notes.map((n) => <p key={n.id} className="mt-2 flex gap-1.5 px-0.5 text-[13px] text-warn"><Ic n="info" size={14} className="mt-0.5" />{n.note}</p>)}
@@ -185,7 +185,7 @@ export function Picker({ kind, refs, rows, take, day, ins, onPick, onClose, with
       </div>
       {cur && (
         <div className="border-t border-line p-1.5">
-          <button type="button" className="pop-item rounded-[5px]" onClick={() => onPick(null)}><Ic n="close" size={15} className="text-muted" />{kind === "driver" ? tx("Leave the line without a driver", "اترك الخط بلا سائق") : tx("Leave the line without a bus", "اترك الخط بلا حافلة")}</button>
+          <button type="button" className="pop-item rounded-[5px]" onClick={() => onPick(null)}><Ic n="close" size={15} className="text-muted" />{kind === "driver" ? tx("Leave the line without a driver", refs.sites.length ? "اتركها بلا سائق" : "اترك الخط بلا سائق") : tx("Leave the line without a bus", refs.sites.length ? `اتركها ${fleet(refs).none}` : "اترك الخط بلا حافلة")}</button>
         </div>
       )}
     </div>

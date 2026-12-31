@@ -27,13 +27,13 @@ from database import supabase
 log = logging.getLogger("transport_plan")
 
 # what a person may set on a row; SYS = written by the system itself
-USER_FIELDS = {"driver_id", "vehicle_id", "depart_min", "duration_min", "status", "cancel_reason", "locked", "note", "expected", "ack", "name", "vehicle_kind"}
+USER_FIELDS = {"driver_id", "vehicle_id", "depart_min", "duration_min", "status", "cancel_reason", "locked", "note", "expected", "ack", "name", "vehicle_kind", "outside"}
 PUB_KEYS = ("driver_id", "vehicle_id", "depart_min", "duration_min", "route_id", "status")
 CARRY = ("driver_id", "vehicle_id", "depart_min")
 OUT = ("id", "line_id", "run_id", "client_id", "direction", "route_id", "name", "depart_min", "duration_min", "expected", "min_seats", "driver_id",
        "vehicle_id", "status", "cancel_reason", "source", "locked", "note", "base", "pub", "published_at", "sent_at", "seen_at", "confirmed_at",
        "problem", "cover", "merge_id", "outcome", "started_at", "ended_at", "trip_id", "rev", "ack", "keep", "sim", "updated_at", "updated_by", "facts",
-       "site_id", "zone_ids", "import_id", "shift_min", "vehicle_kind", "points", "duration_est")
+       "site_id", "zone_ids", "import_id", "shift_min", "vehicle_kind", "points", "duration_est", "outside")
 
 
 # ── a day in memory ─────────────────────────────────────────────────────────
@@ -278,6 +278,10 @@ def apply(org_id: str, day: date, changes: list, who: dict, *, scope: str = "on"
             tc.need(isinstance(s["duration_min"], int) and 5 <= s["duration_min"] <= 480, 400, "Bad duration.")
         if not s:
             continue
+        if s.get("outside"):                             # a trip has a driver, or a vehicle from outside, not both
+            s.update(driver_id=None, vehicle_id=None)
+        elif s.get("driver_id") and r.get("outside"):
+            s["outside"] = False
         keep = dict(r.get("keep") or {})
         base = r.get("base") or {}
         for k in CARRY:

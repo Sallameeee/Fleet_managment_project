@@ -6,24 +6,25 @@ import { authFetch } from "@/lib/session";
 import { localeFor, TZ } from "@/lib/time";
 
 /* ---------------------------------------------------------------- types --- */
-export type Off = { why: string; until?: string | null; reason?: string | null; note?: string | null } | null;
+export type Off = { why: string; until?: string | null; from_min?: number | null; reason?: string | null; note?: string | null } | null;
 export type Pt = { name: string; lat: number; lng: number; area?: boolean };   // area: the middle of a zone, not a stop on a street
 export type Client = { id: string; name: string; contact_name?: string | null; contact_phone?: string | null; allow_mixing: boolean; notes?: string | null; active: boolean; archived?: boolean };
 export type Shift = { id: string; name: string; start_min: number | null; end_min: number | null };
 export type Line = { id: string; client_id: string | null; shift_id: string | null; code: string; name: string; days: number[]; min_seats: number | null; expected: number | null; price?: number | null; active: boolean; default_driver_id: string | null; default_vehicle_id: string | null; notes?: string | null };
 export type Run = { id: string; line_id: string; direction: Dir; route_id: string | null; depart_min: number; duration_min: number; first: Pt | null; last: Pt | null; stops_n: number };
 export type Dir = "in" | "out";
-export type Driver = { id: string; name: string; phone: string | null; phone_norm?: string | null; status: "active" | "suspended" | "removed"; status_note?: string | null; employment: "employee" | "subcontractor" | null; contractor?: string | null; licence_type?: string | null; licence_expiry?: string | null; usual_vehicle_id?: string | null; home_name?: string | null; home_lat?: number | null; home_lng?: number | null; notes?: string | null; has_code?: boolean; code_set_at?: string | null; last_login_at?: string | null; app_seen_at?: string | null; off: Off;
+export type Driver = { id: string; name: string; phone: string | null; phone_norm?: string | null; status: "active" | "suspended" | "removed"; status_note?: string | null; employment: "employee" | "subcontractor" | null; contractor?: string | null; licence_type?: string | null; licence_expiry?: string | null; usual_vehicle_id?: string | null; home_name?: string | null; home_lat?: number | null; home_lng?: number | null; home_approx?: boolean | null; notes?: string | null; has_code?: boolean; code_set_at?: string | null; last_login_at?: string | null; app_seen_at?: string | null; off: Off;
   work_start_min?: number | null; work_start_max?: number | null; work_end_min?: number | null; work_end_max?: number | null; work_text?: string | null; name_aliases?: string[] | null; private_car?: boolean };
 /** A work site that sends a daily sheet, and the zones its people come from. */
 export type Site = { id: string; name: string; words: string[]; lat: number | null; lng: number | null; address?: string | null; archived_at?: string | null };
 export type Zone = { id: string; site_id: string; name: string; aliases: string[]; lat: number | null; lng: number | null; approx: boolean; always_with: string[]; fits_with: string[]; archived_at?: string | null };
 export type SheetRules = { seats: number; bus_from: number; before_min: number; leave_within_min: number; cutoff_min: number; stop_min: number };
 export type Bus = { id: string; no: string; plate: string | null; seats: number | null; model?: string | null; ownership?: string | null; contractor?: string | null; status: "active" | "maintenance" | "out" | "removed"; status_note?: string | null; licence_expiry?: string | null; off: Off };
-export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; reason: string | null; note: string | null };
+export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; from_min?: number | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
-export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number } };
+export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; sites?: string[] };
+export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: DispatchRules };
 export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 
 export type Issue = { code: string; sev: "stop" | "empty" | "warn"; ok?: boolean; other?: string; gap?: number; need?: number; known?: boolean; usual?: string | null; why?: string; until?: string | null; reason?: string | null; note?: string | null; seats?: number; want?: number; expected?: number | null; type?: string; on?: string; hours?: number; side?: string };
@@ -31,7 +32,7 @@ export type Cover = { kind: "driver" | "swap" | "merged" | "helper"; from_driver
 export type Problem = { kind: string; note?: string | null; at: string; driver_id: string; resolved_at?: string | null };
 export type Row = {
   id: string; line_id: string | null; run_id: string | null; client_id: string | null; direction: Dir; route_id: string | null; name: string | null; depart_min: number; duration_min: number; expected: number | null; min_seats: number | null;
-  driver_id: string | null; vehicle_id: string | null; status: "planned" | "cancelled" | "merged"; cancel_reason?: string | null; source: string; locked: boolean; note: string | null; base: Partial<Row> | null; pub: Partial<Row> | null;
+  driver_id: string | null; vehicle_id: string | null; status: "planned" | "cancelled" | "merged"; cancel_reason?: string | null; source: string; locked: boolean; outside?: boolean; note: string | null; base: Partial<Row> | null; pub: Partial<Row> | null;
   published_at: string | null; sent_at: string | null; seen_at: string | null; confirmed_at: string | null; problem: Problem | null; cover: Cover | null; merge_id: string | null; outcome: "done" | "late" | "missed" | null; started_at: string | null; ended_at: string | null;
   trip_id: string | null; rev: number; ack: string[] | null; keep: Partial<Row> | null; sim?: boolean; facts?: Record<string, unknown> | null;
   site_id?: string | null; zone_ids?: string[] | null; import_id?: string | null; shift_min?: number | null; vehicle_kind?: "car" | "bus" | null; points?: { name: string; n: number }[] | null; duration_est?: boolean; sheet?: { date: string } | null;
@@ -145,6 +146,8 @@ export class Refs {
   get drivers() { return this.raw.drivers.filter((d) => d.status !== "removed"); }
   get buses() { return this.raw.vehicles.filter((b) => b.status !== "removed"); }
   get sites() { return (this.raw.sites ?? []).filter((s) => !s.archived_at); }
+  /** The work sites whose trips the system hands out to the drivers: the company's choice, or all of them. */
+  get shared(): Site[] { const want = this.raw.settings.dispatch?.sites ?? [], got = this.sites.filter((s) => want.includes(s.id)); return got.length ? got : this.sites; }
   zonesOf(site: string) { return (this.raw.zones ?? []).filter((z) => z.site_id === site && !z.archived_at); }
   /** What to call a trip on every screen: its own name, its line's, its zones', its site's. */
   nameOf(r: Named): string {
@@ -168,22 +171,23 @@ export class Refs {
   }
   get lines() { return this.raw.lines.filter((l) => l.active); }
   get clients() { return this.raw.clients.filter((c) => c.active && !c.archived); }
-  absence(kind: "driver" | "vehicle", id: string, day: string): Absence | undefined {
-    return this.raw.absences.find((a) => a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day));
+  /** The absence that covers the whole of that day; with a minute, also one that has begun by then. */
+  absence(kind: "driver" | "vehicle", id: string, day: string, minute = 0): Absence | undefined {
+    return this.raw.absences.find((a) => a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day) && (a.from_min == null || a.from_date < day || minute > a.from_min));
   }
-  driverOff(id: string | null | undefined, day: string): Off {
+  driverOff(id: string | null | undefined, day: string, minute?: number): Off {
     const d = id ? this.driver.get(id) : undefined;
     if (!d || d.status === "removed") return { why: "left" };
     if (d.status === "suspended") return { why: "suspended", note: d.status_note };
-    const a = this.absence("driver", d.id, day);
-    return a ? { why: "leave", until: a.to_date, reason: a.reason, note: a.note } : null;
+    const a = this.absence("driver", d.id, day, minute);
+    return a ? { why: "leave", until: a.to_date, from_min: a.from_date === day ? a.from_min : null, reason: a.reason, note: a.note } : null;
   }
-  busOff(id: string | null | undefined, day: string): Off {
+  busOff(id: string | null | undefined, day: string, minute?: number): Off {
     const b = id ? this.bus.get(id) : undefined;
     if (!b || b.status === "removed") return { why: "removed" };
     if (b.status === "maintenance" || b.status === "out") return { why: b.status, note: b.status_note };
-    const a = this.absence("vehicle", b.id, day);
-    return a ? { why: "maintenance", until: a.to_date, note: a.note ?? a.reason } : null;
+    const a = this.absence("vehicle", b.id, day, minute);
+    return a ? { why: "maintenance", until: a.to_date, from_min: a.from_date === day ? a.from_min : null, note: a.note ?? a.reason } : null;
   }
   pref(driver: string | null, line: string | null, client: string | null): Pref | null {
     if (!driver) return null;
@@ -283,6 +287,10 @@ export function fromInput(v: string, near?: number): number | null {
 export function today(offset = 0): string {
   const d = new Date(Date.now() + offset * 86400000);
   return df("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+/** The plan day it is now. Where the company works from sheets a day goes on until 3 AM: at 1 AM the night of the day before is still running, and "tomorrow" is the day that begins in two hours. */
+export function workday(refs: Refs, offset = 0): string {
+  return today(offset - (refs.sites.length ? (refs.raw.settings.sheet?.cutoff_min ?? 180) / 1440 : 0));
 }
 export function addDays(day: string, n: number): string {
   const d = new Date(day + "T12:00:00Z");

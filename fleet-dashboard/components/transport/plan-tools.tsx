@@ -12,7 +12,7 @@ import { useToast } from "@/lib/toast";
 import { act, addDays, api, clock, dayName, dow, fromInput, phoneShow, shortName, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import { DiffList, WaBubble, type WaDriver } from "./plan-publish";
 import { useGet, useTransport, type Plan } from "./store";
-import { LineName, Told, dirWord, driversN, linesN, tripsN, whyText } from "./words";
+import { LineName, Told, dirWord, driversN, fleet, linesN, tripsN, whyText } from "./words";
 
 const Foot = ({ note, children }: { note?: React.ReactNode; children: React.ReactNode }) => (
   <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[13px] text-muted">{note}</p><div className="flex gap-2">{children}</div></div>
@@ -166,7 +166,7 @@ export function HistoryDrawer({ day, rowIds, title, onClose, plan }: { day: stri
     const a = c.after ?? {}, b = c.before ?? {}, r = plan.byId.get(c.plan_id);
     const out: string[] = [];
     if ("driver_id" in a) out.push(`${shortName(refs.driver.get(b.driver_id ?? "")?.name) || tx("nobody", "بلا سائق")} ← ${shortName(refs.driver.get(a.driver_id ?? "")?.name) || tx("nobody", "بلا سائق")}`);
-    if ("vehicle_id" in a) out.push(`${tx("bus", "حافلة")} ${refs.bus.get(b.vehicle_id ?? "")?.no ?? "–"} ← ${refs.bus.get(a.vehicle_id ?? "")?.no ?? "–"}`);
+    if ("vehicle_id" in a) out.push(`${tx("bus", fleet(refs).bus)} ${refs.bus.get(b.vehicle_id ?? "")?.no ?? "–"} ← ${refs.bus.get(a.vehicle_id ?? "")?.no ?? "–"}`);
     if ("depart_min" in a) out.push(`${clock(b.depart_min, lang)} ← ${clock(a.depart_min, lang)}`);
     if ("status" in a) out.push(a.status === "cancelled" ? tx("cancelled", "إلغاء") : tx("running again", "إعادة تشغيل"));
     return { name: refs.nameOf(r), dir: r?.direction, text: (lang === "ar" ? out : out.map((x) => x.split(" ← ").join(" → "))).join(sep(lang)) };

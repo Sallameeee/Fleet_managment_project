@@ -4,14 +4,13 @@ rem Close the two small windows to stop it.
 title RouteMind local demo
 cd /d "%~dp0.."
 set PYTHONUTF8=1
-if not exist "fleet-dashboard\.next-local\BUILD_ID" (
-  echo Preparing the pages once. This takes a few minutes...
-  pushd fleet-dashboard
-  set NEXT_DIST_DIR=.next-local
-  set NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
-  set NEXT_TELEMETRY_DISABLED=1
-  call npx next build
-  popd
+rem The pages are prepared again whenever the dashboard's code changed since the last time.
+fleet-management\venv\Scripts\python.exe qa\local_build.py
+if errorlevel 3 (
+  pause
+) else if errorlevel 1 (
+  pause
+  exit /b 1
 )
 start "RouteMind server" /min cmd /c "fleet-management\venv\Scripts\python.exe qa\local_demo_server.py || pause"
 set NEXT_DIST_DIR=.next-local

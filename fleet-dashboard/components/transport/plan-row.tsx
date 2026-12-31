@@ -9,7 +9,7 @@ import { Chip, Ic, Menu, Popover, Bus as Plate, cx, num } from "@/components/ui"
 import { useT } from "@/lib/i18n";
 import { alive, clock, fromInput, toInput, type Change, type Insights, type Issue, type Refs, type Row } from "@/lib/transport";
 import { Picker } from "./picker";
-import { DirMark, LineName, Told, dirWord, issueText, issueTone } from "./words";
+import { DirMark, LineName, Told, dirWord, fleet, issueText, issueTone } from "./words";
 
 export type Group = {
   key: string; line: string | null; name: string; code: string | null; client: string; clientId: string | null; ins: Row[]; outs: Row[]; rows: Row[]; live: Row[]; first: number;
@@ -141,7 +141,7 @@ function Change({ g, refs }: { g: Group; refs: Refs }) {
   const bits: string[] = [];
   if (!r?.run_id) bits.push(tx("Extra trip", "رحلة إضافية"));
   if (b.driver_id && b.driver_id !== r.driver_id) bits.push(tx(`Instead of ${refs.driver.get(b.driver_id)?.name ?? ""}`, `بدلًا من ${refs.driver.get(b.driver_id)?.name ?? ""}`));
-  else if (b.vehicle_id && b.vehicle_id !== r.vehicle_id) bits.push(tx(`Instead of bus ${refs.bus.get(b.vehicle_id)?.no ?? ""}`, `بدلًا من الحافلة ${refs.bus.get(b.vehicle_id)?.no ?? ""}`));
+  else if (b.vehicle_id && b.vehicle_id !== r.vehicle_id) bits.push(tx(`Instead of bus ${refs.bus.get(b.vehicle_id)?.no ?? ""}`, `بدلًا من ${fleet(refs).the} ${refs.bus.get(b.vehicle_id)?.no ?? ""}`));
   for (const x of g.live) if (x.base?.depart_min !== undefined && x.base.depart_min !== null && x.base.depart_min !== x.depart_min) bits.push(tx(`Usually ${clock(x.base.depart_min, "en")}`, `المعتاد ${clock(x.base.depart_min, "ar")}`));
   const part = g.rows.filter((x) => x.status === "cancelled");
   if (part.length) bits.push(`${dirWord(part[0].direction, tx)}: ${tx("cancelled", "ملغى")}`);
@@ -181,7 +181,7 @@ function Slot({ kind, g, refs, rows, day, ins, edit, act, withBus, setWithBus, g
   const list = split ? g.live : [g.live[0] ?? g.rows[0]];
   const label = (r: Row) => {
     const id = kind === "driver" ? r.driver_id : r.vehicle_id;
-    if (!id) return <span className={cx("inline-flex items-center gap-1.5 font-medium", gone ? "text-faint" : "text-bad")}>{!gone && <Ic n="plus" size={14} />}{kind === "driver" ? tx("Choose a driver", "اختر سائقًا") : tx("Bus", "حافلة")}</span>;
+    if (!id) return <span className={cx("inline-flex items-center gap-1.5 font-medium", gone ? "text-faint" : "text-bad")}>{!gone && <Ic n="plus" size={14} />}{kind === "driver" ? tx("Choose a driver", "اختر سائقًا") : tx("Bus", fleet(refs).bus)}</span>;
     if (kind === "driver") return <bdi className={cx("truncate", gone ? "text-faint" : "text-fg")} title={refs.driver.get(id)?.name}>{refs.driver.get(id)?.name}</bdi>;
     return <Plate n={refs.bus.get(id)?.no} className={gone ? "opacity-50" : ""} />;
   };

@@ -12,7 +12,7 @@ def ar_num(x) -> str:
 def clock(m: float) -> tuple:
     h, mi = divmod(int(round(m)) % 1440, 60)
     t = f"{h % 12 or 12}:{mi:02d}"
-    return ar_num(t) + (" ص" if h < 12 else " م"), t + (" AM" if h < 12 else " PM")
+    return ar_num(t) + (" ص" if h < 12 else " م"), t + (" am" if h < 12 else " pm")
 
 
 def minutes(n: float) -> tuple:
@@ -55,6 +55,7 @@ CANNOT = {
     "no_bus": ("ليس معه باص", "has no bus"),
     "bus_out": ("باصه خارج الخدمة في هذا الوقت", "has a bus that is out of service then"),
     "no_hours": ("لا يعمل في هذا اليوم", "does not work this day"),
+    "only_given": ("ساعات عمله غير مكتوبة", "has no working hours written"),
     "needs_bus": ("معه سيارة، وفي الرحلة {riders} ركاب", "has a car, and this trip has {riders} riders"),
     "seats": ("في باصه {seats} مقاعد، وفي الرحلة {riders} ركاب", "has {seats} seats, and this trip has {riders} riders"),
     "before_hours": ("يبدأ عمله من وردية {t}", "starts with the {t} shift"),

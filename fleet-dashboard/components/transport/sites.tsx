@@ -12,22 +12,23 @@ import { act, type Settings, type SheetRules, type Site, type Zone } from "@/lib
 import type { Fit, MapStop } from "./map";
 import { PlaceSearch } from "./places";
 import { useTransport } from "./store";
+import { fleet } from "./words";
 
 const FleetMap = dynamic(() => import("./map"), { ssr: false });
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 const words = (s: string) => [...new Set(s.split(/[\n,،;]+/).map((x) => x.trim()).filter(Boolean))];
 
 /* -------------------------------------------------------- a place on the map --- */
-type Spot = { lat: number; lng: number } | null;
-function PlaceField({ at, onAt, name, others = [] }: { at: Spot; onAt: (p: Spot, address?: string) => void; name: string; others?: MapStop[] }) {
+export type Spot = { lat: number; lng: number } | null;
+export function PlaceField({ at, onAt, name, others = [], label, near }: { at: Spot; onAt: (p: Spot, address?: string, short?: string) => void; name: string; others?: MapStop[]; label?: string; near?: Spot }) {
   const { tx } = useT();
   const marks: MapStop[] = [...others, ...(at ? [{ id: "me", lat: at.lat, lng: at.lng, label: name || tx("Here", "هنا"), tone: "main" as const, big: true }] : [])];
-  const start = useMemo<Fit | null>(() => { const p = at ? [at] : others.filter((o) => o.lat && o.lng); return p.length ? { pts: p.map((x) => [x.lng, x.lat]), key: "start", max: 13 } : null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = useMemo<Fit | null>(() => { const p = at ? [at] : near ? [near] : others.filter((o) => o.lat && o.lng); return p.length ? { pts: p.map((x) => [x.lng, x.lat]), key: "start", max: 13 } : null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [fit, setFit] = useState(start);
   return (
     <div className="sm:col-span-2">
-      <span className="lbl">{tx("Place on the map", "المكان على الخريطة")}</span>
-      <PlaceSearch placeholder={tx("Search, or paste a map link", "ابحث، أو الصق رابط الخريطة")} onPick={(r) => { onAt({ lat: r.center[1], lng: r.center[0] }, r.place); setFit({ pts: [r.center], key: r.center.join(), max: 14 }); }} />
+      <span className="lbl">{label ?? tx("Place on the map", "المكان على الخريطة")}</span>
+      <PlaceSearch placeholder={tx("Search, or paste a map link", "ابحث، أو الصق رابط الخريطة")} onPick={(r) => { onAt({ lat: r.center[1], lng: r.center[0] }, r.place, r.name); setFit({ pts: [r.center], key: r.center.join(), max: 14 }); }} />
       <div className="relative mt-2 h-[230px] overflow-hidden rounded-[8px] border border-line"><FleetMap buses={[]} lines={[]} stops={marks} fit={fit} onMapClick={(x, y) => onAt({ lat: y, lng: x })} onStopMove={(id, x, y) => { if (id === "me") onAt({ lat: y, lng: x }); }} /></div>
       <p className="mt-1.5 text-[13px] text-muted">{at ? tx("Tap the map or drag the point to move it.", "انقر على الخريطة أو اسحب النقطة لنقلها.") : tx("Tap the map to place it.", "انقر على الخريطة لتحديد المكان.")}</p>
     </div>
@@ -137,7 +138,7 @@ export function SitesTab({ settings, save, Num }: { settings?: Settings; save: (
       {refs.sites.length > 0 && s && <details className="tr-more mt-10"><summary><span className="t-sec">{tx("How people become trips", "كيف يتحول الموظفون إلى رحلات")}</span><Ic n="chevron" size={16} className="chev" /></summary><div className="in">
         {off && <p className="note mb-2">{tx("Only the owner or a manager can change these.", "يغيّرها صاحب الشركة أو المدير فقط.")}</p>}
         <SettingRow title={tx("Most people in one vehicle", "أقصى عدد في السيارة")}><Num label={ppl} value={s.seats} min={1} max={60} unit={ppl} disabled={off} onSave={put("seats")} /></SettingRow>
-        <SettingRow title={tx("A bus from", "حافلة ابتداءً من")} hint={tx("Fewer than this ride in a private car.", "الأقل من ذلك بسيارة خاصة.")}><Num label={ppl} value={s.bus_from} min={1} max={20} unit={ppl} disabled={off} onSave={put("bus_from")} /></SettingRow>
+        <SettingRow title={tx("A bus from", `${fleet(refs).bus} ابتداءً من`)} hint={tx("Fewer than this ride in a private car.", `الأقل من ذلك ${fleet(refs).byCar}.`)}><Num label={ppl} value={s.bus_from} min={1} max={20} unit={ppl} disabled={off} onSave={put("bus_from")} /></SettingRow>
         <SettingRow title={tx("Arrive before the shift by", "الوصول قبل الوردية بـ")}><Num label={min} value={s.before_min} min={0} max={120} unit={min} disabled={off} onSave={put("before_min")} /></SettingRow>
         <SettingRow title={tx("Leave after the shift within", "التحرك بعد الوردية خلال")}><Num label={min} value={s.leave_within_min} min={0} max={120} unit={min} disabled={off} onSave={put("leave_within_min")} /></SettingRow>
         <SettingRow title={tx("Time at each pickup point", "وقت التوقف عند كل نقطة")} hint={tx("Used to estimate how long a trip takes.", "يُستخدم لتقدير مدة الرحلة.")}><Num label={min} value={s.stop_min} min={0} max={30} unit={min} disabled={off} onSave={put("stop_min")} /></SettingRow>

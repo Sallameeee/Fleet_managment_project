@@ -1,7 +1,8 @@
 """One job in a process of its own:  python -m dispatch_engine < job.json > answer.json
 
     {"op": "plan", "day"}                               -> {"ok": true, "result": the plan}
-    {"op": "replan", "day", "plan", "change", "now_min"} -> {"ok": true, "result": the difference, with the whole new plan in "plan"}
+    {"op": "replan", "day", "plan", "change", "now_min"} -> {"ok": true, "result": the difference, with the whole new plan in "plan" and the new input in "day"}
+    {"op": "look", "day", "plan"}                        -> {"ok": true, "result": the day people made, as a plan}
     bad input                                            -> {"ok": false, "errors": [{"where", "message"}]}
 
 Planning keeps a processor busy for a minute or two. In a process of its own the server that
@@ -13,7 +14,7 @@ import json
 import os
 import sys
 
-from . import InputError, plan_day, replan
+from . import InputError, look, plan_day, replan
 
 
 def answer(job: dict) -> dict:
@@ -22,8 +23,10 @@ def answer(job: dict) -> dict:
             return {"ok": True, "result": plan_day(job["day"]).to_json()}
         if job.get("op") == "replan":
             c = replan(job["day"], job["plan"], job["change"], job.get("now_min"))
-            return {"ok": True, "result": {**c.to_json(), "plan": c.plan.to_json()}}
-        return {"ok": False, "errors": [{"where": "op", "message": "must be 'plan' or 'replan'"}]}
+            return {"ok": True, "result": {**c.to_json(), "plan": c.plan.to_json(), "day": c.day.to_json()}}
+        if job.get("op") == "look":
+            return {"ok": True, "result": look(job["day"], job["plan"]).to_json()}
+        return {"ok": False, "errors": [{"where": "op", "message": "must be 'plan', 'replan' or 'look'"}]}
     except InputError as e:
         return {"ok": False, "errors": e.errors}
 

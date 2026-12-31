@@ -35,6 +35,8 @@ GRAPH = "https://graph.facebook.com/v21.0"
 
 DAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"]
 MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+# what the vehicles are called in the messages (the pages: FLEET in fleet-dashboard/components/transport/words.tsx)
+BUS, CAR, HIRED = "باص", "ملاكي", "خارجي"
 DIR_AR = {"in": "ذهاب", "out": "عودة"}
 DIR_EN = {"in": "to work", "out": "back home"}
 
@@ -69,7 +71,7 @@ def trip_line(row: dict, refs: tc.Refs, lang: str = "ar") -> str:
         name += f"، {site}" if lang == "ar" else f", {site}"
     if lang == "ar":
         out = f"{tc.hm12(row['depart_min'])}، {name} ({DIR_AR[row['direction']]})"
-        out += f"، باص {v['no']}" if v else ""
+        out += f"، {BUS} {v['no']}" if v else ""
         out += f"، من {first['name']}" if first.get("name") else ""
         return out
     out = f"{tc.hm12(row['depart_min'], 'en')}, {name} ({DIR_EN[row['direction']]})"

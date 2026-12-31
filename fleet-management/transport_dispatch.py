@@ -2,9 +2,16 @@
 
   build(...)       what is saved -> what the engine reads (dispatch_engine/model.py)
   start(...)       asks for a plan of the day; it is made in the background, one at a time on this server
-  change(...)      something happened (a driver is off, late, a bus broke): only the difference, in seconds
-  candidates(...)  who can take one trip
+  revise / back    a person corrects a proposal before applying it, one step at a time, and takes a step back
+  change(...)      something happened in the day (a driver is off, late, a bus broke, a person chose): only the difference
+  live(...)        the day as it stands now, read like a plan
+  candidates(...)  who can take one trip, in a proposal or in the day
   apply / undo     puts a finished plan in the day, or takes it out again: one batch, all of it or nothing
+
+What a person decided for a trip is a lock ("hand"): on the day it is tr_trips.locked, with a driver, with
+`outside` (a vehicle from outside the company), or with neither (it waits). No plan ever changes it.
+The company, or one plan, may hand out some of its work sites only: the trips of the others are not
+touched and not counted, they only keep a driver busy who already has one.
 
 A plan is a proposal kept in tr_dispatch. tr_trips changes only when a person applies one, and only while the
 day is still what the plan was made from. Nothing here publishes a plan or tells a driver anything.
@@ -37,12 +44,13 @@ from dispatch_engine.travel import Travel, trip_times
 log = logging.getLogger("transport_dispatch")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIELDS = ("driver_id", "vehicle_id", "depart_min", "duration_min")
+FIELDS = ("driver_id", "vehicle_id", "depart_min", "duration_min", "locked", "outside")
+EARLY = 20                   # how much before its hour an arrival may reach the site
 NOTICE_MIN = 30              # a plan made while the day is running gives nobody a new trip sooner than this
 LATELY = 14                  # days looked back at: who usually does a trip, and who worked how much
 BEAT_S, DEAD_S = 10, 120     # a job says it is alive this often; silent for this long, its server is gone
 JOB_S = 480                  # longer than the engine ever takes
-HEAD = "id, plan_date, kind, status, keep, now_min, ask, summary, error, created_at, created_by, created_by_name, started_at, finished_at, applied_at, applied_by_name, batch_id, undone_at"
+HEAD = "id, plan_date, kind, status, keep, sites, now_min, ask, summary, error, created_at, created_by, created_by_name, started_at, finished_at, applied_at, applied_by_name, batch_id, undone_at"
 
 LEFT = {
     "line": ("رحلة على خط ثابت بلا سائق. المحرك يوزع رحلات المواقع فقط", "a trip of a fixed line without a driver; the engine hands out the trips of work sites only"),
@@ -109,11 +117,12 @@ def _hours(d: dict) -> Optional[tuple]:
     return (a, hi("work_start_max", a)), (b, hi("work_end_max", b))
 
 
-def _windows(refs: tc.Refs, d: dict, day: date, before: list, cut: int, turn: float) -> list:
-    """His hours as this plan day sees them. A night driver also has the end of last night: where it left him, and since when he has worked."""
+def _windows(refs: tc.Refs, d: dict, day: date, before: list, cut: int, turn: float, base: Optional[dict]) -> list:
+    """His hours as this plan day sees them. A night driver also has the end of last night: where it left him, and since when he has worked.
+    base: where he is taken to be when nothing at all is written for last night (the first night)."""
     h = _hours(d)
     if not h:
-        return []
+        return [{"from_shift": cut, "to_shift": cut + 1440}]
     wins = de.windows_for_day(*h, day_start=cut, last_night=not refs.driver_off(d["id"], day - timedelta(days=1)))
     run = wins[0].get("running") if wins else None
     if run:
@@ -124,6 +133,8 @@ def _windows(refs: tc.Refs, d: dict, day: date, before: list, cut: int, turn: fl
             run["free_from"] = max(cut, rules.end_min(last) - 1440 + turn)
             run["worked_min"] = run["free_from"] - (min(r["depart_min"] for r in mine) - 1440)
             run.update(_point(refs.ends(last).get("last")) or {})
+        elif base and not before:
+            run.update(base)
     return wins
 
 
@@ -134,10 +145,18 @@ def _window_of(d: dict, minute: float) -> int:
     return min(range(len(d["windows"])), key=lambda i: (far(d["windows"][i]), i))
 
 
-def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = None, mode: str = "plan", fresh: bool = False) -> dict:
-    """{input, was, left_out, plan, auto}
+def scope(refs: tc.Refs, sites: Optional[list] = None) -> Optional[set]:
+    """The work sites whose trips are handed out: the ones asked for, or the company's own choice. None = everything."""
+    want = tc.settings(refs.org_id)["dispatch"]["sites"] if sites is None else sites
+    got = {i for i in want if i in refs.sites and not refs.sites[i].get("archived_at")}
+    return got or None
+
+
+def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = None, mode: str = "plan", fresh: bool = False, sites: Optional[list] = None) -> dict:
+    """{input, was, left_out, plan, auto, sites, seen}
 
     keep   'given': a trip that has a driver keeps him; 'locked': only the locked ones do.
+    sites  the work sites to hand out (None = what the company chose, [] = all of them)
     mode   'plan'    for a new plan: what stays is a lock
            'as_is'   for a question about the day as it stands: what each driver has is in `plan`
            'change'  the same, and a driver or bus that is off but still has trips is kept in, with the news in `auto`"""
@@ -149,12 +168,15 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
     hand = cfg["dispatch"]["handover_min"]
     wrote = _wrote(org_id, day) if mode == "plan" else {}
     rows = sorted((r for r in d.rows.values() if rules.live(r)), key=lambda r: (r["depart_min"], r["id"]))
+    here = scope(refs, sites)
+    ours = lambda r: here is None or r.get("site_id") in here                                                     # noqa: E731
+    rows = [r for r in rows if ours(r) or r.get("driver_id")]                                                     # another site's trip matters only for its driver's time
     begun = lambda r: now is not None and bool(r.get("driver_id")) and r["depart_min"] <= now                    # noqa: E731
     off_d = lambda i: refs.driver_off(i, day)                                                                     # noqa: E731
     off_v = lambda i: refs.vehicle_off(i, day)                                                                    # noqa: E731
     why = {r["id"]: _missing(refs, r, cfg) for r in rows}
     held_zone = lambda r: any((refs.zones.get(z) or {}).get("reserved") for z in r.get("zone_ids") or [])         # noqa: E731
-    stays = lambda r: bool(r.get("driver_id")) and (mode != "plan" or keep == "given" or bool(r.get("locked")) or begun(r) or bool(why[r["id"]]) or held_zone(r))    # noqa: E731
+    stays = lambda r: bool(r.get("driver_id")) and (mode != "plan" or keep == "given" or bool(r.get("locked")) or begun(r) or bool(why[r["id"]]) or held_zone(r) or not ours(r))    # noqa: E731
 
     # the bus each driver has today: the one written on his trips, or his usual one
     bus_of: dict = {}
@@ -166,21 +188,34 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
     auto: list = []
     absent = {i for i in refs.drivers if off_d(i)}
     out_all = {v for v in {*bus_of.values(), *(r.get("vehicle_id") for r in rows)} if v in refs.vehicles and off_v(v)}
+
+    def since(kind: str, key: str, ids) -> dict:             # off from an hour on; a trip that is on the road is finished first
+        got = {i: refs.off_since(kind, i, day) for i in ids}
+        return {i: max([m, *(rules.end_min(r) for r in rows if r.get(key) == i and begun(r))]) for i, m in got.items() if m is not None}
+    part_d = since("driver", "driver_id", [i for i in refs.drivers if i not in absent])
+    part_v = since("vehicle", "vehicle_id", [v for v in {*bus_of.values()} if v in refs.vehicles and v not in out_all])
     if mode == "change":                                     # what they have must be given to others, so the engine has to see it first
         auto = [{"kind": "driver_absent", "driver": i} for i in sorted(absent & working)]
         auto += [{"kind": "bus_broken", "bus": v} for v in sorted(out_all) if any(bus_of[i] == v for i in working - absent)]
         absent -= {c["driver"] for c in auto if "driver" in c}
         out_all -= {c["bus"] for c in auto if "bus" in c}
+        later = lambda m, k, i: any(r.get(k) == i and stays(r) and not begun(r) and rules.end_min(r) > m for r in rows)       # noqa: E731
+        auto += [{"kind": "driver_absent", "driver": i, "from_min": m} for i, m in sorted(part_d.items()) if later(m, "driver_id", i)]
+        auto += [{"kind": "bus_broken", "bus": v, "from_min": m} for v, m in sorted(part_v.items()) if later(m, "vehicle_id", v)]
+        part_d = {i: m for i, m in part_d.items() if not any(c.get("driver") == i for c in auto)}
+        part_v = {v: m for v, m in part_v.items() if not any(c.get("bus") == v for c in auto)}
 
     # drivers and buses
     end_before, start_after = rules.rest_edges(before)[0], rules.rest_edges(after)[1]
+    places = {_place(refs.sites.get(r.get("site_id"))) for r in rows if ours(r)} - {None}
+    base = dict(zip(("lat", "lng"), next(iter(places)))) if len(places) == 1 else None
     drivers: dict = {}
     for did, p in sorted(refs.drivers.items()):
         if p["status"] == "removed":
             continue
-        wins = _windows(refs, p, day, before, cut, turn)
+        wins = _windows(refs, p, day, before, cut, turn, base)
         x = {"id": did, "name": p["name"] or "", "bus": bus_of[did], "car_only": bool(p.get("private_car")), "home": _point({"lat": p.get("home_lat"), "lng": p.get("home_lng")}),
-             "absent": did in absent, "away": [], "windows": wins}
+             "absent": did in absent, "away": [[part_d[did], None]] if did in part_d else [], "windows": wins, "only_given": _hours(p) is None}
         if x["home"]:
             x["home"]["name"] = p.get("home_name") or ""
         if wins and not wins[0].get("running") and did in end_before:
@@ -193,7 +228,7 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
     def bus(v: Optional[str]) -> Optional[dict]:
         if v in refs.vehicles and v not in buses:
             b = refs.vehicles[v]
-            buses[v] = {"id": v, "name": str(b.get("no") or ""), "seats": b.get("seats"), "out": [[None, None]] if v in out_all else []}
+            buses[v] = {"id": v, "name": str(b.get("no") or ""), "seats": b.get("seats"), "out": [[None, None]] if v in out_all else [[part_v[v], None]] if v in part_v else []}
         return buses.get(v)
     for v in sorted({v for v in bus_of.values() if v}):
         bus(v)
@@ -201,9 +236,9 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
         bus_of[i] not in out_all if bus_of[i] else drivers[i]["car_only"])
 
     # trips
-    sites = {s["id"]: {"id": s["id"], "name": s["name"], **_point(s)} for s in refs.sites.values() if _point(s)}
+    places_of = {s["id"]: {"id": s["id"], "name": s["name"], **_point(s)} for s in refs.sites.values() if _point(s)}
     zones = {z["id"]: {"id": z["id"], "name": z["name"], **_point(z), "far": bool(z.get("far")), "reserved": bool(z.get("reserved"))} for z in refs.zones.values() if _point(z)}
-    trips, locks, was, left_out, duties = [], [], {}, [], {}
+    trips, locks, was, left_out, duties, seen = [], [], {}, [], {}, []
     for r in rows:
         rid, did, vid, miss = r["id"], r.get("driver_id"), r.get("vehicle_id"), why[r["id"]]
         start, dur, end = r["depart_min"], r["duration_min"], rules.end_min(r)
@@ -211,21 +246,26 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
             continue                                         # it is behind us
         mine = stays(r) and did not in absent and not (did in drivers and bus_of[did] in out_all and not begun(r))
         if miss and not mine:
-            left_out.append({"trip": rid, "code": miss, "ar": LEFT[miss][0], "en": LEFT[miss][1]})
+            if ours(r) and not r.get("outside"):
+                left_out.append({"trip": rid, "code": miss, "ar": LEFT[miss][0], "en": LEFT[miss][1]})
             continue
-        was[rid] = [did, vid, start, dur]
+        if not ours(r) and not mine:
+            continue
+        was[rid] = [did, vid, start, dur, r.get("locked"), r.get("outside")]
         if mine and vid in refs.vehicles and vid != bus_of.get(did) and vid not in out_all:
             bus(vid)["out"].append([start - hand, end + hand])                   # his usual bus stands still, this one is taken
-        if mine and (miss or held_zone(r)):                  # not a trip the engine can plan, but his time and his place are used
+        if mine and (miss or held_zone(r) or not ours(r)):   # not a trip the engine can plan, but his time and his place are used
             a, z = _point(refs.ends(r).get("first")), _point(refs.ends(r).get("last"))
             if a and z and can(did):
-                zones[f"from:{rid}"], sites[f"to:{rid}"] = {"id": f"from:{rid}", "name": r.get("name") or "", **a}, {"id": f"to:{rid}", "name": "", **z}
+                zones[f"from:{rid}"], places_of[f"to:{rid}"] = {"id": f"from:{rid}", "name": r.get("name") or "", **a}, {"id": f"to:{rid}", "name": "", **z}
                 trips.append({"id": rid, "site": f"to:{rid}", "direction": "in", "zones": [f"from:{rid}"], "shift_min": end, "riders": 1, "duration_min": dur,
-                              "earliest_start": start, "latest_start": start, "name": r.get("name") or ""})
-                locks.append({"trip": rid, "driver": did, "start_min": start})
+                              "earliest_start": start, "latest_start": start, "name": r.get("name") or "", "other": not ours(r)})
+                locks.append({"trip": rid, "driver": did, "start_min": start, "hand": bool(r.get("locked"))})
                 duties.setdefault((did, _window_of(drivers[did], end)), []).append((start, rid))
                 continue
             del was[rid]
+            if ours(r):
+                seen.append(rid)
             if did in drivers:
                 drivers[did]["away"].append([start - turn - 30, end + turn + 30])
                 if bus(bus_of[did]) and bus_of[did] not in out_all:
@@ -245,27 +285,48 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
             told = typed = True
             t["duration_min"] = dur
             s = cfg["sheet"]
-            lo, hi = (r["shift_min"] - s["before_min"] - dur - 20, r["shift_min"] - s["before_min"] - dur) if r["direction"] == "in" else (r["shift_min"], r["shift_min"] + s["leave_within_min"])
-            if did and not lo <= start <= hi:
-                t.update(earliest_start=start, latest_start=start)
+            lo, hi = (r["shift_min"] - s["before_min"] - dur - EARLY, r["shift_min"] - s["before_min"] - dur) if r["direction"] == "in" else (r["shift_min"], r["shift_min"] + s["leave_within_min"])
+            odd = bool(did) and not lo <= start <= hi
+        if mine and not can(did):                            # he has no bus here: his trips stay his, and the engine cannot see how
+            del was[rid]
+            seen.append(rid)
+            continue
         trips.append(t)
-        if mine and not can(did):                            # his hours are not written, or he has no bus: his trips stay his, and the bus is not free
-            locks.append({"trip": rid, "driver": None})
-            if bus_of.get(did) and bus(bus_of[did]) and bus_of[did] not in out_all:
-                buses[bus_of[did]]["out"].append([start - hand, end + hand])
-        elif mine:
+        if mine:
             duties.setdefault((did, _window_of(drivers[did], r["shift_min"])), []).append((start, rid))
-            if mode == "plan" or r.get("locked"):
-                locks.append({"trip": rid, "driver": did, "start_min": start if told or typed else None})
+            if mode == "plan" or r.get("locked") or odd or drivers[did]["only_given"]:
+                locks.append({"trip": rid, "driver": did, "start_min": start if told or typed else None, "hand": bool(r.get("locked"))})
+        elif not did and (r.get("outside") or r.get("locked")):                  # a person gave it to a vehicle from outside, or wants it to wait
+            locks.append({"trip": rid, "driver": None, "open": not r.get("outside"), "hand": True})
     s = {**engine_settings(cfg)}
     used = {z for t in trips for z in t["zones"]} | set()
-    here = {t["site"] for t in trips}
-    inp = {"sites": [x for k, x in sites.items() if k in here], "zones": [x for k, x in zones.items() if k in used], "buses": list(buses.values()), "drivers": list(drivers.values()),
+    at = {t["site"] for t in trips}
+    inp = {"sites": [x for k, x in places_of.items() if k in at], "zones": [x for k, x in zones.items() if k in used], "buses": list(buses.values()), "drivers": list(drivers.values()),
            "trips": trips, "locks": locks, "settings": s, "label": day.isoformat()}
     if mode == "plan" and now is not None:
         _in_time(inp, was, left_out, now + NOTICE_MIN)
+    if mode != "plan":
+        _exact(inp)
     plan = {"duties": [{"driver": k[0], "window": k[1], "trips": [{"trip": i, "start_min": m} for m, i in sorted(v)]} for k, v in sorted(duties.items())]}
-    return {"input": json.loads(json.dumps(inp)), "was": was, "left_out": left_out, "plan": plan, "auto": auto}
+    first = [i for i, x in drivers.items() if base and not before and any(w.get("running") for w in x["windows"]) and not x["absent"]]
+    return {"input": json.loads(json.dumps(inp)), "was": was, "left_out": left_out, "plan": plan, "auto": auto, "sites": sorted(here) if here else None,
+            "seen": {"others": len(seen), "first_night": len(first)}}
+
+
+def _place(p: Optional[dict]) -> Optional[tuple]:
+    p = _point(p)
+    return (p["lat"], p["lng"]) if p else None
+
+
+def _exact(inp: dict) -> None:
+    """The day keeps whole minutes, rounded up. Where that is our own estimate, the estimate itself is used: a chain that was made
+    to fit does not look a few seconds short afterwards."""
+    bare = de.DayInput.from_json({**inp, "trips": [{k: v for k, v in t.items() if k != "duration_min"} for t in inp["trips"]], "locks": []})
+    tr = Travel(bare)
+    for t, x in zip(bare.trips, inp["trips"]):
+        got = trip_times(tr, bare.settings, t)[1]
+        if 0 < x["duration_min"] - got < 1:
+            x["duration_min"] = got
 
 
 def _in_time(inp: dict, was: dict, left_out: list, first: int) -> None:
@@ -323,8 +384,14 @@ class Stopped(Exception):
     pass
 
 
+def _plain(inp: dict) -> dict:
+    """The input without what this module keeps beside it."""
+    return {k: v for k, v in inp.items() if k not in ("carried", "after")}
+
+
 def engine(job: dict, limit_s: float, tick: Optional[Callable] = None) -> dict:
     """Runs python -m dispatch_engine. `tick` is called about once a second and may raise Stopped."""
+    job = {**job, "day": _plain(job["day"])}
     env = {k: v for k, v in os.environ.items() if not any(w in k.upper() for w in ("SUPABASE", "KEY", "TOKEN", "SECRET", "PASSWORD", "DATABASE"))}
     p = subprocess.Popen([sys.executable, "-m", "dispatch_engine"], cwd=HERE, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     end, data = time.monotonic() + limit_s, json.dumps(job).encode("utf-8")
@@ -402,7 +469,7 @@ def _work(job_id: str) -> None:
             if not any(r["id"] == job_id for r in mine):
                 raise Stopped                                # cancelled from another server
     try:
-        j = tc.rows(supabase.table("tr_dispatch").select("org_id, plan_date, input, was, left_out").eq("id", job_id).limit(1))[0]
+        j = tc.rows(supabase.table("tr_dispatch").select("org_id, plan_date, input, was, left_out, summary").eq("id", job_id).limit(1))[0]
         day = {**j["input"], **lately(j["org_id"], date.fromisoformat(j["plan_date"]), j["input"])}
         got = engine({"op": "plan", "day": day}, JOB_S, tick)
         if not got["ok"]:
@@ -410,7 +477,7 @@ def _work(job_id: str) -> None:
         plan = got["result"]
         if plan["status"] == "failed_check":                 # never offered: it breaks a rule that nobody asked to break
             raise RuntimeError("failed its own check: " + "; ".join(p["en"] for p in plan["check"]["problems"][:5]))
-        f = {"status": "done", "input": day, "plan": plan, "summary": _summary(plan, moves(j["was"], day, plan), j["left_out"])}
+        f = {"status": "done", "input": day, "plan": plan, "summary": _summary(plan, moves(j["was"], day, plan), j["left_out"], j["summary"])}
     except Stopped:
         _set(job_id, ("queued", "running"), status="cancelled", finished_at=now())
         return
@@ -421,8 +488,10 @@ def _work(job_id: str) -> None:
     _set(job_id, ("running",), finished_at=now(), **f)
 
 
-def _summary(plan: dict, ch: list, left_out: list) -> dict:
-    return {**plan["summary"], "plan": plan["status"], "at_least": plan["external"].get("at_least"), "left_out": len(left_out), "changes": len(ch),
+def _summary(plan: dict, ch: list, left_out: list, seen: Optional[dict]) -> dict:
+    """The plan's numbers. A trip whose driver the engine cannot see (he has no bus here) is still one of the day's covered trips."""
+    n, seen = plan["summary"], {k: (seen or {}).get(k) or 0 for k in ("others", "first_night")}
+    return {**n, **seen, "trips": n["trips"] + seen["others"], "covered": n["covered"] + seen["others"], "plan": plan["status"], "at_least": plan["external"].get("at_least"), "left_out": len(left_out), "changes": len(ch),
             "warnings": len(plan["warnings"]), "locked_notes": sum(n["locked"] and n["code"] != "long_day" for n in plan["check"]["notes"]),    # a person's own choice that is late or outside the hours
             "seconds": (plan.get("solver") or {}).get("seconds")}
 
@@ -443,16 +512,60 @@ def _open_day(org_id: str, day: date) -> Optional[int]:
     return now
 
 
-def start(org_id: str, day: date, user: dict, keep: str = "given") -> dict:
-    """Asks for a plan. Asking twice gives the one that is already being made."""
+def _decided(org_id: str, day: date) -> dict:
+    """{locks, asks}: what a person decided in the last proposal of this day, when it was never put in the day. The next one keeps to it."""
+    got = tc.rows(supabase.table("tr_dispatch").select("id, input, applied_at, undone_at").eq("org_id", org_id).eq("plan_date", day.isoformat()).eq("kind", "day").eq("status", "done")
+                  .order("created_at", desc=True).limit(1))
+    if not got or (got[0]["applied_at"] and not got[0]["undone_at"]):
+        return {"locks": [], "asks": []}
+    first = _first_input({**got[0], "kind": "day"}).get("carried") or {}
+    return {"locks": [k for k in got[0]["input"]["locks"] if k.get("hand")], "asks": [*(first.get("asks") or []), *(a for a in _asked(got[0]["id"]) if a["kind"] in ("driver_absent", "bus_broken"))]}
+
+
+def _asked(pid: str) -> list:
+    """Everything that was asked of a proposal, one correction after another."""
+    return [a for s in tc.rows(supabase.table("tr_dispatch_steps").select("n, ask").eq("dispatch_id", pid).order("n")) for a in s["ask"]]
+
+
+def _carry(inp: dict, was: dict, kept: Optional[dict]) -> dict:
+    """The input with those decisions in it. One that no longer has its trip or its driver is dropped."""
+    if not kept or not (kept["locks"] or kept["asks"]):
+        return inp
+    drivers, buses, open_ = {d["id"]: d for d in inp["drivers"]}, {b["id"]: b for b in inp["buses"]}, {t["id"]: t for t in inp["trips"]}
+    for a in kept["asks"]:
+        if a["kind"] == "driver_absent" and a["driver"] in drivers:
+            d = drivers[a["driver"]]
+            if a.get("from_min") is None:
+                d["absent"] = True
+            elif [a["from_min"], a.get("to_min")] not in d["away"]:
+                d["away"].append([a["from_min"], a.get("to_min")])
+        elif a["kind"] == "bus_broken" and a["bus"] in buses and [a.get("from_min"), a.get("to_min")] not in buses[a["bus"]]["out"]:
+            buses[a["bus"]]["out"].append([a.get("from_min"), a.get("to_min")])
+    locks = {k["trip"]: k for k in inp["locks"]}
+    gone = {a["driver"]: a["from_min"] for a in kept["asks"] if a["kind"] == "driver_absent" and a.get("from_min") is not None}
+    for k in kept["locks"]:
+        i, did, d = k["trip"], k.get("driver"), drivers.get(k.get("driver"))
+        if i not in open_ or i not in was or (locks.get(i) or {}).get("hand") or did and not (d and d["windows"] and not d["absent"]):
+            continue
+        if did not in gone or was[i][2] + was[i][3] <= gone[did]:
+            t, s = open_[i], inp["settings"]                 # he chose the driver; the time was ours, and a new sheet may have made the trip shorter
+            early = did and k.get("start_min") is not None and t["direction"] == "in" and k["start_min"] < t["shift_min"] - s["arrive_before_min"] - EARLY - was[i][3]
+            locks[i] = {**k, "start_min": None} if early else k
+    return {**inp, "locks": list(locks.values())}
+
+
+def start(org_id: str, day: date, user: dict, keep: str = "given", sites: Optional[list] = None) -> dict:
+    """Asks for a plan. Asking twice gives the one that is already being made. sites: only for this plan; None = what the company chose."""
     ready()
     now, over = clock(org_id, day)
     now = None if over else now                              # a past day may be planned, to look at; it cannot be applied
     _sweep(org_id, day)
-    b = build(org_id, day, keep=keep, now=now, fresh=True)
+    b = build(org_id, day, keep=keep, now=now, fresh=True, sites=sites)
+    kept = _decided(org_id, day)
+    b["input"] = _carry(b["input"], b["was"], kept)
     if not set(b["was"]) - {k["trip"] for k in b["input"]["locks"]}:
         raise tc.bad("لا توجد رحلات تنتظر سائقًا في هذا اليوم.", "No trip of this day is waiting for a driver.", 409)
-    if not any(d["windows"] and not d["absent"] for d in b["input"]["drivers"]):
+    if not any(not d["only_given"] and not d["absent"] for d in b["input"]["drivers"]):
         raise tc.bad("اكتب ساعات عمل السائقين أولًا.", "Write the drivers' working hours first.", 409)
     try:
         de.DayInput.from_json(b["input"])
@@ -460,8 +573,8 @@ def start(org_id: str, day: date, user: dict, keep: str = "given") -> dict:
         log.warning("input of %s %s: %s", org_id, day, e)
         raise tc.bad("في بيانات اليوم شيء لا يستطيع المحرك قراءته.", f"The engine cannot read this day's data: {e}", 422)
     who = tc.actor(user)
-    row = {"id": str(uuid.uuid4()), "org_id": org_id, "plan_date": day.isoformat(), "keep": keep, "now_min": now, "input": b["input"], "was": b["was"],
-           "left_out": b["left_out"], "created_by": who["id"], "created_by_name": who["name"]}
+    row = {"id": str(uuid.uuid4()), "org_id": org_id, "plan_date": day.isoformat(), "keep": keep, "sites": b["sites"], "now_min": now, "input": {**b["input"], "carried": kept}, "was": b["was"],
+           "left_out": b["left_out"], "summary": b["seen"], "created_by": who["id"], "created_by_name": who["name"]}
     try:
         supabase.table("tr_dispatch").insert(row).execute()
     except Exception as exc:
@@ -472,7 +585,7 @@ def start(org_id: str, day: date, user: dict, keep: str = "given") -> dict:
             raise tc.bad("حاول مرة أخرى.", "Try again.", 409)
         return {**got[0], "already": True}
     _enqueue(row["id"])
-    return {"id": row["id"], "status": "queued", "keep": keep, "left_out": b["left_out"], "already": False}
+    return {"id": row["id"], "status": "queued", "keep": keep, "sites": b["sites"], "left_out": b["left_out"], "already": False}
 
 
 def of_day(org_id: str, day: date) -> list:
@@ -495,11 +608,27 @@ def one(org_id: str, pid: str) -> dict:
         r = _read(org_id, pid, f"{HEAD}, left_out, beat_at")
     if r["status"] != "done":
         return r
-    x = _read(org_id, pid, "input, was, plan")
-    out = {**r, "plan": x["plan"], "changes": moves(x["was"], x["input"], x["plan"])}
+    return _full(org_id, day, {**r, **_read(org_id, pid, "input, was, plan")})
+
+
+def _full(org_id: str, day: date, r: dict) -> dict:
+    x = {k: r[k] for k in ("input", "was")}
+    out = {**{k: v for k, v in r.items() if k not in x}, "changes": moves(x["was"], x["input"], r["plan"]), "outside": _outside(x["input"])}
+    if r["kind"] == "day":
+        out["steps"] = tc.rows(supabase.table("tr_dispatch_steps").select("n, ask, created_at, created_by_name").eq("dispatch_id", r["id"]).order("n"))
     if not r["applied_at"] or r["undone_at"]:
-        out["usable"] = _usable(org_id, day, {**r, **x}, out["changes"], fresh=False)
+        out["usable"] = _usable(org_id, day, r, out["changes"], fresh=False)
     return out
+
+
+def _outside(inp: dict) -> list:
+    """The trips a person gave to a vehicle from outside."""
+    return [k["trip"] for k in _locks(inp) if not k.get("driver") and not k.get("open")]
+
+
+def _locks(inp: dict) -> list:
+    """What stays, with what a change has added to it (its input keeps the day as it was asked about)."""
+    return inp.get("after") or inp["locks"]
 
 
 def cancel(org_id: str, pid: str) -> dict:
@@ -514,23 +643,25 @@ def cancel(org_id: str, pid: str) -> dict:
 def moves(was: dict, inp: dict, plan: dict) -> list:
     """[{id, set, was}]: what the plan changes in the day's trips, and nothing that stays the same."""
     own = {t["id"] for t in inp["trips"] if t.get("duration_min") is not None}            # a length that came from the day stays
-    new: dict = {}
-    for d in plan["duties"]:
-        for x in d["trips"]:
-            i = x["trip"]
-            if i not in was:
-                continue
-            did, vid, _s, dur = was[i]
-            keeps_bus = x.get("locked") and did == d["driver"] and vid
-            new[i] = [d["driver"], vid if keeps_bus or not d["bus"] else d["bus"], int(x["start_min"]), dur if i in own else int(max(5, min(480, x["end_min"] - x["start_min"])))]
-    for u in plan["uncovered"]:
-        if was.get(u["trip"], [None])[0]:                    # the person it had cannot do it, and nobody else can
-            new[u["trip"]] = [None, None, *was[u["trip"]][2:]]
+    lock, held = {k["trip"]: k for k in _locks(inp)}, set(plan.get("reserved") or [])
+    given = {x["trip"]: (d, x) for d in plan["duties"] for x in d["trips"]}
     out = []
-    for i, v in new.items():
-        s = {k: v[n] for n, k in enumerate(FIELDS) if v[n] != was[i][n]}
+    for i, w in was.items():
+        w = [*w, None, None][:len(FIELDS)]
+        did, vid, start, dur = w[:4]
+        k = lock.get(i) or {}
+        hand = bool(k.get("hand"))
+        if i in given:
+            d, x = given[i]
+            keeps_bus = x.get("locked") and did == d["driver"] and vid
+            new = [d["driver"], vid if keeps_bus or not d["bus"] else d["bus"], int(x["start_min"]), dur if i in own else int(max(5, min(480, x["end_min"] - x["start_min"]))), hand, False]
+        elif i in held:
+            continue
+        else:                                                # nobody has it: a person said so, or the driver it had cannot do it and nobody else can
+            new = [None, None, start, dur, hand, hand and not k.get("driver") and not k.get("open")]
+        s = {f: b for f, a, b in zip(FIELDS, w, new) if (bool(a) if f in ("locked", "outside") else a) != b}
         if s:
-            out.append({"id": i, "set": s, "was": dict(zip(FIELDS, was[i]))})
+            out.append({"id": i, "set": s, "was": dict(zip(FIELDS, w))})
     return out
 
 
@@ -540,8 +671,9 @@ def _usable(org_id: str, day: date, r: dict, ch: list, fresh: bool = True) -> di
     now, over = clock(org_id, day)
     if over:
         return no("over", "انتهى هذا اليوم. الخطة للاطلاع فقط.", "This day is over. The plan is only to look at.")
-    b = build(org_id, day, keep=r["keep"], now=r["now_min"], mode="plan" if r["kind"] == "day" else "change", fresh=fresh)
-    a, z = _facts(r["input"]), _facts(b["input"])
+    b = build(org_id, day, keep=r["keep"], now=r["now_min"], mode="plan" if r["kind"] == "day" else "change", fresh=fresh, sites=r["sites"] or [])
+    first = _first_input(r)
+    a, z = _facts(first), _facts(_carry(b["input"], b["was"], first.get("carried")))
     diff = {k: sorted(i for i in {*a[k], *z[k]} if a[k].get(i) != z[k].get(i)) for k in a}
     trips = sorted({*diff["trips"], *diff["locks"], *(i for i in r["was"] if i in b["was"] and list(b["was"][i]) != list(r["was"][i]))})
     if trips or any(diff.values()):
@@ -552,6 +684,12 @@ def _usable(org_id: str, day: date, r: dict, ch: list, fresh: bool = True) -> di
         if past:
             return no("too_late", "بدأ موعد بعض رحلات هذه الخطة. اطلب خطة جديدة.", "Some trips of this plan should have started by now. Ask for a new one.", trips=past)
     return {"ok": True}
+
+
+def _first_input(r: dict) -> dict:
+    """What the plan was made from, before a person corrected it."""
+    got = tc.rows(supabase.table("tr_dispatch_steps").select("input:before->input").eq("dispatch_id", r["id"]).order("n").limit(1)) if r["kind"] == "day" else []
+    return got[0]["input"] if got else r["input"]
 
 
 def _facts(inp: dict) -> dict:
@@ -586,40 +724,53 @@ def apply(org_id: str, pid: str, user: dict) -> dict:
     if not ch:
         raise tc.bad("هذه الخطة لا تغير شيئًا.", "This plan changes nothing.", 409)
     new = {c["id"]: {**c["was"], **c["set"]} for c in ch}
-    return _send(org_id, day, pid, tc.actor(user), [{**c, "was": {**c["was"], "status": "planned"}} for c in ch], source="auto", note="dispatch",
-                 wrote={i: [v["depart_min"], v["duration_min"]] for i, v in new.items()})
+    asks = r["ask"] or [*((_first_input(r).get("carried") or {}).get("asks") or []), *_asked(pid)]
+    off = _absences(tc.refs(org_id), day, asks)
+    got = _send(org_id, day, pid, tc.actor(user), [{**c, "was": {**c["was"], "status": "planned"}} for c in ch], source="auto", note="dispatch",
+                wrote={i: [v["depart_min"], v["duration_min"]] for i, v in new.items()}, absences=off)
+    if off:
+        tc.forget(org_id)
+    return got
+
+
+def _absences(refs: tc.Refs, day: date, asks: list) -> list:
+    """Whoever this plan was made without is off from now on, where the system keeps that. What is written already is not written twice."""
+    out: dict = {}
+    for a in asks:
+        kind, i = {"driver_absent": ("driver", a.get("driver")), "bus_broken": ("vehicle", a.get("bus"))}.get(a["kind"], (None, None))
+        if not kind or refs.absence(kind, i, day, a.get("from_min")) or a.get("from_min") is not None and refs.off_since(kind, i, day) == a["from_min"]:
+            continue
+        old = out.get((kind, i))
+        if old is None or old["from_min"] is not None and (a.get("from_min") is None or a["from_min"] < old["from_min"]):
+            out[(kind, i)] = {"kind": kind, "subject_id": i, "from_date": day.isoformat(), "to_date": day.isoformat(), "from_min": a.get("from_min"),
+                              "reason": a.get("reason") or ("excused" if kind == "driver" else "repair")}
+    return list(out.values())
 
 
 def undo(org_id: str, pid: str, user: dict) -> dict:
-    """The day goes back to what it was before this plan, unless somebody has changed one of its trips since."""
-    r = _read(org_id, pid, "id, plan_date, batch_id, applied_at, undone_at")
+    """The day goes back to what it was before this plan, unless somebody has changed one of its trips since.
+    What was corrected after a plan of the whole day goes with it, the last correction first."""
+    r = _read(org_id, pid, "id, kind, plan_date, batch_id, applied_at, undone_at")
     if not r["applied_at"] or r["undone_at"]:
         raise tc.bad("هذه الخطة غير مطبقة.", "This plan is not in the day.", 409)
     got = tc.all_rows(lambda: supabase.table("tr_changes").select("id, plan_id, before, after, reverted_by").eq("org_id", org_id).eq("batch_id", r["batch_id"]).order("id"))
     if any(c["reverted_by"] for c in got):
         raise tc.bad("تم التراجع عن هذه الخطة بالفعل.", "This plan was already undone.", 409)
+    if r["kind"] == "day":
+        for x in tc.rows(supabase.table("tr_dispatch").select("id").eq("org_id", org_id).eq("plan_date", r["plan_date"]).eq("kind", "change").gt("applied_at", r["applied_at"])
+                         .is_("undone_at", "null").order("applied_at", desc=True)):
+            undo(org_id, x["id"], user)
     back = [{"id": c["plan_id"], "set": c["before"], "was": c["after"]} for c in got]
-    return _send(org_id, date.fromisoformat(r["plan_date"]), pid, tc.actor(user), back, undo=True, source="undo", note=r["batch_id"])
+    res = _send(org_id, date.fromisoformat(r["plan_date"]), pid, tc.actor(user), back, undo=True, source="undo", note=r["batch_id"])
+    tc.forget(org_id)                                        # whoever was written as off with it is back
+    return res
 
 
-# ── the day is planned and something happens ────────────────────────────────
-def change(org_id: str, day: date, user: dict, asks: list) -> dict:
-    """What to do about it, kept as a plan of its own that can be applied. With no `asks`: cover for whoever is written as off."""
-    ready()
-    now = _open_day(org_id, day)
-    b = build(org_id, day, now=now, mode="change", fresh=True)
-    asks = [*asks, *(a for a in b["auto"] if not any(x.get("driver") == a.get("driver") and x.get("bus") == a.get("bus") and x["kind"] == a["kind"] for x in asks))]
-    if not asks:
-        raise tc.bad("لا يوجد سائق أو باص متوقف عليه رحلات في هذا اليوم.", "No driver or bus that is off has trips this day.", 409)
-    if not b["plan"]["duties"]:
-        raise tc.bad("لم توزع رحلات هذا اليوم بعد.", "This day has not been handed out yet.", 409)
-    inp = b["input"]
+# ── a person corrects a proposal before it is applied ───────────────────────
+def _replan(org_id: str, day: date, inp: dict, plan: dict, asks: list, now: Optional[int]) -> dict:
+    """The engine's answer to `asks`, or an error a person can read."""
     try:
-        touched = {a.get("driver") for a in asks} | {d["id"] for d in inp["drivers"] if d["bus"] in {a.get("bus") for a in asks if a.get("bus")}}
-        odd = {p["driver"] for p in de.check_plan(inp, _whole(b["plan"], inp))["problems"] if p["driver"]} - touched
-        have = {k["trip"] for k in inp["locks"]}             # a person chose what the engine would not: it is not the engine's to undo
-        locks = [*inp["locks"], *({"trip": x["trip"], "driver": d["driver"], "start_min": x["start_min"]} for d in b["plan"]["duties"] if d["driver"] in odd for x in d["trips"] if x["trip"] not in have)]
-        got = engine({"op": "replan", "day": {**inp, "locks": locks}, "plan": b["plan"], "change": asks, "now_min": now}, 90)
+        got = engine({"op": "replan", "day": inp, "plan": plan, "change": [{k: v for k, v in a.items() if k != "reason"} for a in asks], "now_min": now}, 90)
         if not got["ok"]:
             raise de.InputError(got["errors"])
     except de.InputError as e:
@@ -632,31 +783,189 @@ def change(org_id: str, day: date, user: dict, asks: list) -> dict:
     if res["status"] == "failed_check":
         log.warning("change on %s %s failed its check: %s", org_id, day, json.dumps(res["plan"]["check"]["problems"][:5], ensure_ascii=False)[:1500])
         raise tc.bad("لم يجد المحرك حلًا سليمًا. وزّع الرحلات المفتوحة بنفسك.", "The engine found no sound answer. Hand the open trips out yourself.", 422)
+    return res
+
+
+def _proposal(org_id: str, pid: str) -> tuple:
+    """A finished plan of a day that is not in the day yet, and may still go into it."""
+    r = _read(org_id, pid)
+    day = date.fromisoformat(r["plan_date"])
+    if r["status"] != "done" or r["kind"] != "day":
+        raise tc.bad("هذه الخطة غير جاهزة.", "This plan is not ready.", 409)
+    if r["applied_at"] and not r["undone_at"]:
+        raise tc.bad("هذه الخطة مطبقة بالفعل. عدّل خطة اليوم نفسها.", "This plan is already in the day. Change the day itself.", 409)
+    return r, day
+
+
+def _step(p: dict) -> None:
+    got = tc.rpc("tr_dispatch_step", {"p": p})
+    if not got.get("ok"):
+        raise tc.bad("غيّر شخص آخر هذه الخطة. حدّث الصفحة.", "Somebody else changed this plan. Refresh the page.", 409)
+
+
+_shown: dict = {}                # proposal or day -> (what was asked, …, the answer a person is looking at): their yes needs no second search
+
+
+def _keep_shown(key: tuple, x: tuple) -> None:
+    if len(_shown) > 20:
+        _shown.clear()
+    _shown[key] = x
+
+
+def revise(org_id: str, pid: str, user: dict, asks: list, look: bool = False) -> dict:
+    """The proposal with this correction in it. Only what is affected is worked out again, and the step can be taken back.
+    look: only to see it; the proposal stays as it is."""
+    ready()
+    r, day = _proposal(org_id, pid)
+    ok = _usable(org_id, day, r, moves(r["was"], r["input"], r["plan"]), fresh=False)
+    if not ok["ok"]:
+        raise tc.HTTPException(409, detail=ok)
+    steps = tc.rows(supabase.table("tr_dispatch_steps").select("n").eq("dispatch_id", pid).order("n", desc=True).limit(1))
+    n, now = (steps[0]["n"] if steps else 0) + 1, _open_day(org_id, day)
+    key = (n, *_same(asks, now))
+    hit = _shown.pop((org_id, pid), None)
+    res = hit[1] if hit and hit[0] == key else _replan(org_id, day, r["input"], r["plan"], asks, now)
+    plan, inp = {**res["plan"], "solver": r["plan"].get("solver") or {}}, res["day"]
+    r.update(input=inp, plan=plan, summary=_summary(plan, moves(r["was"], inp, plan), r["left_out"], r["summary"]))
+    if look:
+        _keep_shown((org_id, pid), (key, res))
+        return {"look": True, "moves": res["moves"], "difference": res["summary"], "notes": res["warnings"], "problems": plan["check"]["problems"], "summary": r["summary"]}
+    who = tc.actor(user)
+    _step({"org": org_id, "id": pid, "n": n, "ask": asks, "input": inp, "plan": plan, "summary": r["summary"], "actor": who["id"], "actor_name": who["name"]})
+    return {**_full(org_id, day, r), "moves": res["moves"], "difference": res["summary"], "notes": res["warnings"]}
+
+
+def back(org_id: str, pid: str) -> dict:
+    """The last correction is taken back: the proposal is exactly what it was before it."""
+    _r, _day = _proposal(org_id, pid)
+    if not _asked(pid):                                      # pressed once more than there are corrections
+        raise tc.bad("لا يوجد تعديل للتراجع عنه.", "There is no change to undo.", 409)
+    _step({"org": org_id, "id": pid, "back": True})
+    return one(org_id, pid)
+
+
+# ── the day is planned and something happens ────────────────────────────────
+def _applied(org_id: str, day: date) -> Optional[dict]:
+    """The last plan of the whole day that is in it now."""
+    got = tc.rows(supabase.table("tr_dispatch").select("id, sites, applied_at, applied_by_name, summary, external:plan->external").eq("org_id", org_id).eq("plan_date", day.isoformat()).eq("kind", "day")
+                  .not_.is_("applied_at", "null").is_("undone_at", "null").order("applied_at", desc=True).limit(1))
+    return got[0] if got else None
+
+
+def _day_sites(got: Optional[dict]) -> Optional[list]:
+    """The sites this day is about: those of the plan that is in it, or the company's choice."""
+    return None if got is None else got["sites"] or []
+
+
+def _hired(org_id: str, day: date, got: Optional[dict]) -> dict:
+    """The outside vehicles the day was last seen to need: the count after a change goes on from them."""
+    hit = _live.get((org_id, day))
+    return (hit[1]["plan"]["external"] if hit else (got or {}).get("external")) or {}
+
+
+def _same(asks: list, now: Optional[int]) -> tuple:
+    return json.dumps([{k: v for k, v in a.items() if k != "reason"} for a in asks], sort_keys=True), None if now is None else now // 5
+
+
+def change(org_id: str, day: date, user: dict, asks: list, look: bool = False) -> dict:
+    """What to do about it, kept as a plan of its own that can be applied. With no `asks`: cover for whoever is written as off.
+    look: only to see it. A yes to the same question then keeps what was seen (applying it checks the day again)."""
+    ready()
+    now, key = _open_day(org_id, day), (org_id, day.isoformat())
+    hit, asked = _shown.pop(key, None), _same(asks, now)
+    if not look and hit and hit[0] == asked and time.monotonic() - hit[1] < 600:
+        row, out = hit[2], hit[3]
+        supabase.table("tr_dispatch").insert({**row, "input": {**row["input"], "asked": asks}, "ask": [{**a, **({"reason": b["reason"]} if b.get("reason") else {})} for a, b in zip(row["ask"], [*asks, *([{}] * len(row["ask"]))])]}).execute()
+        return out
+    got = _applied(org_id, day)
+    b = build(org_id, day, now=now, mode="change", fresh=True, sites=_day_sites(got))
+    b["plan"]["external"] = _hired(org_id, day, got)
+    asks = [*asks, *(a for a in b["auto"] if not any(x.get("driver") == a.get("driver") and x.get("bus") == a.get("bus") and x["kind"] == a["kind"] for x in asks))]
+    if not asks:
+        raise tc.bad("لا يوجد سائق أو باص متوقف عليه رحلات في هذا اليوم.", "No driver or bus that is off has trips this day.", 409)
+    if not b["plan"]["duties"] and not all(a["kind"].startswith("trip_") for a in asks):
+        raise tc.bad("لم توزع رحلات هذا اليوم بعد.", "This day has not been handed out yet.", 409)
+    inp = b["input"]
+    try:
+        touched = {a.get("driver") for a in asks} | {d["id"] for d in inp["drivers"] if d["bus"] in {a.get("bus") for a in asks if a.get("bus")}}
+        odd = {p["driver"] for p in de.check_plan(inp, _whole(b["plan"], inp))["problems"] if p["driver"]} - touched
+    except de.InputError as e:
+        log.warning("change on %s %s: %s", org_id, day, e)
+        raise tc.bad("لا يمكن تنفيذ هذا الطلب على خطة اليوم.", f"This cannot be done on the day's plan: {e}", 422)
+    have = {k["trip"] for k in inp["locks"]}                 # a person chose what the engine would not: it is not the engine's to undo
+    locks = [*inp["locks"], *({"trip": x["trip"], "driver": d["driver"], "start_min": x["start_min"]} for d in b["plan"]["duties"] if d["driver"] in odd for x in d["trips"] if x["trip"] not in have)]
+    res = _replan(org_id, day, {**inp, "locks": locks}, b["plan"], asks, now)
     plan = {**res["plan"], "moves": res["moves"], "touched": res["drivers"], "difference": res["summary"], "notes": res["warnings"]}
-    ch, who, t = moves(b["was"], inp, plan), tc.actor(user), tc.now_utc().isoformat()
-    row = {"id": str(uuid.uuid4()), "org_id": org_id, "plan_date": day.isoformat(), "kind": "change", "status": "done", "now_min": now, "ask": asks, "input": inp, "was": b["was"],
-           "left_out": b["left_out"], "plan": plan, "summary": {**_summary(plan, ch, b["left_out"]), "difference": res["summary"]}, "created_by": who["id"], "created_by_name": who["name"],
+    ch, who, t = moves(b["was"], res["day"], plan), tc.actor(user), tc.now_utc().isoformat()
+    row = {"id": str(uuid.uuid4()), "org_id": org_id, "plan_date": day.isoformat(), "kind": "change", "status": "done", "sites": b["sites"], "now_min": now, "ask": asks,
+           "input": {**inp, "after": res["day"]["locks"]}, "was": b["was"], "left_out": b["left_out"], "plan": plan,
+           "summary": {**_summary(plan, ch, b["left_out"], b["seen"]), "difference": res["summary"]}, "created_by": who["id"], "created_by_name": who["name"],
            "started_at": t, "finished_at": t}
+    out = {**{k: row[k] for k in ("id", "status", "kind", "ask", "now_min", "left_out", "summary")}, "moves": res["moves"], "drivers": res["drivers"], "difference": res["summary"], "notes": res["warnings"], "changes": ch,
+           "problems": [p for p in plan["check"]["problems"] if set(p["trips"]) & {c["id"] for c in ch}]}
+    if look:
+        _keep_shown(key, (asked, time.monotonic(), row, out))
+        return {**out, "id": None, "look": True}
     supabase.table("tr_dispatch").insert(row).execute()
-    return {**{k: row[k] for k in ("id", "status", "kind", "ask", "now_min", "left_out", "summary")}, "moves": res["moves"], "drivers": res["drivers"], "warnings": res["warnings"], "changes": ch}
+    return out
+
+
+_live: dict = {}
+
+
+def live(org_id: str, day: date) -> dict:
+    """The day as it stands now, read like a plan: what each driver has, what is open and why, what breaks a rule."""
+    ready()
+    now, over = clock(org_id, day)
+    got, refs, d = _applied(org_id, day), tc.refs(org_id), tp.get_day(org_id, day)
+    key = (d.revision, refs.version, (got or {}).get("id"), None if now is None else now // 5, json.dumps(tc.settings(org_id), sort_keys=True))
+    hit = _live.get((org_id, day))
+    if not hit or hit[0] != key:
+        b = build(org_id, day, now=None if over else now, mode="as_is", sites=_day_sites(got))
+        b["plan"]["external"] = _hired(org_id, day, got)
+        try:
+            res = engine({"op": "look", "day": b["input"], "plan": b["plan"]}, 60)
+            if not res["ok"]:
+                raise de.InputError(res["errors"])
+        except (de.InputError, TimeoutError, RuntimeError) as e:
+            log.warning("look at %s %s: %s", org_id, day, str(e)[:500])
+            raise tc.bad("تعذرت قراءة هذا اليوم الآن. حاول مرة أخرى.", "This day cannot be read right now. Try again.", 503)
+        plan = res["result"]
+        if len(_live) > 30:
+            _live.clear()
+        hit = _live[(org_id, day)] = (key, {"id": None, "plan_date": day.isoformat(), "kind": "live", "status": "done", "sites": b["sites"], "plan": plan, "left_out": b["left_out"], "changes": [],
+                                            "outside": _outside(b["input"]), "summary": _summary(plan, [], b["left_out"], b["seen"]), "revision": d.revision})
+    return {**hit[1], "applied": got and {k: got[k] for k in ("id", "applied_at", "applied_by_name")}, "over": over, "minute": None if over else now}
 
 
 def _whole(plan: dict, inp: dict) -> dict:
     """The day as it stands, in the shape the checker reads."""
     dur, bus = {t["id"]: t["duration_min"] for t in inp["trips"]}, {d["id"]: d["bus"] for d in inp["drivers"]}
     given = {x["trip"] for d in plan["duties"] for x in d["trips"]}
-    out = {k["trip"] for k in inp["locks"] if k.get("driver") is None}
+    out = {k["trip"] for k in inp["locks"] if k.get("driver") is None and not k.get("open")}
     held = {z["id"] for z in inp["zones"] if z.get("reserved")}
     kept = [t["id"] for t in inp["trips"] if held & set(t["zones"])]
     return {"duties": [{**d, "bus": bus[d["driver"]], "trips": [{**x, "end_min": x["start_min"] + math.ceil(dur[x["trip"]])} for x in d["trips"]]} for d in plan["duties"]],
             "uncovered": [{"trip": t["id"]} for t in inp["trips"] if t["id"] not in given and t["id"] not in out and t["id"] not in kept], "outside": sorted(out - set(kept)), "reserved": kept}
 
 
-def candidates(org_id: str, day: date, trip_id: str, limit: int = 3) -> dict:
-    now = _open_day(org_id, day)
-    b = build(org_id, day, now=now, mode="as_is")
+def _who(b: dict, trip_id: str, limit: int, now: Optional[int]) -> dict:
     left = next((x for x in b["left_out"] if x["trip"] == trip_id), None)
     if left:
         raise tc.HTTPException(422, detail=left)
     tc.need(any(t["id"] == trip_id for t in b["input"]["trips"]), 404, "This trip is no longer in the plan.")
-    return de.candidates(b["input"], b["plan"], trip_id, limit, now)
+    return de.candidates(_plain(b["input"]), b["plan"], trip_id, limit, now)
+
+
+def candidates(org_id: str, day: date, trip_id: str, limit: int = 3) -> dict:
+    """Who can take this trip in the day as it stands."""
+    now = _open_day(org_id, day)
+    return _who(build(org_id, day, now=now, mode="as_is", sites=_day_sites(_applied(org_id, day))), trip_id, limit, now)
+
+
+def candidates_in(org_id: str, pid: str, trip_id: str, limit: int = 3) -> dict:
+    """Who can take this trip in a proposal."""
+    r = _read(org_id, pid, "plan_date, status, left_out, input, plan")
+    if r["status"] != "done":
+        raise tc.bad("هذه الخطة غير جاهزة.", "This plan is not ready.", 409)
+    return _who(r, trip_id, limit, _open_day(org_id, date.fromisoformat(r["plan_date"])))

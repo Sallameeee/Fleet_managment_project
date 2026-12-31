@@ -1,6 +1,11 @@
 """Load a company's work sites, zones, buses and drivers from a JSON file kept outside the repository.
 
   fleet-management/venv/Scripts/python.exe qa/transport_sheet_setup.py <org-slug> <reference.json> [--dry-run]
+  fleet-management/venv/Scripts/python.exe qa/transport_sheet_setup.py <org-slug> <places.json> --places [--dry-run]
+
+--places only puts a rough point on the map where each bus sleeps: the file maps the name of an area to
+its middle ({"overnight_areas_approx": {area: [lat, lng] | null}}, or the mapping itself), and a driver whose
+overnight place has that name gets it, marked as approximate. A point that a person placed is never touched.
 
 Safe to run again: what is there is matched by name and only its differences are
 written. A phone, a number of seats or working hours missing from the file stay empty;
@@ -64,6 +69,30 @@ def pair(v) -> tuple:
     return int(min(v)), int(max(v))
 
 
+def places(data: dict, oid: str, tc, people, dry: bool) -> None:
+    """The middle of an area for every driver whose bus sleeps there."""
+    areas = {tc.norm(k): v for k, v in pick(data, "overnight_areas_approx", "areas", default=data).items() if isinstance(v, (list, tuple)) and len(v) == 2}
+    n = {"placed": 0, "already there": 0, "placed by a person, left alone": 0, "no area in the file": 0, "no overnight place written": 0}
+    for did, d in sorted(tc.refs(oid, True).drivers.items()):
+        if d["status"] == "removed":
+            continue
+        at = areas.get(tc.norm(d.get("home_name")))
+        have = d.get("home_lat") is not None and d.get("home_lng") is not None
+        if have and not d.get("home_approx"):
+            n["placed by a person, left alone"] += 1
+        elif not at:
+            n["no area in the file" if d.get("home_name") else "no overnight place written"] += 1
+        elif have and abs(d["home_lat"] - at[0]) < 1e-6 and abs(d["home_lng"] - at[1]) < 1e-6:
+            n["already there"] += 1
+        else:
+            n["placed"] += 1
+            if not dry:
+                people.edit_driver(tc.refs(oid), did, {"home_lat": float(at[0]), "home_lng": float(at[1]), "home_approx": True})
+    print("dry run, nothing written" if dry else "done")
+    for k, v in n.items():
+        print(f"  {k}: {v}")
+
+
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     dry = "--dry-run" in sys.argv
@@ -88,6 +117,8 @@ def main() -> None:
     if not org or org[0]["module"] != "transport":
         stop("no transport company has this slug")
     oid, who = org[0]["id"], {"id": None, "name": "setup"}
+    if "--places" in sys.argv:
+        return places(data, oid, tc, people, dry)
     now = lambda: tc.refs(oid, True)
     same = lambda a, b: tc.norm(a) == tc.norm(b)
     count = {k: [0, 0, 0] for k in ("sites", "zones", "buses", "drivers")}        # created, changed, already right

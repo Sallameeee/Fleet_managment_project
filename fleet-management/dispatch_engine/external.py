@@ -17,7 +17,9 @@ BUS, CAR = 100000, 70000               # one vehicle less is worth more than any
 ALL_DAY = Window((-10 ** 5, -10 ** 5), (10 ** 5, 10 ** 5), end_exact=True)
 
 
-def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int = 250) -> dict:
+def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int = 250, known: tuple = ()) -> dict:
+    """known: the vehicles of the plan before a change, as lists of trips. The count goes on from them, so that it is quick
+    and moves only by what the change really costs."""
     trips = [t for t in day.trips if t.id in set(ids)]
     if not trips:
         return {"buses": 0, "cars": 0, "at_least": 0, "vehicles": [], "cut": False}
@@ -27,6 +29,9 @@ def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int
     slot = b.slots[0]
     fits = lambda c: b.run(slot, c) is not None                      # noqa: E731
     chains = _greedy(b, fits)
+    if known:
+        warm = _greedy(b, fits, [q for c in known for q in _split([b.at[t] for t in c if t in b.at], fits)])
+        chains = min(warm, chains, key=lambda c: _count(b, c))
     t0 = time.monotonic()
     try:
         better = _route(b, chains, seconds, steps)
@@ -51,9 +56,10 @@ def _count(b: Board, chains: list) -> tuple:
     return sum(BUS if not all(b.small[i] for i in c) else CAR for c in chains), sum(b.K[x][y] for c in chains for x, y in zip(c, c[1:]))
 
 
-def _greedy(b: Board, fits) -> list:
-    chains: list = []
-    for i in b.order(list(range(b.n))):
+def _greedy(b: Board, fits, chains: list = ()) -> list:
+    chains = [list(c) for c in chains]
+    have = {i for c in chains for i in c}
+    for i in b.order([i for i in range(b.n) if i not in have]):
         best = None
         for n, c in enumerate(chains):
             if b.can_follow[c[-1]] >> i & 1 and fits(c + [i]):
