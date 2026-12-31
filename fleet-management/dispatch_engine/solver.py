@@ -1,10 +1,12 @@
-"""Fills the day, in three stages, each starting from the best plan so far:
+"""Fills the day, in two stages:
 
   first_plan  every trip in order of time to the driver it costs least, yesterday's driver first
-  routing     OR-Tools routing with time windows and guided local search
   rebuild     takes pieces out of a few duties and puts everything back in another
               order, on the exact cost of each duty (length of the day, waiting, the
-              hand-over of a shared bus), which OR-Tools can only approximate quickly
+              hand-over of a shared bus)
+
+(OR-Tools routing once ran between the two. On real days it took 40% of the time and never found
+a better plan than the one it was given, so the time now goes to the second stage.)
 
 Each stage does a fixed amount of work, so the same input gives the same plan. The
 time limit is only a safety net: when it is what ended the search, the result says
@@ -19,12 +21,9 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from .board import Board, Plan, up
+from .board import Board, Plan
 
-SCALE = 10                             # OR-Tools counts in whole numbers
-BIG = 10 ** 6
-ROUTING_STEPS = 150                    # how much work each stage does at effort 1, up to about 300 trips and 30 duties
-REBUILDS = 20000                       # a larger day gets fewer steps, each of which takes longer
+REBUILDS = 20000                       # how much work it does at effort 1, up to about 300 trips and 30 duties; a larger day gets fewer steps, each of which takes longer
 
 
 def work(b: Board, steps: int) -> int:
@@ -101,142 +100,13 @@ def solve(b: Board) -> Solved:
     pts = sum(b.points[i] for i in range(b.n) if p.where[i] is not None)
     p.share = fair_share(b, pts * 1.12)                    # the search usually finds this much more
     stages = {"first": len(p.where) - len(p.open())}
-    try:
-        q, cut = routing(b, p, max(1.0, left() * 0.4))
-    except Exception as e:                                 # a plan is always given back: this stage only improves it
-        q, cut = None, False
-        stages["routing_error"] = f"{type(e).__name__}: {e}"[:200]
-    if q is not None and q.total() < p.total() - 1e-6:
-        p = q
-    stages["routing"] = len(p.where) - len(p.open())
-    p, late = rebuild(p, work(b, REBUILDS), lambda: left() <= 0)
+    p, cut = rebuild(p, work(b, REBUILDS), lambda: left() <= 0)
     for i in b.order(p.open()):                            # nothing that is worth taking stays behind
         got = min(((*g, s.i) for s in b.slots for g in [p.best_place(s.i, i)] if g), key=lambda g: (g[0], g[2]), default=None)
         if got and got[0] - b.strange[got[2]][i] < b.worth[i]:      # never left open only because nobody there knows it
             p.put(got[2], got[1])
     stages["rebuild"] = len(p.where) - len(p.open())
-    cut = cut or late
     return Solved(p, time.monotonic() - t0, not cut, "time limit" if cut else "work done", stages)
-
-
-# ── OR-Tools ────────────────────────────────────────────────────────────────
-def routing(b: Board, start: Plan, seconds: float) -> tuple:
-    """(plan or None, was it cut by the clock)."""
-    from ortools.constraint_solver import pywrapcp, routing_enums_pb2
-    st, w, n, S = b.st, b.st.weights, b.n, len(b.slots)
-    starts, ends = [n + s for s in range(S)], [n + S + s for s in range(S)]
-    N = n + 2 * S
-    base = -min([0, *b.e, *(int(s.ready) for s in b.slots if s.running)]) + 60
-    horizon = max(*(b.l[i] + b.busy[i] for i in range(n)), *(up(s.ready) for s in b.slots if s.ready > -1e6), 0) + base + 60
-    mgr = pywrapcp.RoutingIndexManager(N, S, starts, ends)
-    R = pywrapcp.RoutingModel(mgr)
-
-    cost = [[0] * N for _ in range(N)]
-    move = [[0] * N for _ in range(N)]
-    for i in range(n):
-        row, go, K, T = cost[i], move[i], b.K[i], b.T[i]
-        for j in range(n):
-            go[j] = T[j]
-            if b.can_follow[i] >> j & 1:                   # waiting that no choice of start times can avoid
-                row[j] = round(SCALE * (w.empty_km * K[j] + w.waiting_min * max(0, b.e[j] - b.l[i] - T[j])))
-            else:
-                row[j] = BIG
-        for s in b.slots:
-            row[ends[s.i]] = round(SCALE * w.home_km * b.ek[s.i][i])
-            go[ends[s.i]] = b.busy[i]
-    for s in b.slots:
-        km = w.empty_km if s.running else w.home_km
-        for i in range(n):
-            cost[starts[s.i]][i] = round(SCALE * km * b.sk[s.i][i])
-            if s.running:
-                move[starts[s.i]][i] = b.sd[s.i][i] - up(s.ready)
-    R.SetArcCostEvaluatorOfAllVehicles(R.RegisterTransitMatrix(cost))
-    R.AddDimension(R.RegisterTransitMatrix(move), horizon, horizon, False, "time")
-    time_ = R.GetDimensionOrDie("time")
-    solver = R.solver()
-    locked = locked_chains(b)
-    slot_of = {i: k for k, ids in locked.items() for i in ids}
-    for i in range(n):
-        idx = mgr.NodeToIndex(i)
-        time_.CumulVar(idx).SetRange(b.e[i] + base, b.l[i] + base)
-        ok = [s.i for s in b.slots if b.may[s.i][i]]
-        if i in slot_of:
-            R.VehicleVar(idx).SetValues([slot_of[i]])
-        else:
-            R.AddDisjunction([idx], round(SCALE * b.worth[i]))
-            if len(ok) < S:
-                R.VehicleVar(idx).SetValues([-1, *ok])
-    for s in b.slots:
-        a, z = R.Start(s.i), R.End(s.i)
-        if s.running:
-            time_.CumulVar(a).SetValue(up(s.ready) + base)
-            time_.SlackVar(a).SetRange(0, horizon)
-        elif s.ready > -1e6:
-            time_.CumulVar(a).SetMin(max(0, up(s.ready) + base))
-        if st.hard_length_min is not None:
-            time_.SetSpanUpperBoundForVehicle(max(0, int(st.hard_length_min - s.worked)), s.i)
-        R.AddVariableMinimizedByFinalizer(time_.CumulVar(z))
-        for o, gap, same in s.before:                      # rest, or the bus of another driver
-            solver.Add(time_.CumulVar(a) + 10 * BIG * (2 - R.ActiveVehicleVar(o) - R.ActiveVehicleVar(s.i))
-                       >= time_.CumulVar(R.End(o)) + up(gap))
-    if any(x for row in b.extra for x in row):
-        vec = [R.RegisterUnaryTransitVector([round(SCALE * x) for x in b.extra[s.i]] + [0] * (2 * S)) for s in b.slots]
-        R.AddDimensionWithVehicleTransits(vec, 0, BIG, True, "extra")
-        extra = R.GetDimensionOrDie("extra")
-        for s in b.slots:
-            extra.SetCumulVarSoftUpperBound(R.End(s.i), 0, 1)
-    if w.unfair_trip:
-        R.AddDimension(R.RegisterUnaryTransitVector(b.points + [0] * (2 * S)), 0, 2 * n + 1, True, "load")
-        load = R.GetDimensionOrDie("load")
-        for d, ss in b.slots_of.items():
-            for s, top in zip(ss, _split(b, ss, start.share.get(d, n))):
-                load.SetCumulVarSoftUpperBound(R.End(s.i), top, round(SCALE * w.unfair_trip * 2))
-
-    q = pywrapcp.DefaultRoutingSearchParameters()
-    q.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    q.time_limit.FromMilliseconds(int(seconds * 1000))
-    q.solution_limit = work(b, ROUTING_STEPS)
-    q.lns_time_limit.FromSeconds(30)                       # never cut one step by the clock: it would change the plan
-    R.CloseModelWithParameters(q)
-    first = R.ReadAssignmentFromRoutes([[mgr.NodeToIndex(i) for i in c] for c in start.chain], True)
-    t0 = time.monotonic()
-    sol = R.SolveFromAssignmentWithParameters(first, q) if first else R.SolveWithParameters(q)
-    timed = time.monotonic() - t0 >= seconds * 0.98
-    if sol is None:
-        return None, timed
-    chains = []
-    for s in range(S):
-        c, x = [], sol.Value(R.NextVar(R.Start(s)))
-        while not R.IsEnd(x):
-            c.append(mgr.IndexToNode(x))
-            x = sol.Value(R.NextVar(x))
-        chains.append(c)
-    return exact(b, chains, start.share), timed
-
-
-def _split(b: Board, ss: list, share: float) -> list:
-    """A night driver's fair share over his two duties, by how many trips each could hold."""
-    if len(ss) == 1:
-        return [int(share)]
-    room = [sum(b.may[s.i]) or 1 for s in ss]
-    return [max(1, round(share * x / sum(room))) for x in room]
-
-
-def exact(b: Board, chains: list, share: dict) -> Plan:
-    """The same chains with exact times. A trip that does not fit exactly is taken out again."""
-    p = Plan(b, share=share)
-    for s in sorted(b.slots, key=lambda s: (s.window.from_shift[0], s.i)):
-        c = list(chains[s.i])
-        while c and not p.put(s.i, c):
-            best = None
-            for x in range(len(c)):
-                if c[x] in b.lock:
-                    continue
-                got = p.attempt(s.i, c[:x] + c[x + 1:])
-                if got and (best is None or got[0] < best[0]):
-                    best = (got[0], x)
-            c.pop(best[1] if best else len(c) - 1)
-    return p
 
 
 # ── take out and put back ───────────────────────────────────────────────────
@@ -252,11 +122,15 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
     linked = [{k, *(o for o, _g, _s in b.slots[k].before), *(o for o, _g, _s in b.slots[k].after)} for k in range(S)]
     name = [s.driver.id for s in b.slots]
     fits: list = [{} for _ in range(S)]                    # slot -> trip -> what adding it costs, until the slot changes
+    beside = [x | y for x, y in zip(b.can_follow, b.can_precede)]      # the trips that can be in one duty with it at all
+    mask = [sum(1 << i for i in c) for c in p.chain]
 
     def put(k: int, chain: list) -> bool:
         for o in linked[k]:
             fits[o].clear()
-        return p.put(k, chain)
+        ok = p.put(k, chain)
+        mask[k] = sum(1 << i for i in p.chain[k])
+        return ok
 
     def fit(k: int, i: int) -> Optional[tuple]:
         c, best = p.chain[k], None
@@ -305,7 +179,7 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
             for k in who[i]:
                 got = fits[k].get(i, 0)
                 if got == 0:
-                    got = fits[k][i] = fit(k, i)
+                    got = fits[k][i] = None if mask[k] & ~beside[i] else fit(k, i)
                 if got is None or rnd.random() < 0.01:     # now and then look past the obvious choice
                     continue
                 cost = got[0] + p.unfair(name[k], pts[i]) - p.unfair(name[k])

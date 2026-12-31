@@ -49,6 +49,11 @@ TEXT = {
     "bus_handover": ("الوقت لا يكفي لتسليم الباص", "too little time to hand the bus over"),
     "lock_moved": ("تغيرت رحلة ثبتها شخص", "a trip that a person locked was changed"),
     "wrong_times": ("الأوقات المكتوبة لا تطابق مدة الرحلة", "the times written do not match the length of the trip"),
+    "outside_two": ("سيارة خارجية في مكانين في وقت واحد", "a vehicle from outside is in two places at once"),
+    "outside_reach": ("سيارة خارجية لا تلحق بداية الرحلة", "a vehicle from outside cannot reach the start in time"),
+    "outside_long": ("يوم سيارة خارجية أطول من الحد الأقصى", "the day of a vehicle from outside is longer than the limit"),
+    "outside_size": ("عدد الركاب لا يناسب السيارة الخارجية", "the riders do not fit the vehicle from outside"),
+    "outside_missing": ("رحلة بلا سائق ولا تظهر في أي سيارة خارجية", "a trip has no driver and is in no vehicle from outside"),
     "wrong_count": ("العدد المكتوب في الملخص غير صحيح", "a number in the summary is wrong"),
     "long_day": ("يوم العمل أطول من المدة المفضلة", "the duty is longer than preferred"),
     "handover_far": ("مكان تسليم الباص بعيد عن بداية السائق التالي", "the bus is handed over far from where the next driver starts"),
@@ -224,6 +229,39 @@ def check(day: dict, plan: dict) -> dict:
         for k, v in real.items():
             if k in n and n[k] != v:
                 say("wrong_count", what=k, written=n[k], real=v)
+
+    # the vehicles from outside: one person drives each of them, so its day is worked out like a driver's
+    if "vehicles" in (plan.get("external") or {}):
+        inside: set = set()
+        for n, v in enumerate(plan["external"]["vehicles"], 1):
+            rows = sorted((x["start_min"], x["trip"]) for x in v["trips"])
+            for start, tid in rows:
+                if tid not in trips:
+                    say("unknown_trip", ids=[tid], vehicle=n)
+                    continue
+                if tid in seen or tid in inside:
+                    say("trip_twice", ids=[tid], vehicle=n)
+                if tid in reserved:
+                    say("reserved_given", ids=[tid], vehicle=n)
+                inside.add(tid)
+                if trips[tid]["riders"] > (s["car_max_riders"] if v.get("kind") == "car" else s["vehicle_max_riders"]):
+                    say("outside_size", ids=[tid], vehicle=n, riders=trips[tid]["riders"])
+                if not f[tid]["lo"] - 1 < start < f[tid]["hi"] + TOL:
+                    say("start_window", ids=[tid], vehicle=n, start=start, earliest=f[tid]["lo"], latest=f[tid]["hi"])
+            rows = [x for x in rows if x[1] in trips]
+            for (s1, i1), (s2, i2) in zip(rows, rows[1:]):
+                over = s1 + f[i1]["length"]
+                need = roads.go(f[i1]["to"], f[i2]["from"], over) + s["turnaround_min"] + s["margin_min"]
+                if s2 < over - TOL:
+                    say("outside_two", ids=[i1, i2], vehicle=n, ends=over, next_start=s2)
+                elif s2 < over + need - TOL:
+                    say("outside_reach", ids=[i1, i2], vehicle=n, has=s2 - over, needs=need)
+            length = max((st + f[i]["length"] for st, i in rows), default=0) - min((st for st, _i in rows), default=0)
+            if s["hard_length_min"] is not None and length > s["hard_length_min"] + 1:
+                say("outside_long", ids=[i for _s, i in rows], vehicle=n, hours=length / 60, limit=s["hard_length_min"] / 60)
+        for tid in sorted(({u["trip"] for u in plan.get("uncovered") or []} | outside) - inside - reserved - other):
+            if tid in trips:
+                say("outside_missing", ids=[tid])
 
     # nobody has two groups of one hour: the same site, the same way, the same shift hour
     group: dict = {}

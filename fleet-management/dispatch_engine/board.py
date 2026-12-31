@@ -271,7 +271,7 @@ class Board:
         """What leaving each trip open costs. The number of outside vehicles is decided by the hour with the most open trips,
         so a trip there is worth a little more than one in a quiet hour."""
         w = self.st.weights
-        self.worth = [w.uncovered_trip] * self.n
+        self.worth = [w.uncovered_trip * t.worth * (w.far_trip if p > 1 else 1.0) for t, p in zip(self.trips, self.points)]
         if not w.busiest_hour or not self.n:
             return
         at = [((self.e[i] + self.l[i]) / 2, (self.e[i] + self.l[i]) / 2 + self.dur[i]) for i in range(self.n)]
@@ -282,7 +282,7 @@ class Board:
         load = [crowd((a + b) / 2) for a, b in at]
         top = max(load)
         if top > 0:
-            self.worth = [w.uncovered_trip + w.busiest_hour * max(0.0, 2 * x / top - 1) for x in load]
+            self.worth = [x + w.busiest_hour * t.worth * max(0.0, 2 * m / top - 1) for x, t, m in zip(self.worth, self.trips, load)]
 
     def _yesterday(self) -> None:
         w = self.st.weights

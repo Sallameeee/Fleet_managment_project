@@ -110,6 +110,7 @@ class Trip:
     latest_start: Optional[float] = None
     name: str = ""
     other: bool = False               # work that is not part of this plan: it keeps its driver busy and is counted nowhere
+    worth: float = 1.0                # how much it matters that one of our drivers has it, beside an ordinary trip
 
 
 @dataclass(frozen=True)
@@ -164,10 +165,11 @@ class DriveTime:
 class Weights:
     """What a plan is judged by, in points. Bigger = matters more."""
     uncovered_trip: float = 1000.0
+    far_trip: float = 2.0             # an open trip to a far zone weighs this many times an ordinary one: it is that much more work
     busiest_hour: float = 250.0       # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
     empty_km: float = 4.0
     waiting_min: float = 1.0
-    over_soft_min: float = 14.0       # each minute above the soft length: 70 minutes weigh as much as one trip
+    over_soft_min: float = 10.0       # each minute above the soft length: 100 minutes weigh as much as one trip
     home_km: float = 10.0             # from the overnight place to the first trip, and from the last trip back
     changed_from_yesterday: float = 150.0
     outside_preferred_hours: float = 80.0   # "8 or 9": a trip of the 8 o'clock shift
@@ -425,7 +427,8 @@ def _read_day(obj: Any) -> DayInput:
             r.bad(f"{w}.riders", f"is {riders}, one vehicle takes at most {st.vehicle_max_riders}: split the trip first")
         trips.append(Trip(r.text(d, "id", w, True), r.text(d, "site", w, True), direction, tuple(zs),
                           r.num(d, "shift_min", w, need=True, low=-1440, high=4320) or 0, riders or 1,
-                          r.num(d, "duration_min", w, low=1, high=600), a, b, r.text(d, "name", w), r.flag(d, "other", w)))
+                          r.num(d, "duration_min", w, low=1, high=600), a, b, r.text(d, "name", w), r.flag(d, "other", w),
+                          1.0 if d.get("worth") is None else r.num(d, "worth", w, low=0.01, high=10) or 1.0))
 
     site_of, zone_of, bus_of = r.unique(sites, "sites"), r.unique(zones, "zones"), r.unique(buses, "buses")
     driver_of, trip_of = r.unique(drivers, "drivers"), r.unique(trips, "trips")

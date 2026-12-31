@@ -48,7 +48,7 @@ next day's input.
 | `zones` | id, name, lat, lng, `far` (counts as two trips), `reserved` (its trips are left out and listed) |
 | `buses` | id, name, `seats`, `out` = [[from, to], …], null = no limit on that side |
 | `drivers` | id, name, `bus`, `car_only`, `home`, `absent`, `away` = [[from, to], …], `windows`, `last_duty_end`, `only_given` (keeps what a person gives him and gets nothing else) |
-| `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name, `other` (another site's trip that has a driver: it keeps him and his bus busy and is not counted) |
+| `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name, `other` (another site's trip that has a driver: it keeps him and his bus busy and is not counted), `worth` (1 = like any trip; less = rather left open than another) |
 | `locks` | trip, driver (null = given to someone outside), start_min, `open` (nobody gets it, it waits), `hand` (a person decided it: a rule it breaks is named, not hidden) |
 | `yesterday` | site, direction, zones, shift_min, driver |
 | `areas` | driver, zone, `trips` (how often he was there), `share` (this part of all his trips, newer days counting a little more), `set` = `own` (a person says it is his) or `never` (he gets no trip there) |
@@ -85,13 +85,19 @@ gets small ones first.
 The number of outside vehicles is decided by the hour with the most open trips. So a trip at an hour with many more trips than drivers on
 duty is worth up to `Weights.busiest_hour` more than one in a quiet hour.
 
+A trip to a `far` zone counts as two when work is shared out, and leaving it open costs `Weights.far_trip` = 2 ordinary trips, because it
+is twice the work. With the same cost as a near one, all of them stayed open.
+
+An outside vehicle is one person's day: the checker works its chain out like a driver's (reach, start times, longest day, riders). When the day
+changes afterwards, `external.refit` keeps every vehicle's trips and moves only what no longer fits.
+
 Every sentence is a pair of `ar` and `en`. An open trip may carry a `suggestion`: the driver who could take it if some trips start
 up to `slack_min` later. The engine never applies one by itself. A suggestion counts on the ones before it in the list.
 
 ## How it works
 
-`board.py` turns the day into numbers, `solver.py` fills it (a first plan, OR-Tools routing with time windows, then taking pieces out
-and putting them back), `fit.py` and `words.py` explain, `external.py` counts outside vehicles, `changes.py` mends a plan during the
+`board.py` turns the day into numbers, `solver.py` fills it (a first plan, then taking pieces out and putting them back),
+`fit.py` and `words.py` explain, `external.py` counts outside vehicles (OR-Tools is used only there), `changes.py` mends a plan during the
 day. `checker.py` imports none of them and works every rule out again from the raw input.
 
 The solver does a fixed amount of work (`effort`), so the same input gives the same plan. Only when `time_limit_s` ends the search

@@ -20,12 +20,9 @@ ALL_DAY = Window((-10 ** 5, -10 ** 5), (10 ** 5, 10 ** 5), end_exact=True)
 def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int = 250, known: tuple = ()) -> dict:
     """known: the vehicles of the plan before a change, as lists of trips. The count goes on from them, so that it is quick
     and moves only by what the change really costs."""
-    trips = [t for t in day.trips if t.id in set(ids)]
-    if not trips:
+    b = _board(day, travel, ids)
+    if b is None:
         return {"buses": 0, "cars": 0, "at_least": 0, "vehicles": [], "cut": False}
-    sub = replace(day, trips=tuple(trips), locks=(), yesterday=(), history=(),
-                  buses=(), drivers=(Driver("*", car_only=False, windows=(ALL_DAY,)),))
-    b = Board(sub, travel, anyone=True)
     slot = b.slots[0]
     fits = lambda c: b.run(slot, c) is not None                      # noqa: E731
     chains = _greedy(b, fits)
@@ -48,8 +45,45 @@ def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int
         out.append(ExternalVehicle("car" if all(b.small[i] for i in c) else "bus",
                                    [{"trip": b.trips[i].id, "start_min": t, "end_min": t + b.busy[i]} for i, t in zip(c, r.starts)],
                                    r.starts[0], r.end, round(sum(b.K[x][y] for x, y in zip(c, c[1:])), 1)))
-    return {"buses": sum(v.kind == "bus" for v in out), "cars": sum(v.kind == "car" for v in out), "at_least": len(trips) - _pairs(b), "vehicles": out,
+    return {"buses": sum(v.kind == "bus" for v in out), "cars": sum(v.kind == "car" for v in out), "at_least": b.n - _pairs(b), "vehicles": out,
             "cut": cut}
+
+
+def _board(day: DayInput, travel, ids: list):
+    """These trips, and one person who may drive any of them."""
+    ids = set(ids)
+    trips = tuple(t for t in day.trips if t.id in ids)
+    return Board(replace(day, trips=trips, locks=(), yesterday=(), history=(), buses=(), drivers=(Driver("*", car_only=False, windows=(ALL_DAY,)),)), travel, anyone=True) if trips else None
+
+
+def refit(day: DayInput, travel, vehicles: list, ids: list) -> list:
+    """The day has changed a little after its vehicles were counted: each of them keeps what it still has and can still drive, and
+    the trips of `ids` that are in none go where they fit with the fewest empty kilometres, or into a new one.
+    vehicles: lists of trip ids. Gives [{"kind", "trips": [(trip, start)]}] in the same order (one may be empty now), the new ones after them."""
+    b = _board(day, travel, ids)
+    if b is None:
+        return [{"kind": "bus", "trips": []} for _ in vehicles]
+    slot = b.slots[0]
+    fits = lambda c: b.run(slot, c) is not None                      # noqa: E731
+    km = lambda c: sum(b.K[x][y] for x, y in zip(c, c[1:]))          # noqa: E731
+    out, loose, seen = [], [], set()
+    for v in vehicles:
+        mine = b.order([b.at[t] for t in dict.fromkeys(v) if t in b.at and t not in seen])
+        seen |= {b.trips[i].id for i in mine}
+        parts = _split(mine, fits)
+        best = max(range(len(parts)), key=lambda n: (len(parts[n]), -n), default=None)
+        out.append(parts[best] if parts else [])
+        loose += [i for n, p in enumerate(parts) if n != best for i in p]
+    for i in b.order([*loose, *(i for i in range(b.n) if b.trips[i].id not in seen)]):
+        ways = [(km(c[:a] + [i] + c[a:]) - km(c), n, a) for n, c in enumerate(out) if c for a in b.places_for(c, i) if fits(c[:a] + [i] + c[a:])]
+        if ways:
+            _km, n, a = min(ways)
+            out[n].insert(a, i)
+        elif [] in out:
+            out[out.index([])] = [i]
+        else:
+            out.append([i])
+    return [{"kind": "car" if c and all(b.small[i] for i in c) else "bus", "trips": [(b.trips[i].id, int(t)) for i, t in zip(c, b.run(slot, c).starts)] if c else []} for c in out]
 
 
 def _count(b: Board, chains: list) -> tuple:
