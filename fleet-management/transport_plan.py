@@ -663,7 +663,12 @@ def set_fields(org_id: str, day: date, changes: list, *, who: Optional[dict] = N
 def prepare_ahead() -> None:
     """Tomorrow's plan is waiting before anyone opens it (from settings.prepare_hour)."""
     import module_orgs
+    import transport_sheet
     local = tc.now_utc().astimezone(tc.LOCAL_TZ)
+    try:
+        transport_sheet.forget_names(local.date() - timedelta(days=1))
+    except Exception as exc:
+        log.warning("names of old sheets: %s", str(exc)[:200])
     for org in module_orgs.transport_ids():
         try:
             prepare(org, local.date())

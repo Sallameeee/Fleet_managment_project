@@ -1,6 +1,6 @@
 """One job in a process of its own:  python -m dispatch_engine < job.json > answer.json
 
-    {"op": "plan", "day"}                               -> {"ok": true, "result": the plan}
+    {"op": "plan", "day", "progress"?}                  -> {"ok": true, "result": the plan}   progress: a file that says, every two seconds, how far it is
     {"op": "replan", "day", "plan", "change", "now_min"} -> {"ok": true, "result": the difference, with the whole new plan in "plan" and the new input in "day"}
     {"op": "look", "day", "plan"}                        -> {"ok": true, "result": the day people made, as a plan}
     bad input                                            -> {"ok": false, "errors": [{"where", "message"}]}
@@ -17,10 +17,25 @@ import sys
 from . import InputError, look, plan_day, replan
 
 
+def _teller(path):
+    """Writes each report over the one before. The reader finds a whole one or, for a moment, the last one."""
+    if not path:
+        return None
+
+    def send(what: dict) -> None:
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(what, f, ensure_ascii=False)
+        try:
+            os.replace(path + ".new", path)
+        except PermissionError:                              # Windows, while it is being read: the next one comes in two seconds
+            pass
+    return send
+
+
 def answer(job: dict) -> dict:
     try:
         if job.get("op") == "plan":
-            return {"ok": True, "result": plan_day(job["day"]).to_json()}
+            return {"ok": True, "result": plan_day(job["day"], _teller(job.get("progress"))).to_json()}
         if job.get("op") == "replan":
             c = replan(job["day"], job["plan"], job["change"], job.get("now_min"))
             return {"ok": True, "result": {**c.to_json(), "plan": c.plan.to_json(), "day": c.day.to_json()}}

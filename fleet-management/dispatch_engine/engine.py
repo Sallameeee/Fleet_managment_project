@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import words
 from .board import Board, Plan
@@ -11,6 +11,7 @@ from .checker import check
 from .external import external
 from .fit import explain, nobody, suggest
 from .model import DayInput, InputError
+from .progress import Progress
 from .result import DayPlan, Duty, PlannedTrip, Uncovered, read_duties
 from .solver import locked_chains, shares, solve
 
@@ -19,14 +20,16 @@ def as_input(day: Any) -> DayInput:
     return day if isinstance(day, DayInput) else DayInput.from_json(day)
 
 
-def plan_day(day: Any) -> DayPlan:
+def plan_day(day: Any, send: Optional[Callable] = None) -> DayPlan:
     """The whole day. `day` is a DayInput or its JSON. Bad input raises InputError; a day that cannot be fully
-    covered does not raise, it comes back with its open trips, their reasons and the outside buses they need."""
-    day = as_input(day)
+    covered does not raise, it comes back with its open trips, their reasons and the outside buses they need.
+    send: told every two seconds what is happening and what the best plan so far is (progress.py)."""
+    day, tell = as_input(day), Progress(send)
+    tell.stage("read", trips=sum(not t.other for t in day.trips), drivers=sum(not d.absent for d in day.drivers))
     b = Board(day)
     stuck = stuck_locks(b)
-    s = solve(b)
-    out = describe(b, s.plan, stuck)
+    s = solve(b, tell)
+    out = describe(b, s.plan, stuck, tell=tell)
     cut = out.external.pop("cut", False)
     out.solver = {"seconds": round(s.seconds, 1), "reproducible": s.reproducible and not cut, "stopped_by": s.stopped_by, "covered_after": s.stages,
                   "cost": round(s.plan.total())}
@@ -84,7 +87,7 @@ def _starts(b: Board, ids: list) -> list:
     return [b.e[i] if b.lock[i].start_min is None else int(b.lock[i].start_min) for i in ids]
 
 
-def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bool] = False, known: tuple = ()) -> DayPlan:
+def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bool] = False, known: tuple = (), tell: Optional[Progress] = None) -> DayPlan:
     """A finished plan in words and numbers, checked by the independent checker.
     quick: count the outside vehicles with a short search, so that an answer during the day comes in seconds. None: do not count them.
     known: the outside vehicles of the plan before this one."""
@@ -125,6 +128,8 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bo
             continue
         why, reasons, _k = nobody(p, i)
         uncovered.append(Uncovered(b.trips[i].id, why, reasons, suggest(p, i, taken)))
+    if tell:
+        tell.stage("outside")
     ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((10.0, 12 if known else 60) if quick else (45.0, 250)), known)
     idle = []
     for d in day.drivers:
@@ -144,6 +149,8 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bo
                    "waiting_min": sum(d.waiting_min for d in duties), "longest_day_min": max((d.length_min for d in duties), default=0),
                    "days_over_soft": sum(d.length_min > st.soft_length_min for d in duties),
                    "kept_from_yesterday": sum(x.yesterday for x in got), "known_from_yesterday": sum(bool(w) for w in b.was)}
+    if tell:
+        tell.stage("check", vehicles=len(ext.get("vehicles") or []))
     out.check = check_plan(day, out)
     if not out.check["ok"]:
         out.ok = False

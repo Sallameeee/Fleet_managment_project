@@ -21,6 +21,7 @@ import transport_import as imp
 import transport_lines as tl
 import transport_msgs as msgs
 import transport_paste as paste
+import transport_people_text as people_text
 import transport_people as people
 import transport_plan as tp
 import transport_rules as rules
@@ -501,6 +502,22 @@ def import_preview(kind: str, body: FileIn, request: Request, user: dict = Depen
     return packed(request, {"kind": kind, "rows": imp.judge(kind, got["rows"], tc.refs(user["org_id"]), see_price=_money(user))})
 
 
+class PeopleTextIn(BaseModel):
+    text: str = Field(..., max_length=60_000)
+
+
+@router.post("/import/drivers/text")
+def import_text(body: PeopleTextIn, request: Request, user: dict = Depends(tc.editor)):
+    """Drivers written as a message: read, judged and shown like the rows of a file. Nothing is saved."""
+    r = tc.refs(user["org_id"])
+    got = people_text.read(body.text, r)
+    if not got:
+        raise tc.bad("لم أجد أي سائق في هذا النص.", "No driver was found in this text.")
+    if len(got) > 300:
+        raise tc.bad("النص فيه أكثر من ٣٠٠ سائق.", "More than 300 drivers in the text.")
+    return packed(request, {"kind": "drivers", "rows": imp.judge("drivers", got, r, see_price=False)})
+
+
 class RowsIn(BaseModel):
     rows: list[dict] = Field(..., max_length=1500)
 
@@ -601,6 +618,7 @@ class ZoneIn(BaseModel):
     fits_with: Optional[list[str]] = Field(None, max_length=100)
     far: Optional[bool] = None                               # counts as two trips when work is shared out
     reserved: Optional[bool] = None                          # belongs to somebody outside the plan
+    reserved_name: Optional[str] = Field(None, max_length=60)      # to whom
     archived: Optional[bool] = None
 
 

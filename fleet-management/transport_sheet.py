@@ -123,17 +123,22 @@ def _open_book(raw: bytes):
         raise tc.bad("تعذر قراءة الملف. افتحه في إكسل واحفظه من جديد ثم ارفعه.", "The file could not be read. Open it in Excel, save it again, then upload it.")
 
 
-def read(raw: bytes, file_name: str = "") -> dict:
-    """The file as numbers of people. Nothing in the result says who anybody is."""
+def read(raw: bytes, file_name: str = "", names: Optional[dict] = None) -> dict:
+    """The file as numbers of people. Nothing in the result says who anybody is. names: filled with {row: name} for the caller, who
+    keeps only those of the rows he has to ask about."""
     wb = _open_book(raw)
     best = None
     empty = True
     try:
         for ws in wb.worksheets:
-            f, any_cell = _read_sheet(ws)
+            who: dict = {}
+            f, any_cell = _read_sheet(ws, who)
             empty = empty and not any_cell
             if f and (best is None or f["people"] > best["people"]):
                 best = f
+                if names is not None:
+                    names.clear()
+                    names.update(who)
     finally:
         wb.close()
     if best is None:
@@ -143,7 +148,7 @@ def read(raw: bytes, file_name: str = "") -> dict:
     return best
 
 
-def _read_sheet(ws) -> tuple:
+def _read_sheet(ws, names: dict) -> tuple:
     col: Optional[dict] = None
     block, run, gap = None, 0, True
     people = none = idle = 0
@@ -192,6 +197,8 @@ def _read_sheet(ws) -> tuple:
             idle += 1                                        # no hours at all: nothing to drive
             continue
         who = tc.clean(at("name"))
+        if who:
+            names[no] = who[:80]
         z, p = _safe(at("route"), who), _safe(at("point"), who)
         hour = block if block is not None else s_min
         if note_of(p) is not None:
@@ -828,9 +835,11 @@ def draft(org_id: str, user_id: str, token: str) -> dict:
 def upload(refs: tc.Refs, user_id: str, raw: bytes, file_name: str) -> dict:
     if not live_sites(refs):
         raise tc.bad("أضف مواقع العمل من الإعدادات أولًا.", "Add your work sites in Settings first.")
-    facts = read(raw, file_name)
+    names: dict = {}
+    facts = read(raw, file_name, names)
+    asked = {r for s in live_sites(refs) for q in build(refs, s["id"], facts)["questions"] for r in _shown_rows(q)}
     text = f"{re.sub(r'[_]+', ' ', file_name)} | {facts['title']}"
-    token = _keep(refs.org_id, user_id, {"facts": facts, "hash": hashlib.sha256(raw).hexdigest(), "file": tc.clean(file_name)[:160]})
+    token = _keep(refs.org_id, user_id, {"facts": facts, "hash": hashlib.sha256(raw).hexdigest(), "file": tc.clean(file_name)[:160], "names": {r: n for r, n in names.items() if r in asked}})
     d = guess_date(file_name.rsplit(".", 1)[0]) or guess_date(facts["title"])
     return {"token": token, "file": tc.clean(file_name)[:160], "site_id": guess_site(refs, text), "date": d.isoformat() if d else None}
 
@@ -870,6 +879,24 @@ def look(refs: tc.Refs, user_id: str, token: str, site_id: str, day: date, answe
     return {"draft": f, "prev": prev, "built": b, "diff": c, "asks": asks, "answers": ans, "same": same, "id": imp_id, "other": other}
 
 
+def _shown_rows(q: dict) -> list:
+    """The rows of a question that the screen names one by one."""
+    return q["rows"][:4]
+
+
+def _names(asks: list, names: Optional[dict]) -> dict:
+    """{row: name} for the rows that are still a question, and for no other. This is the only place where an employee's name is kept: it helps the
+    person who answers to know whom the row is about, and it is erased with the question."""
+    names = {str(k): v for k, v in (names or {}).items()}
+    return {str(r): names[str(r)] for q in asks for r in _shown_rows(q) if str(r) in names}
+
+
+def forget_names(older: date, org_id: Optional[str] = None) -> None:
+    """The names of sheets whose day is well over, answered or not."""
+    q = supabase.table("tr_imports").update({"names": None}).lt("sheet_date", older.isoformat()).not_.is_("names", "null")
+    (q.eq("org_id", org_id) if org_id else q).execute()
+
+
 def _ask_rows(asks: list) -> int:
     return len({r for q in asks for r in q["rows"]}) + sum(1 for q in asks if not q["rows"])
 
@@ -877,7 +904,7 @@ def _ask_rows(asks: list) -> int:
 def view(refs: tc.Refs, x: dict, site_id: str, day: date) -> dict:
     p, c = x["prev"], x["diff"]
     asked = {q["id"] for q in x["asks"]}
-    return {"site_id": site_id, "date": day.isoformat(), "file": x["draft"]["file"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])}, "questions": x["asks"],
+    return {"site_id": site_id, "date": day.isoformat(), "file": x["draft"]["file"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])}, "questions": x["asks"], "names": _names(x["asks"], x["draft"].get("names")),
             "answered": {k: v for k, v in x["answers"].items() if k not in asked}, "same": x["same"], "other_site": x["other"][0] if x["other"] else None,
             "prev": {"version": p["version"], "file": p["file_name"], "at": p["created_at"], "by": p["created_by_name"]} if p else None,
             "diff": {k: c[k] for k in ("added", "changed", "removed")} if p else None,
@@ -945,8 +972,9 @@ def save(refs: tc.Refs, user: dict, token: str, site_id: str, day: date, answers
     days = sorted({d.isoformat() for d in ops} | ({day.isoformat()} if not ops else set()))
     row = {"id": x["id"], "file_name": x["draft"]["file"], "file_hash": x["draft"]["hash"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])},
            "data": {k: v for k, v in facts.items() if k != "title"}, "open": x["asks"], "answers": _answer_log((prev or {}).get("answers"), x["answers"], {q["id"]: q for q in first["asks"]}, who),
-           "batch_id": batch, "days": days, "created_by": who["id"], "created_by_name": who["name"]}
+           "names": _names(x["asks"], x["draft"].get("names")) or None, "batch_id": batch, "days": days, "created_by": who["id"], "created_by_name": who["name"]}
     got = _send(refs.org_id, site_id, day, prev["version"] if prev else 0, **{"import": row}, parts=_parts(ops, who, batch, "sheet", x["draft"]["file"]))
+    supabase.table("tr_imports").update({"names": None}).eq("org_id", refs.org_id).eq("site_id", site_id).eq("sheet_date", day.isoformat()).neq("id", got["id"]).not_.is_("names", "null").execute()
     _learn(refs, site_id, who, x["answers"], facts)
     return {"same": False, "id": got["id"], "version": got["version"], "days": days, "open": len(x["asks"]),
             "added": len(x["diff"]["added"]), "changed": len(x["diff"]["changed"]), "removed": len(x["diff"]["removed"])}
@@ -974,6 +1002,9 @@ def answer(refs: tc.Refs, user: dict, iid: str, answers: dict) -> dict:
     _send(refs.org_id, imp["site_id"], day, imp["version"], parts=_parts(c["ops"], who, imp["batch_id"], "sheet", "answer"),
           patch={"id": iid, "answers": _answer_log(imp["answers"], ans, {q["id"]: q for q in imp["open"]}, who), "open": asks, "days": days,
                  "counts": {**b["counts"], "ask_rows": _ask_rows(asks)}})
+    names = _names(asks, imp.get("names"))
+    if names != (imp.get("names") or {}):
+        supabase.table("tr_imports").update({"names": names or None}).eq("org_id", refs.org_id).eq("id", iid).execute()
     _learn(refs, imp["site_id"], who, ans, imp["data"])
     return {"id": iid, "open": asks, "days": days}
 
@@ -1034,12 +1065,13 @@ def undo(refs: tc.Refs, user: dict, iid: str) -> dict:
     _send(refs.org_id, imp["site_id"], day, imp["version"], parts=_parts(ops, who, batch, "sheet_undo", imp["file_name"]),
           patch={"id": iid, "status": "undone", "undone_at": tc.now_utc().isoformat(), "undone_by": who["id"]})
     supabase.table("tr_changes").update({"reverted_by": batch}).eq("org_id", refs.org_id).eq("batch_id", imp["batch_id"]).execute()
+    supabase.table("tr_imports").update({"names": None}).eq("org_id", refs.org_id).eq("id", iid).execute()
     return {"days": sorted(d.isoformat() for d in ops) or imp["days"], "removed": sum(1 for c in ops.values() for x in c if x.get("del"))}
 
 
 def of_day(org_id: str, day: date) -> list:
     """The sheets whose trips are in this plan day (its own, and yesterday's: its last departures are this morning)."""
-    got = tc.rows(supabase.table("tr_imports").select("id, site_id, sheet_date, version, file_name, counts, open, days, batch_id, created_at, created_by_name").eq("org_id", org_id)
+    got = tc.rows(supabase.table("tr_imports").select("id, site_id, sheet_date, version, file_name, counts, open, names, days, batch_id, created_at, created_by_name").eq("org_id", org_id)
                   .eq("status", "active").gte("sheet_date", (day - timedelta(days=1)).isoformat()).lte("sheet_date", (day + timedelta(days=1)).isoformat())
                   .order("sheet_date", desc=True).order("version", desc=True))
     top: dict = {}
@@ -1204,6 +1236,8 @@ def save_zone(refs: tc.Refs, body: dict, who: dict, zid: Optional[str] = None) -
     _spot(body, f)
     if "lat" in body:
         f["approx"] = bool(body.get("approx", False)) and f.get("lat") is not None
+    if "reserved_name" in body:                              # who it is reserved for: his name stands in the group list
+        f["reserved_name"] = tc.clean(body["reserved_name"])[:60] or None
     for k in ("far", "reserved"):                            # read by the engine that hands the trips out
         if k in body:
             f[k] = bool(body[k])

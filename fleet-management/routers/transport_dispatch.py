@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 import transport_core as tc
 import transport_dispatch as td
+import transport_hired as hired
 import transport_texts as texts
 from routers.transport import _day, packed
 from routers.transport_day import _uuid
@@ -47,13 +48,29 @@ def day_messages(day: str, request: Request, user: dict = Depends(tc.caller)):
 
 class CopiedIn(BaseModel):
     what: Literal["group", "driver"]
-    key: str = Field(max_length=60)                          # the site, or the driver
+    key: str = Field(max_length=80)                          # the site, the driver, or "hired:" and the name of somebody from outside
     mark: str = Field(max_length=40)
 
 
 @router.post("/{day}/messages/copied")
 def day_copied(day: str, body: CopiedIn, user: dict = Depends(tc.editor)):
     return texts.copied(user["org_id"], _day(day), user, body.what, body.key, body.mark)
+
+
+@router.get("/{day}/hired/names")
+def hired_names(day: str, request: Request, user: dict = Depends(tc.caller)):
+    """The people from outside who drove for the company before, each with the areas he went to."""
+    return packed(request, {"names": hired.known(tc.refs(user["org_id"]), _day(day))})
+
+
+class HiredIn(BaseModel):
+    name: Optional[str] = Field(None, max_length=60)         # empty = nobody again
+
+
+@router.put("/{day}/hired/{n}")
+def hired_name(day: str, n: int, body: HiredIn, user: dict = Depends(tc.editor)):
+    """Writes a name on one outside vehicle of the day. Its trips are that person's from then on."""
+    return hired.name(user["org_id"], _day(day), n, user, body.name)
 
 
 @router.get("/plans/{pid}")

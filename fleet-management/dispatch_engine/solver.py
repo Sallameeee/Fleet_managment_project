@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .board import Board, Plan
+from .progress import Progress
 
 REBUILDS = 20000                       # how much work it does at effort 1, up to about 300 trips and 30 duties; a larger day gets fewer steps, each of which takes longer
 
@@ -90,7 +91,8 @@ def locked_chains(b: Board) -> dict:
     return {k: b.order(v) for k, v in out.items()}
 
 
-def solve(b: Board) -> Solved:
+def solve(b: Board, tell: Optional[Progress] = None) -> Solved:
+    tell = tell or Progress()
     t0 = time.monotonic()
     st = b.st
     if not b.slots or not b.n:
@@ -100,17 +102,22 @@ def solve(b: Board) -> Solved:
     pts = sum(b.points[i] for i in range(b.n) if p.where[i] is not None)
     p.share = fair_share(b, pts * 1.12)                    # the search usually finds this much more
     stages = {"first": len(p.where) - len(p.open())}
-    p, cut = rebuild(p, work(b, REBUILDS), lambda: left() <= 0)
+    tell.stage("first")
+    tell.look(p, 0, now=True)
+    tell.stage("improve")
+    steps = work(b, REBUILDS)
+    p, cut = rebuild(p, steps, lambda: left() <= 0, tell=tell)
     for i in b.order(p.open()):                            # nothing that is worth taking stays behind
         got = min(((*g, s.i) for s in b.slots for g in [p.best_place(s.i, i)] if g), key=lambda g: (g[0], g[2]), default=None)
         if got and got[0] - b.strange[got[2]][i] < b.worth[i]:      # never left open only because nobody there knows it
             p.put(got[2], got[1])
     stages["rebuild"] = len(p.where) - len(p.open())
+    tell.look(p, tell.said.get("tried", 0) if cut else steps, now=True)
     return Solved(p, time.monotonic() - t0, not cut, "time limit" if cut else "work done", stages)
 
 
 # ── take out and put back ───────────────────────────────────────────────────
-def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: float = 4.0) -> tuple:
+def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: float = 4.0, tell: Optional[Progress] = None) -> tuple:
     """(best plan, was it cut by the clock). Small pieces of up to four duties around one moment are taken out,
     then every open trip is offered again, each time in another order. A slightly worse plan is accepted at
     first and hardly ever at the end."""
@@ -145,8 +152,11 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
     best, keep = now, p.copy()
     heat, cool = hot, (cold / hot) ** (1 / max(1, steps))
     for step in range(steps):
-        if step % 16 == 0 and late():
-            return keep, True
+        if step % 16 == 0:
+            if late():
+                return keep, True
+            if tell:
+                tell.look(keep, step)
         old: dict = {}
         seed_, want = rnd.randrange(b.n), rnd.randint(1, 4)
         for j in (seed_, *near[seed_]):

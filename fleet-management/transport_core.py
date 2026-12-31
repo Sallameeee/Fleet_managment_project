@@ -58,13 +58,16 @@ DEFAULTS: dict = {
                  "handover_min": 15,   # between two drivers of one bus
                  "margin_min": 0,      # kept free between two trips, on top of the drive and turnaround_min
                  "car_riders": 2,      # one of our drivers with a private car takes up to this many people, and rather no more than fill a car
+                 "early_pct": 30,      # what a departure after the cutoff of last night's sheet weighs against a trip of the day itself: companies
+                                       # leave those to others and keep their drivers for the morning (100 = the same as any trip)
+                 "hard_gap_min": 60,   # two trips the same way, this close and in the crowded hours: the second gets the company's mark for a hard one (0 = never)
                  "drive_pct": 100,     # 110 = every drive is taken to be a tenth slower
                  "sites": []},         # the work sites whose trips are handed out ([] = all of them)
 }
 BOUNDS = {"turnaround_min": (0, 90), "rest_hours": (0, 14), "day_hours": (0, 24), "late_min": (1, 60), "unconfirmed_min": (10, 600),
           "prepare_hour": (0, 23), "device_silent_min": (1, 30)}
 SHEET_BOUNDS = {"seats": (1, 60), "bus_from": (1, 60), "before_min": (0, 120), "leave_within_min": (0, 120), "cutoff_min": (0, 359), "stop_min": (0, 30)}
-DISPATCH_BOUNDS = {"soft_hours": (4, 20), "hard_hours": (4, 20), "handover_min": (0, 90), "margin_min": (0, 60), "car_riders": (1, 14), "drive_pct": (80, 200)}
+DISPATCH_BOUNDS = {"soft_hours": (4, 20), "hard_hours": (4, 20), "handover_min": (0, 90), "margin_min": (0, 60), "car_riders": (1, 14), "early_pct": (1, 100), "hard_gap_min": (0, 120), "drive_pct": (80, 200)}
 WHOLE = {"sheet": SHEET_BOUNDS, "dispatch": DISPATCH_BOUNDS}
 
 

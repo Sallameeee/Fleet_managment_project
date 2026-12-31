@@ -5,7 +5,8 @@ read(kind, bytes)       the sheet's rows as plain values (columns found by name,
                         Arabic or English, in any order)
 judge(kind, rows, refs) each row: new / update / same / error, what changes, and
                         clear errors per field. Running the same file twice
-                        creates nothing twice: a driver is known by phone, a bus
+                        creates nothing twice: a driver is known by phone (by name
+                        too in a company that works from sheets), a bus
                         by its number (then plate), a line by its code (then
                         client + name).
 save(kind, rows, refs)  judges again and writes only the good rows.
@@ -21,6 +22,7 @@ from typing import Optional
 import transport_core as tc
 import transport_lines as tl
 import transport_people as people
+import transport_people_text as people_text
 from database import supabase
 
 MAX_ROWS = 1500
@@ -299,6 +301,8 @@ def judge(kind: str, rows: list, refs: tc.Refs, *, see_price: bool = True) -> li
     out = []
     book = tl.stops_many([r.get("route_id") for r in refs.runs.values() if r["active"]]) if kind == "lines" and any((r.get("values") or r).get("stops") for r in rows) else {}
     seen: dict = {}
+    sheets = kind == "drivers" and bool(refs.sites)      # their drivers get a message copied to them, so a mobile can wait
+    at = people_text.places(refs) if sheets else {}
     for r in rows:
         v = {k: x for k, x in (r.get("values") or {}).items()}
         err: list = []
@@ -315,11 +319,34 @@ def judge(kind: str, rows: list, refs: tc.Refs, *, see_price: bool = True) -> li
                 bad("name", "اكتب اسم السائق.", "The driver's name is missing.")
             p = tc.norm_phone(v.get("phone"))
             if not p:
-                bad("phone", "رقم الموبايل ناقص.", "The mobile number is missing.")
+                if not sheets:
+                    bad("phone", "رقم الموبايل ناقص.", "The mobile number is missing.")
             elif not tc.phone_ok(p):
                 bad("phone", f"رقم الموبايل «{v.get('phone')}» غير صحيح: يجب أن يكون ١١ رقمًا ويبدأ بـ ٠١.", f"“{v.get('phone')}” is not a valid mobile number.")
             data["phone"] = key = p
             old = people.phone_owner(refs, p)
+            if sheets and not old and data["name"]:
+                k = tc.norm(data["name"])
+                same = [d for d in refs.drivers.values() if d["status"] != "removed" and (not p or not d.get("phone_norm")) and k in {tc.norm(d["name"]), *map(tc.norm, d.get("name_aliases") or [])}]
+                old = same[0] if len(same) == 1 else None
+                key = p or f"name:{old['id'] if old else k}"
+                if old:
+                    data["name"] = old["name"]           # known by another spelling: the one the company chose stays
+            if v.get("hours"):
+                got = people_text.read_hours(v["hours"])
+                if got:
+                    data.update(zip(("work_start_min", "work_start_max", "work_end_min", "work_end_max"), got))
+                    if (old or {}).get("hours_guess"):
+                        data["hours_guess"] = False
+                else:
+                    warn.append({"field": "hours", "ar": f"الساعات «{v['hours']}» غير مفهومة. اكتبها هكذا: 8 ص إلى 8 م.", "en": f"The hours “{v['hours']}” are not understood. Write them like 8 am to 8 pm."})
+            if sheets and "work_start_min" not in data and (old or {}).get("work_start_min") is None:
+                warn.append({"field": "hours", "ar": "بلا ساعات عمل. سيُحفظ، ولن تُوزّع عليه رحلات حتى تكتبها.", "en": "No working hours. Saved, but gets no trips until they are written."})
+            if v.get("private_car"):
+                data["private_car"] = True
+            if v.get("home_name") and at.get(tc.norm(v["home_name"])) and (not old or old.get("home_lat") is None or tc.norm(old.get("home_name")) != tc.norm(v["home_name"])):
+                data["home_lat"], data["home_lng"] = at[tc.norm(v["home_name"])]
+                data["home_approx"] = True
             if v.get("licence_type"):
                 data["licence_type"] = LIC.get(tc.norm(v["licence_type"]))
                 if not data["licence_type"]:
@@ -334,6 +361,9 @@ def judge(kind: str, rows: list, refs: tc.Refs, *, see_price: bool = True) -> li
                 b = _bus_by(refs, v["usual_bus"])
                 if b:
                     data["usual_vehicle_id"] = b["id"]
+                elif sheets:
+                    data["bus_new"] = tc.en_digits(tc.clean(v["usual_bus"]))
+                    warn.append({"field": "usual_bus", "ar": f"الباص {data['bus_new']} غير مسجل، وسيُضاف معه.", "en": f"Bus {data['bus_new']} is new and will be added."})
                 else:
                     warn.append({"field": "usual_bus", "ar": f"الحافلة «{v['usual_bus']}» غير موجودة، سيُحفظ السائق بدونها.", "en": f"Bus “{v['usual_bus']}” does not exist; saved without it."})
         elif kind == "buses":
@@ -440,7 +470,7 @@ def _moved(new: list, line: dict, refs: tc.Refs, book: dict) -> bool:
 def _changes(kind: str, data: dict, old: dict, refs: tc.Refs) -> list:
     out = []
     for f, new in data.items():
-        if new in (None, "") or f in ("stops",):
+        if new in (None, "") or f in ("stops", "home_lat", "home_lng", "home_approx"):
             continue
         cur = old.get({"phone": "phone_norm"}.get(f, f))
         if kind == "lines" and f == "client":
@@ -461,6 +491,11 @@ def save(kind: str, rows: list, refs: tc.Refs, who: dict, *, see_price: bool = T
     new = [g for g in got if g["status"] == "new"]
     upd = [g for g in got if g["status"] == "update"]
     if kind == "drivers":
+        fresh: dict = {}
+        for g in new + upd:                              # a bus nobody had written before; two drivers may share it
+            if no := g["data"].pop("bus_new", None):
+                fresh[tc.norm(no)] = g["data"]["usual_vehicle_id"] = fresh.get(tc.norm(no)) or people.save_bus(tc.refs(refs.org_id), {"no": no})
+        refs = tc.refs(refs.org_id) if fresh else refs
         made = people.add_drivers(refs, [g["data"] for g in new])
         res["new"] = sum(1 for m in made if m["ok"])
         res["errors"] += [{"row": None, "values": {"name": m.get("name")}, "errors": [{"field": "name", **(m["error"] if isinstance(m["error"], dict) else {"ar": str(m["error"]), "en": str(m["error"])})}]}

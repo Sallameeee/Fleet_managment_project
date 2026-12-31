@@ -8,7 +8,7 @@
                that are over. Where both exist, the company's own list wins.
   habits(...)  how often each driver goes to each zone, for the engine and for the driver's page.
 
-A driver who is not one of ours is kept as "somebody else", without his name. Nothing here changes a trip,
+A driver who is not one of ours is kept with the name the company wrote, only to offer it again (transport_hired). Nothing here changes a trip,
 starts a plan or tells anybody anything. A test day teaches nothing once it is taken back: only lists are stored,
 the system's own days are read again every time.
 """
@@ -261,7 +261,7 @@ def save(refs: tc.Refs, user: dict, site_id: str, day: date, text: str, fixes: O
     """What was understood is kept. A line that is still not clear is left out, and says so."""
     fixes = _clean_fixes(refs, site_id, fixes)
     got = look(refs, site_id, day, text, fixes)
-    rows = [{"direction": x["at"][0], "shift_min": x["at"][1], "zone_ids": x["zones"], "driver_id": x["driver"]} for x in got["lines"] if x["ok"]]
+    rows = [{"direction": x["at"][0], "shift_min": x["at"][1], "zone_ids": x["zones"], "driver_id": x["driver"], "other_name": None if x["driver"] else _shown(x)} for x in got["lines"] if x["ok"]]
     if not rows:
         raise tc.bad("لم أجد أي رحلة في هذا النص. الصق القائمة كما أرسلتها الشركة، مع سطر الساعة فوق كل مجموعة.",
                      "No trip was found in this text. Paste the list as the company sent it, with the hour above each group.", 422)
@@ -269,6 +269,12 @@ def save(refs: tc.Refs, user: dict, site_id: str, day: date, text: str, fixes: O
     remember(refs.org_id, [f for f in fixes if not f.get("skip")], who["id"], site_id)
     keep(refs.org_id, site_id, day, rows, got["hours"], who)
     return {"ok": True, "saved": len(rows), "ours": got["ours"], "left_out": len(got["asks"]), "days": days(refs)}
+
+
+def _shown(x: dict) -> Optional[str]:
+    """The name of somebody who is not one of ours, in the letters of the list (they are compared in a simpler form)."""
+    t = [w for w in re.sub(r"[^\w\s]+", " ", x["text"]).split() if norm(w)]
+    return next((" ".join(t[i:j]) for i in range(len(t)) for j in range(len(t), i, -1) if norm(" ".join(t[i:j])) == x["said"]), x["said"]) or None
 
 
 def remember(org_id: str, items: list, by: Optional[str], site_id: str = "") -> None:
@@ -301,7 +307,7 @@ def _stored(org_id: str, day: date, site_id: str) -> list:
 def days(refs: tc.Refs) -> list:
     """[{day, site_id, site, lines, ours, drivers, arrivals, departures}], the newest first."""
     out: dict = {}
-    for r in _lists(refs.org_id):
+    for r in lists(refs.org_id):
         x = out.setdefault((r["day"], r["site_id"]), {"day": r["day"], "site_id": r["site_id"], "site": (refs.sites.get(r["site_id"]) or {}).get("name") or "", "lines": 0, "ours": 0, "arrivals": 0, "departures": 0, "who": set()})
         x["lines"] += 1
         x["arrivals" if r["direction"] == "in" else "departures"] += 1
@@ -320,8 +326,8 @@ def forget(org_id: str) -> None:
         _cache.pop(k, None)
 
 
-def _lists(org_id: str) -> list:
-    return tc.all_rows(lambda: supabase.table("tr_learned").select("id, day, site_id, direction, shift_min, zone_ids, driver_id").eq("org_id", org_id).order("day").order("id"))
+def lists(org_id: str) -> list:
+    return tc.all_rows(lambda: supabase.table("tr_learned").select("id, day, site_id, direction, shift_min, zone_ids, driver_id, other_name").eq("org_id", org_id).order("day").order("id"))
 
 
 def of_day(org_id: str, day: date) -> list:
@@ -336,7 +342,7 @@ def past(org_id: str, day: date) -> list:
         return hit[1]
     first, cut = day - timedelta(days=SYSTEM_DAYS), tc.settings(org_id)["sheet"]["cutoff_min"]
     got = tc.parallel(
-        lists=lambda: [r for r in _lists(org_id) if r["day"] < day.isoformat()],
+        lists=lambda: [r for r in lists(org_id) if r["day"] < day.isoformat()],
         own=lambda: tc.all_rows(lambda: supabase.table("tr_trips").select("plan_date, driver_id, site_id, zone_ids, direction, shift_min").eq("org_id", org_id)
                                 .gte("plan_date", first.isoformat()).lt("plan_date", day.isoformat()).eq("status", "planned")
                                 .not_.is_("driver_id", "null").not_.is_("site_id", "null").order("plan_date").order("id")))
@@ -346,7 +352,7 @@ def past(org_id: str, day: date) -> list:
         if m >= 1440 + cut:                                  # the departures of the next morning belong to the next day's plan
             d, m = (date.fromisoformat(d) + timedelta(days=1)).isoformat(), m - 1440
         if r["driver_id"] and d < day.isoformat():
-            out.append({**{k: v for k, v in r.items() if k != "id"}, "day": d, "shift_min": m, "over": True})
+            out.append({**{k: v for k, v in r.items() if k not in ("id", "other_name")}, "day": d, "shift_min": m, "over": True})
     over: dict = {}
     for r in got["own"]:
         d = r.pop("plan_date")

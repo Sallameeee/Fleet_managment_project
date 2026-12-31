@@ -15,11 +15,13 @@ from datetime import date, timedelta
 from typing import Optional
 
 import transport_core as tc
+import transport_hired as hired
 import transport_msgs as msgs
 import transport_plan as tp
 import transport_rules as rules
 import transport_sheet as sheet
 from database import supabase
+from dispatch_engine.travel import SLOW, speed
 
 FACE, HALF = "🕛🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚", "🕧🕜🕝🕞🕟🕠🕡🕢🕣🕤🕥🕦"
 WORD = {"in": "حضور", "out": "انصراف"}
@@ -83,39 +85,42 @@ def _mark(x) -> str:
 
 # ── the list for the group ──────────────────────────────────────────────────
 CAR_ON_BUS, FAR, TIGHT = "🚗", "✌️", "😡"
-TIGHT_MIN = 5                           # fewer spare minutes than this after his trip before
 
 
 def tight(refs: tc.Refs, cfg: dict, day: date) -> set:
-    """The trips a driver can hardly make after the one before: he may be late on that one by less than TIGHT_MIN and still be in time.
-    The road is the engine's own estimate."""
+    """The trips the company calls hard: the driver went the same way for the shift before, at most `hard_gap_min` earlier, and this one is
+    driven in the crowded hours. That is how its own lists use the mark; a short pause alone is common and says little."""
     by: dict = {}
     for add in (0, 1440):
         for r in tp.get_day(refs.org_id, day + timedelta(days=add // 1440)).rows.values():
-            if rules.live(r) and r.get("driver_id"):
-                by.setdefault(r["driver_id"], []).append((add + r["depart_min"], add, r))
-    out, s = set(), cfg["sheet"]
+            if rules.live(r) and r.get("driver_id") and r.get("shift_min") is not None:
+                by.setdefault(r["driver_id"], []).append((add + r["shift_min"], r))
+    out, gap = set(), cfg["dispatch"]["hard_gap_min"]
     for mine in by.values():
-        mine.sort(key=lambda x: (x[0], x[2]["id"]))
-        for (start, _a, p), (_s, add, r) in zip(mine, mine[1:]):
-            end = start + p["duration_min"]
-            go = rules.drive_min(refs.ends(p).get("last"), refs.ends(r).get("first"), end) or 0
-            latest = add + (r["depart_min"] if r.get("shift_min") is None else r["shift_min"] - s["before_min"] - r["duration_min"] if r["direction"] == "in" else r["shift_min"] + s["leave_within_min"])
-            if latest - (end + cfg["turnaround_min"] + go) < TIGHT_MIN:
+        mine.sort(key=lambda x: (x[0], x[1]["id"]))
+        for (before, p), (shift, r) in zip(mine, mine[1:]):
+            if p["direction"] == r["direction"] and p.get("site_id") == r.get("site_id") and 0 < shift - before <= gap and speed(r["depart_min"]) == SLOW:
                 out.add(r["id"])
     return out
 
 
+def reserved(refs: tc.Refs, r: dict) -> Optional[str]:
+    """Who the trip's zone is reserved for, when nobody was put on it by hand."""
+    if r.get("driver_id") or r.get("outside"):
+        return None
+    return next((z["reserved_name"] for z in (refs.zones.get(i) for i in r.get("zone_ids") or []) if z and z.get("reserved") and z.get("reserved_name")), None)
+
+
 def marks(refs: tc.Refs, cfg: dict, r: dict, hard: set) -> str:
-    """What the company writes after a driver's name."""
-    d = refs.drivers.get(r.get("driver_id"))
-    if not d:
-        return ""
+    """What the company writes after a name."""
+    d = refs.drivers.get(r.get("driver_id")) or {}
     return " ".join(m for m, on in ((CAR_ON_BUS, d.get("private_car") and _bus(r, cfg)), (FAR, any((refs.zones.get(z) or {}).get("far") for z in r.get("zone_ids") or [])), (TIGHT, r["id"] in hard)) if on)
 
 
 def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
-    """Everything of this site's sheet of `day`, and what a person added for it."""
+    """Everything of this site's sheet of `day`, and what a person added for it. A trip without a driver says who has it: the person its zone is
+    reserved for, or its outside vehicle, by name or by number. The numbers are this day's own; a departure after midnight that belongs to a
+    vehicle of the next plan day says so only when that vehicle has a name."""
     rows = []
     for d, r in sheet.rows_of(refs.org_id, site_id, day).values():
         rows.append(((d - day).days * 1440, r))
@@ -123,7 +128,11 @@ def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
     rows = [(add + (r["shift_min"] if r.get("shift_min") is not None else r["depart_min"]), add, r) for add, r in rows if rules.live(r)]
     if not rows:
         return None
-    hard = tight(refs, cfg, day)
+    hard, cars = tight(refs, cfg, day), {}
+    for add in {add for _m, add, _r in rows}:
+        for v in hired.of_day(refs.org_id, day + timedelta(days=add // 1440)):
+            if v["name"] or not add:
+                cars.update({t["trip"]: v for t in v["trips"]})
     out, late, last = [f"*{msgs.day_ar(day)}*", f"*{refs.sites[site_id]['name']}*"], False, None
     for m, _add, r in sorted(rows, key=lambda x: (x[0] >= 1440, x[2]["direction"] == "out", x[0], *_written(refs, x[2]))):
         if m >= 1440 and not late:
@@ -132,11 +141,15 @@ def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
         if (m, r["direction"]) != last:
             last = (m, r["direction"])
             out += ["", title(r["direction"], m)]
-        name = (refs.drivers.get(r.get("driver_id")) or {}).get("name") or ""            # a line with a name does not say what he drives
-        out.append(" ".join(x for x in (_zones(refs, r), msgs.BUS if _bus(r, cfg) and not name else "", name or (msgs.HIRED if r.get("outside") else ""), marks(refs, cfg, r, hard)) if x))
-    bare = [add for _m, add, r in rows if not r.get("driver_id") and not r.get("outside")]
+        v = None if r.get("driver_id") else cars.get(r["id"])
+        name = (refs.drivers.get(r.get("driver_id")) or {}).get("name") or reserved(refs, r) or (v and (v["name"] or f"{msgs.HIRED} {tc.ar_digits(v['n'])}")) or ""
+        who = name or " ".join(x for x in (msgs.BUS if _bus(r, cfg) else "", msgs.HIRED if r.get("outside") else "") if x)      # a line with a name does not say what he drives
+        out.append(" ".join(x for x in (_zones(refs, r), who, marks(refs, cfg, r, hard) if name else "") if x))
+    nobody = [(add, r["id"]) for _m, add, r in rows if not r.get("driver_id") and not r.get("outside") and not reserved(refs, r) and not (cars.get(r["id"]) or {}).get("name")]
+    bare = [add for add, i in nobody if i not in cars]
     text = "\n".join(out)
-    return {"site": site_id, "text": text, "mark": _mark(text), "trips": len(rows), "bare": len(bare), "bare_later": sum(a > 0 for a in bare), "outside": sum(bool(r.get("outside")) for _m, _a, r in rows)}
+    return {"site": site_id, "text": text, "mark": _mark(text), "trips": len(rows), "bare": len(bare), "bare_later": sum(a > 0 for a in bare), "outside": sum(bool(r.get("outside")) for _m, _a, r in rows),
+            "unnamed": len({cars[i]["n"] for _a, i in nobody if i in cars}), "unnamed_trips": len(nobody) - len(bare)}
 
 
 # ── one message for each driver ─────────────────────────────────────────────
@@ -192,9 +205,27 @@ def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list) -> dict:
             out += ["", *trip(refs, r, m)]
             if len(buses) > 1 and r.get("vehicle_id"):
                 out.append(f"{msgs.BUS} {(refs.vehicles.get(r['vehicle_id']) or {}).get('no') or ''}")
+    return {"driver": did, "name": d.get("name") or "", "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _said(mine)}
+
+
+def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] = None) -> dict:
+    """The same message for a person from outside the company whose name was written on a vehicle."""
+    out, dark = [f"*{name}*", f"*{msgs.day_ar(day)}*"], False
+    mine = sorted(mine, key=lambda r: (r["depart_min"], r["id"]))
+    for r in mine:
+        if r["depart_min"] >= 1440 and not dark:
+            dark = True
+            out += ["", night(day + timedelta(days=1))]
+        out += ["", *trip(refs, r, r["depart_min"])]
+    if not mine:
+        out += ["", "لا توجد لك رحلات في هذا اليوم."]
+    return {"driver": f"hired:{name}", "name": name, "n": n, "hired": True, "bus": None, "trips": len(mine), "from": mine[0]["depart_min"] if mine else None, "text": "\n".join(out), "mark": _said(mine)}
+
+
+def _said(mine: list) -> str:
     # what makes a copied message old: this day's own trips. Those of the next plan day come with that day's messages.
     same = [[r["direction"], r.get("shift_min"), r["depart_min"], r.get("vehicle_id"), r.get("site_id"), r.get("zone_ids"), r.get("expected"), r.get("points"), r.get("note")] for r in sorted(mine, key=lambda r: (r["depart_min"], r["id"]))]
-    return {"driver": did, "name": d.get("name") or "", "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _mark(same)}
+    return _mark(same)
 
 
 # ── what the screen asks for ────────────────────────────────────────────────
@@ -216,6 +247,12 @@ def of_day(org_id: str, day: date) -> dict:
     held = {k for k, x in seen.items() if x["driver_id"] and k in refs.drivers}
     drivers = [state(k, driver(refs, k, day, *by.get(k, ([], [])))) for k in {*(k for k, v in by.items() if v[0]), *held}]
     drivers = [d for d in drivers if d["trips"] or d["state"] == "changed"]
+    rows, named = tp.get_day(org_id, day).rows, {f"hired:{v['name']}": v for v in hired.of_day(org_id, day) if v["name"]}
+    for k in {*named, *(k for k in seen if str(k).startswith("hired:"))}:                # a person whose name was taken off again still holds the old message
+        v = named.get(k) or {"trips": [], "n": None}
+        x = state(k, outsider(refs, k[6:], day, [rows[t["trip"]] for t in v["trips"] if t["trip"] in rows], v["n"]))
+        if x["trips"] or x["state"] == "changed":
+            drivers.append(x)
     groups = [state(i, g) for i in refs.sites for g in [group(refs, cfg, i, day)] if g]
     return {"day": day.isoformat(), "groups": groups, "drivers": sorted(drivers, key=lambda d: (d["from"] is None, d["from"], d["name"]))}
 
@@ -226,6 +263,6 @@ def copied(org_id: str, day: date, user: dict, what: str, key: str, mark: str) -
     got = next((g for g in x["drivers" if what == "driver" else "groups"] if g["driver" if what == "driver" else "site"] == key), None)
     if not got or got["mark"] != mark:
         raise tc.bad("تغيّرت الرحلات الآن. راجع الرسالة ثم انسخها.", "The trips have just changed. Read the message again, then copy it.", 409)
-    supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": key if what == "driver" else None, "plan_date": day.isoformat(), "plan_ids": [], "channel": "copy", "kind": what,
-                                          "body": got["text"], "status": "copied", "reason": mark, "provider_id": None if what == "driver" else key, "created_by": user["id"]}).execute()
+    supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": key if what == "driver" and not key.startswith("hired:") else None, "plan_date": day.isoformat(), "plan_ids": [], "channel": "copy", "kind": "hired" if key.startswith("hired:") else what,
+                                          "body": got["text"], "status": "copied", "reason": mark, "provider_id": None if what == "driver" and not key.startswith("hired:") else key, "created_by": user["id"]}).execute()
     return {"ok": True}

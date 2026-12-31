@@ -49,6 +49,12 @@ def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int
             "cut": cut}
 
 
+def quick_count(day: DayInput, travel, ids: list) -> int:
+    """About how many vehicles these trips need: a count in one pass, never less than the careful one starts from."""
+    b = _board(day, travel, ids)
+    return len(_greedy(b, lambda c: b.run(b.slots[0], c) is not None)) if b else 0
+
+
 def _board(day: DayInput, travel, ids: list):
     """These trips, and one person who may drive any of them."""
     ids = set(ids)
@@ -59,7 +65,7 @@ def _board(day: DayInput, travel, ids: list):
 def refit(day: DayInput, travel, vehicles: list, ids: list) -> list:
     """The day has changed a little after its vehicles were counted: each of them keeps what it still has and can still drive, and
     the trips of `ids` that are in none go where they fit with the fewest empty kilometres, or into a new one.
-    vehicles: lists of trip ids. Gives [{"kind", "trips": [(trip, start)]}] in the same order (one may be empty now), the new ones after them."""
+    vehicles: lists of trip ids. Gives [{"kind", "trips": [(trip, start, minutes)]}] in the same order (one may be empty now), the new ones after them."""
     b = _board(day, travel, ids)
     if b is None:
         return [{"kind": "bus", "trips": []} for _ in vehicles]
@@ -83,7 +89,7 @@ def refit(day: DayInput, travel, vehicles: list, ids: list) -> list:
             out[out.index([])] = [i]
         else:
             out.append([i])
-    return [{"kind": "car" if c and all(b.small[i] for i in c) else "bus", "trips": [(b.trips[i].id, int(t)) for i, t in zip(c, b.run(slot, c).starts)] if c else []} for c in out]
+    return [{"kind": "car" if c and all(b.small[i] for i in c) else "bus", "trips": [(b.trips[i].id, int(t), int(b.busy[i])) for i, t in zip(c, b.run(slot, c).starts)] if c else []} for c in out]
 
 
 def _count(b: Board, chains: list) -> tuple:

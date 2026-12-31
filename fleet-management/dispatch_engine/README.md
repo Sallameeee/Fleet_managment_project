@@ -103,6 +103,12 @@ day. `checker.py` imports none of them and works every rule out again from the r
 The solver does a fixed amount of work (`effort`), so the same input gives the same plan. Only when `time_limit_s` ends the search
 first does that no longer hold, and then `plan.solver["reproducible"]` is false.
 
+## While it works
+
+A job may carry `"progress": <file>`. The engine then writes to that file, every two seconds, the stage it is in and the best plan so far
+(`progress.py` has the shape). It costs about a second in a whole plan and changes nothing in it. The module copies it to
+`tr_dispatch.progress`, so `GET /plans/{id}` gives it as `progress` while the plan is queued or running, and it is erased at the end.
+
 ## In the transport module
 
 `python -m dispatch_engine` runs one job in a process of its own (JSON in, JSON out, see `__main__.py`), so a minute of planning never
@@ -124,6 +130,8 @@ holds up the server. `transport_dispatch.py` turns a saved day into the input ab
 | `POST /{day}/changes` `{changes, look}` | a driver is off or late, a bus broke, a trip is given to somebody: the difference as a plan of its own, to apply or undo like any other. An empty list covers for whoever is written as off |
 | `GET /{day}/candidates/{trip}` | the same as for a proposal, in the day |
 | `GET /{day}/messages` | the list for the group (one sheet, one list) and each driver's message, ready to paste, and which were changed after they were copied (`transport_texts.py`) |
+| `GET /{day}/hired/names` | names written on outside vehicles before, each with the areas it went to |
+| `PUT /{day}/hired/{n}` `{name}` | who drives outside vehicle `n` of an applied day: the name goes on all of its trips in the group list. `null` takes it off (`transport_hired.py`) |
 | `POST /{day}/messages/copied` | remembers that a text was copied. Nothing is ever sent |
 
 What a person decided by hand is locked, and a new proposal starts from it: his trips, who is off, which bus is broken. The trips of a
