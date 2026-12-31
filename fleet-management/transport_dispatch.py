@@ -838,6 +838,8 @@ def revise(org_id: str, pid: str, user: dict, asks: list, look: bool = False) ->
 def back(org_id: str, pid: str) -> dict:
     """The last correction is taken back: the proposal is exactly what it was before it."""
     _r, _day = _proposal(org_id, pid)
+    if not _asked(pid):                                      # pressed once more than there are corrections
+        raise tc.bad("لا يوجد تعديل للتراجع عنه.", "There is no change to undo.", 409)
     _step({"org": org_id, "id": pid, "back": True})
     return one(org_id, pid)
 
