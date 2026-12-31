@@ -255,6 +255,9 @@ app.include_router(_transport_day.router)
 from routers import transport_dispatch as _transport_dispatch  # noqa: E402
 
 app.include_router(_transport_dispatch.router)
+from routers import transport_itrack as _transport_itrack  # noqa: E402
+
+app.include_router(_transport_itrack.router)
 
 
 @app.on_event("startup")
@@ -268,7 +271,9 @@ def _start_transport() -> None:
     live = os.getenv("RAILWAY_ENVIRONMENT_NAME") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("TRANSPORT_WORKERS") == "1"
     if transport_core.enabled() and live:
         import transport_engine
+        import transport_itrack
         import transport_sim
 
         transport_engine.start_worker()
         transport_sim.start_worker()
+        transport_itrack.start_worker()  # the vehicles of the company's iTrack account; refuses to start anywhere but Railway

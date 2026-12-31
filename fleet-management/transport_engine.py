@@ -603,9 +603,34 @@ def device_fresh(lv: Live, at: datetime) -> bool:
     return d is not None and (at - d).total_seconds() < float(tc.settings(lv.org)["device_silent_min"]) * 60
 
 
-def _place(org_id: str, vehicle_id: str, p: dict, source: str) -> None:
+def place_gps(org_id: str, vehicle_id: str, p: dict) -> None:
+    """Where the company's own tracking account says the vehicle is (transport_itrack.py). Only its place on the map: the
+    running trip, its stops and the driver's numbers stay with the driver's app."""
     old = _pos.get(vehicle_id)
-    if old and old["at"] > p["at"]:
+    if not (old and old["source"] == "itrack" and old["at"] >= p["at"]):
+        _place(org_id, vehicle_id, p, "itrack")
+
+
+def forget_gps(vehicle_id: str) -> None:
+    """Its tracking device was changed or taken off: the place that device gave goes with it."""
+    with _lock:
+        p = _pos.get(vehicle_id)
+        if p and p["source"] == "itrack":
+            _pos.pop(vehicle_id)
+            _changed.discard(vehicle_id)
+    supabase.table("tr_positions").delete().eq("vehicle_id", vehicle_id).eq("source", "itrack").execute()
+
+
+def _place(org_id: str, vehicle_id: str, p: dict, source: str) -> None:
+    """One place per vehicle. The tracking account wins over the driver's phone while its last place is younger than
+    `device_silent_min`; after that the newer of the two is shown."""
+    old = _pos.get(vehicle_id)
+    if old and "itrack" in (source, old["source"]) and "phone" in (source, old["source"]):
+        gps = p if source == "itrack" else old
+        fresh = (tc.now_utc() - gps["at"]).total_seconds() < float(tc.settings(org_id)["device_silent_min"]) * 60
+        if fresh and source == "phone" or not fresh and old["at"] > p["at"]:
+            return
+    elif old and old["at"] > p["at"]:
         return
     still = (old or {}).get("still_since")
     if not old or dist_m(old["a_lat"], old["a_lng"], p["lat"], p["lng"]) > 60:

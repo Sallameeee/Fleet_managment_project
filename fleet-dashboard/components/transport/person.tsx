@@ -12,6 +12,7 @@ import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act, addDays, clock, fromInput, toInput, dayName, phoneShow, shortName, today, type Absence, type Bus, type Driver, type Pref, type Row } from "@/lib/transport";
 import { PlaceSearch } from "./places";
+import { TrackerFact } from "./itrack";
 import { DriverRating } from "./rating";
 import { paceOfTrip, paceText } from "./pace";
 import { useGet, useTransport } from "./store";
@@ -101,6 +102,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
           <Fact k={tx("Owner", "الملكية")}>{b!.ownership === "subcontractor" ? b!.contractor || tx("Subcontractor", "متعاقد") : tx("The company", "الشركة")}</Fact>
           <Fact k={shared.length ? tx("Usual drivers", "السائقون المعتادون") : tx("Usual driver", "السائق المعتاد")}>{mates.map((q) => q.name).join(sep(lang)) || "–"}</Fact>
         </>}
+        {b && b.status !== "removed" && <TrackerFact id={b.id} />}
         <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{usual.length > 1 ? tx("Usual lines", "الخطوط المعتادة") : tx("Usual line", "الخط المعتاد")}</dt><dd className="mt-0.5 text-fg">{usual.length ? usual.map((l) => l.name).join(sep(lang)) : <span className="text-muted">{kind === "driver" ? tx("None", "لا يوجد") : tx("Spare", "احتياطية")}</span>}</dd></div>
       </dl>
       {shared.length > 0 && <p className="note mt-4"><Ic n="people" size={16} className="mt-0.5" /><span>{d ? tx(`Shares bus ${refs.bus.get(d.usual_vehicle_id!)?.no} with ${shared.map((q) => q.name).join(" and ")}.`, `يتشارك الحافلة ${refs.bus.get(d.usual_vehicle_id!)?.no} مع ${shared.map((q) => q.name).join(" و")}.`) : <>{tx("Shared by:", "يتشاركها:")}{mates.map((q) => <span key={q.id} className="block"><bdi>{q.name}</bdi>{hoursText(q, tx, lang) ? <span className="text-muted">{sep(lang)}{hoursText(q, tx, lang)}</span> : null}</span>)}</>}</span></p>}

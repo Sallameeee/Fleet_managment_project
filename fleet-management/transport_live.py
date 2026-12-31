@@ -14,6 +14,7 @@ from typing import Optional
 
 import transport_core as tc
 import transport_engine as eng
+import transport_itrack as itrack
 import transport_plan as tp
 import transport_rules as rules
 
@@ -71,6 +72,33 @@ def called_off(rows: list) -> dict:
     return out
 
 
+def view(lv: eng.Live, now: datetime) -> dict:
+    """A running trip, with the vehicle where its own tracking device says it is when that is fresh. Stops and lateness come
+    from the driver's app only: when the app is silent they are left out, never guessed from an old place."""
+    v = lv.view(now)
+    g = itrack.on_map(lv.vehicle_id, now)
+    if g and g["fresh"]:
+        blind = v["lost"]
+        v.update(lat=g["lat"], lng=g["lng"], kmh=g["kmh"], heading=g["heading"], at=g["at"], ago_s=g["ago_s"], source="itrack", gps=g["state"], lost=False)
+        if blind:
+            v.update(by_gps=True, delay_s=None, end_eta=None, not_moving=False, next={**v["next"], "eta": None} if v["next"] else None)
+    return v
+
+
+def drivers_now(today_rows: list, last_night: list, m: float) -> dict:
+    """{vehicle: the row of today's plan that says who drives it}: the trip it should be on, else the next one, else the last."""
+    best: dict = {}
+    for rows, at in ((today_rows, m), (last_night, m + 1440)):
+        for r in rows:
+            v, a, b = r.get("vehicle_id"), r["depart_min"], r["depart_min"] + r["duration_min"]
+            if not v or not r.get("driver_id") or r["status"] != "planned" or (rows is last_night and b + 15 < at):
+                continue
+            rank = (0, 0) if a - 30 <= at <= b + 15 else (1, a - at) if a > at else (2, at - b)
+            if v not in best or rank < best[v][0]:
+                best[v] = (rank, r)
+    return {v: r for v, (_, r) in best.items()}
+
+
 def status_of(r: dict, now_min: float) -> str:
     if r["status"] in ("cancelled", "merged"):
         return r["status"]
@@ -109,7 +137,7 @@ def look(refs: tc.Refs, d: tp.Day, now: Optional[datetime] = None) -> tuple:
             lv = eng.by_row(r["id"])
             if lv is None:
                 continue
-            v = lv.view(now)
+            v = view(lv, now)
             s.update(v)
             late = float(cfg["late_min"])
             s["late"] = bool(v["delay_s"] is not None and v["delay_s"] > (late * 60 if (v["done_n"] or 0) else 300))
@@ -215,21 +243,32 @@ def today(org_id: str, day: Optional[date] = None) -> dict:
     refs = tc.refs(org_id)
     now = tc.now_utc()
     states, att = look(refs, d, now)
-    extra = []
+    extra, y = [], None
     if day == tc.today():                                    # last night's trips still on the road
         y = tp.get_day(org_id, day - timedelta(days=1))
         extra = [r for r in y.rows.values() if r.get("trip_id") and not r.get("ended_at") and r["status"] == "planned" and eng.by_row(r["id"])]
         for r in extra:
-            states[r["id"]] = {"s": "running", **eng.by_row(r["id"]).view(now)}
+            states[r["id"]] = {"s": "running", **view(eng.by_row(r["id"]), now)}
     busy = {r["vehicle_id"] for r in list(d.rows.values()) + extra if states[r["id"]]["s"] == "running"}
-    parked = []
+    parked, gps = [], []
+    if y is not None:                                        # today only: the vehicles of the company's tracking account that are not on a trip
+        who, linked = drivers_now(list(d.rows.values()), list(y.rows.values()), tc.minute_of(day, now)), itrack.linked(org_id)
+        for vid, x in refs.vehicles.items():
+            if vid in busy or x.get("status") == "removed":
+                continue
+            g, p = itrack.on_map(vid, now), eng._pos.get(vid)
+            if g or vid in linked:                           # its device is silent: the last place anybody saw it, with its time
+                g = g or {"state": "offline", **({"lat": round(p["lat"], 5), "lng": round(p["lng"], 5), "at": p["at"].isoformat(), "ago_s": max(0, round((now - p["at"]).total_seconds()))} if p else {})}
+                r = who.get(vid) or {}
+                gps.append({"v": vid, "driver_id": r.get("driver_id"), "row": r.get("id"), **{k: z for k, z in g.items() if k != "fresh"}})
+    seen = {g["v"] for g in gps}
     for vid in refs.vehicles:
         p = eng._pos.get(vid)
-        if p and vid not in busy and (now - p["at"]).total_seconds() < 3600 * 14:
+        if p and vid not in busy and vid not in seen and (now - p["at"]).total_seconds() < 3600 * 14:
             parked.append({"v": vid, "lat": round(p["lat"], 5), "lng": round(p["lng"], 5), "at": p["at"].isoformat(), "kmh": round((p["speed"] or 0) * 3.6),
                            "heading": p["heading"], "src": p["source"]})
     out = {"day": day.isoformat(), "now": now.isoformat(), "minute": round(tc.minute_of(day, now)), "revision": d.revision, "published_at": d.meta.get("published_at"),
-           "states": states, "attention": att, "sum": tally(list(d.rows.values()), states, att), "parked": parked,
+           "states": states, "attention": att, "sum": tally(list(d.rows.values()), states, att), "parked": parked, "gps": gps,
            "extra": [tp.row_out(r) for r in extra]}
     if len(_cache) > 40:
         _cache.clear()

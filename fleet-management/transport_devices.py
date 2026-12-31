@@ -198,8 +198,10 @@ def _touch(f: dict, devs: dict, now: datetime) -> None:
 
 def state(org_id: str) -> dict:
     now = tc.now_utc()
-    feeds = tc.rows(supabase.table("tr_feeds").select("id, name, provider, key_prefix, active, simulated, last_used_at, created_at, revoked_at").eq("org_id", org_id).order("created_at"))
-    devs = tc.all_rows(lambda: supabase.table("tr_devices").select("id, device_ref, label, vehicle_id, last_seen_at, first_seen_at").eq("org_id", org_id).order("device_ref"))
+    feeds = tc.rows(supabase.table("tr_feeds").select("id, name, provider, key_prefix, active, simulated, last_used_at, created_at, revoked_at").eq("org_id", org_id).neq("provider", "itrack").order("created_at"))
+    ours = {f["id"] for f in feeds}                          # the iTrack account has a screen of its own (transport_itrack.py)
+    devs = [{k: v for k, v in x.items() if k != "feed_id"} for x in tc.all_rows(lambda: supabase.table("tr_devices").select("id, device_ref, label, vehicle_id, last_seen_at, first_seen_at, feed_id").eq("org_id", org_id).order("device_ref"))
+            if not x["feed_id"] or x["feed_id"] in ours]
     for f in feeds:
         f["receiving"] = bool(f["active"] and f["last_used_at"] and (now - eng._dt(f["last_used_at"])).total_seconds() < 900)
     import transport_sim

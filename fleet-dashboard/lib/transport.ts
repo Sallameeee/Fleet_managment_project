@@ -47,15 +47,20 @@ export type Scope = "on" | "day" | "until";
 export type Why = { code: string; [k: string]: unknown };
 export type Suggest = Record<string, { ids: string[]; driver?: { driver_id: string; vehicle_id: string | null; bus: string; fit: string; score: number; why: Why[] }[]; bus?: { vehicle_id: string; fit: string; spare: number; used: number }[] }>;
 
+export type GpsState = "moving" | "stopped" | "offline";
+/** A bus of the company's tracking account that is not on a trip now. `row` = the trip that says who drives it today. */
+export type GpsBus = { v: string; state: GpsState; lat?: number; lng?: number; at?: string; ago_s?: number; kmh?: number | null; heading?: number | null; driver_id: string | null; row: string | null };
 export type LiveState = {
   s: "upcoming" | "running" | "done" | "done_late" | "missed" | "cancelled" | "merged"; need?: string; open?: boolean; red?: boolean; late?: boolean; ok?: "sent" | "seen" | "confirmed";
-  trip_id?: string; lat?: number | null; lng?: number | null; kmh?: number | null; heading?: number | null; at?: string | null; ago_s?: number | null; source?: "device" | "phone";
+  trip_id?: string; lat?: number | null; lng?: number | null; kmh?: number | null; heading?: number | null; at?: string | null; ago_s?: number | null; source?: "device" | "phone" | "itrack";
+  /** What the vehicle's own tracking device says; `by_gps` = only the device is heard, the driver's app is silent. */
+  gps?: GpsState; by_gps?: boolean;
   next?: { id: string; name: string; k: number; eta: string | null; planned: string | null; at_stop: boolean } | null; stops_n?: number; done_n?: number; delay_s?: number | null; pct?: number; end_eta?: string | null;
   lost?: boolean; not_moving?: boolean; still_s?: number; off_route?: boolean;
 };
 export type Attention = { id: string; kind: string; red: boolean; in_min: number; late_min?: number; problem?: string; note?: string; since?: string; why?: string; was?: string; other?: string; eta?: string; seen?: boolean };
 export type Tally = { lines: number; open?: number; covered: number; uncovered: number; need: number; trips: number; done: number; late: number; running: number; upcoming: number; missed: number; confirmed: number; to_confirm: number };
-export type TodayOut = { day: string; now: string; minute: number; revision: number; published_at: string | null; states: Record<string, LiveState>; attention: Attention[]; sum: Tally; parked: { v: string; lat: number; lng: number; at: string; kmh: number; heading: number | null; src: string }[]; extra: Row[] };
+export type TodayOut = { day: string; now: string; minute: number; revision: number; published_at: string | null; states: Record<string, LiveState>; attention: Attention[]; sum: Tally; parked: { v: string; lat: number; lng: number; at: string; kmh: number; heading: number | null; src: string }[]; gps?: GpsBus[]; extra: Row[] };
 
 /* ---------------------------------------------------------------- calls --- */
 export class ApiError extends Error {

@@ -12,6 +12,7 @@ import { useToast } from "@/lib/toast";
 import { act, clock, dayName, fold, phoneShow, toInput, fromInput, today, type Settings } from "@/lib/transport";
 import { WaBubble } from "@/components/transport/plan-publish";
 import { PrefDialog, PrefRow } from "@/components/transport/person";
+import { ItrackPanel, type Itrack } from "@/components/transport/itrack";
 import { SitesTab } from "@/components/transport/sites";
 import { useGet, useTransport } from "@/components/transport/store";
 
@@ -117,6 +118,7 @@ function Tracking() {
   const { refs, me } = useTransport();
   const toast = useToast();
   const { data: d, reload } = useGet<Dev>("/devices", 20000);
+  const it = useGet<Itrack>("/itrack", 15000);
   const { data: set, save } = useSettings();
   const [pop, setPop] = useState<null | "feed" | "paste">(null);
   const [key, setKey] = useState<string | null>(null);
@@ -130,7 +132,8 @@ function Tracking() {
   const link = async (ref: string, vid: string) => { try { await act("/devices/link", { device: ref, vehicle_id: vid || null }); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (e) { toast.error((e as Error).message); } };
   return (
     <div>
-      <div className={`note mb-6 ${on ? "note-good" : ""}`}><Dot tone={on ? "good" : "none"} hollow={!on} /><div><p className="font-medium text-fg">{on ? tx("Receiving positions from the bus devices.", "نستقبل مواقع الحافلات من أجهزتها.") : tx("No device provider is connected.", "لا يوجد مزود أجهزة متصل.")}</p><p className="mt-0.5 text-[13.5px] text-body">{on ? tx(`${d.from_devices} buses by device, ${d.from_phones} by the driver's phone.`, `${num(d.from_devices, lang)} حافلة عبر أجهزتها، و${num(d.from_phones, lang)} عبر هاتف السائق.`) : tx("Buses are followed through the driver's phone during the trip. Planning, publishing and confirming never depend on tracking.", "تُتابع الحافلات عبر هاتف السائق أثناء الرحلة. التخطيط والنشر والتأكيد لا تعتمد على التتبع أبدًا.")}</p></div></div>
+      {it.data?.on && <ItrackPanel d={it.data} reload={it.reload} />}
+      {(!it.data?.on || feeds.length > 0) && <div className={`note mb-6 ${on ? "note-good" : ""}`}><Dot tone={on ? "good" : "none"} hollow={!on} /><div><p className="font-medium text-fg">{on ? tx("Receiving positions from the bus devices.", "نستقبل مواقع الحافلات من أجهزتها.") : tx("No device provider is connected.", "لا يوجد مزود أجهزة متصل.")}</p><p className="mt-0.5 text-[13.5px] text-body">{on ? tx(`${d.from_devices} buses by device, ${d.from_phones} by the driver's phone.`, `${num(d.from_devices, lang)} حافلة عبر أجهزتها، و${num(d.from_phones, lang)} عبر هاتف السائق.`) : tx("Buses are followed through the driver's phone during the trip. Planning, publishing and confirming never depend on tracking.", "تُتابع الحافلات عبر هاتف السائق أثناء الرحلة. التخطيط والنشر والتأكيد لا تعتمد على التتبع أبدًا.")}</p></div></div>}
       {me.can_admin && set && <SettingRow title={tx("Use the driver's phone when a device is silent for", "التحول إلى هاتف السائق إذا انقطع الجهاز لمدة")} hint={tx("The device comes first; the phone fills in. A trip is never counted twice.", "الجهاز أولًا، والهاتف بديل عنه. ولا تُحسب الرحلة مرتين.")}><Num label={tx("Minutes", "دقائق")} value={set.settings.device_silent_min} min={1} max={30} unit={tx("minutes", "دقائق")} disabled={false} onSave={(n) => void save({ device_silent_min: n })} /></SettingRow>}
       <Section title={tx("Connections", "الاتصالات")} className="mt-8" action={me.can_admin ? <button className={`btn btn-sm ${feeds.length ? "btn-line" : "btn-primary"}`} onClick={() => { setName(""); setPop("feed"); }}><Ic n="plus" size={14} />{tx("New connection", "اتصال جديد")}</button> : null}>
         {feeds.length ? <ul>{feeds.map((f) => <li key={f.id} className="flex items-center gap-4 border-t border-line py-3 last:border-b"><span className="min-w-0 flex-1"><span className="block font-medium text-fg">{f.name}</span><span className="block text-[13px] text-muted"><bdi className="font-mono">{f.key_prefix}…</bdi></span></span><Chip tone={f.receiving ? "good" : "none"}>{f.receiving ? tx("Receiving", "يستقبل") : f.last_used_at ? tx(`Silent since ${fmtDateTime(f.last_used_at, "en")}`, `صامت منذ ${fmtDateTime(f.last_used_at, lang)}`) : tx("Waiting for the first position", "بانتظار أول موقع")}</Chip>{me.can_admin && <Menu label={tx("Actions", "إجراءات")} items={[{ label: tx("Revoke the key", "إلغاء المفتاح"), icon: "trash", danger: true, onClick: () => setDrop(f.id) }]} />}</li>)}</ul>
