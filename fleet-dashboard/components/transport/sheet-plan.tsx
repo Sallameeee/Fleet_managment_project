@@ -12,7 +12,7 @@ import { Bus as Plate, Confirm, Dialog, Drawer, Empty, ErrorNote, Field, Ic, Men
 import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
-import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, today, toInput, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
+import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, toInput, workday, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import type { Head } from "./dispatch";
 import { Messages, type Texts } from "./messages";
 import { PersonDrawer } from "./person";
@@ -36,7 +36,7 @@ export function SheetPlan() {
   const { refs, me } = useTransport();
   const toast = useToast();
   const router = useRouter(), path = usePathname(), params = useSearchParams();
-  const now = today(), next = today(1);
+  const now = workday(refs), next = workday(refs, 1);
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day")! : next;
   const plan = usePlan(day);
   const sheets = useGet<{ sheets: Import[] }>(`/sheets/day/${day}`);

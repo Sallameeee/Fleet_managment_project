@@ -10,7 +10,7 @@ import { Confirm, Dialog, Empty, ErrorNote, Ic, Menu, PageHeader, Sk, Stat, Stat
 import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
-import { act, alive, api, ApiError, dayName, today, type Row } from "@/lib/transport";
+import { act, alive, api, ApiError, dayName, workday, type Row } from "@/lib/transport";
 import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
 import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
@@ -27,7 +27,7 @@ export default function DispatchPage() {
   const { refs, me, reload } = useTransport();
   const toast = useToast();
   const router = useRouter(), params = useSearchParams();
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day")! : today(1), want = params.get("id");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day")! : workday(refs, 1), want = params.get("id");
   const plan = usePlan(day);
   const list = useGet<{ plans: Head[] }>(`/dispatch/${day}`);
   const all = useMemo(() => (list.data?.plans ?? []).filter((p) => p.kind === "day" && p.plan_date === day), [list.data, day]);
@@ -59,7 +59,7 @@ export default function DispatchPage() {
 
   const rowOf = useCallback((id: string) => plan.byId.get(id), [plan.byId]);
   const live = plan.rows.filter((r) => alive(r) && r.site_id && sites.includes(r.site_id)), given = live.filter((r) => r.driver_id).length, bare = refs.drivers.filter((d) => noHours(refs, d.id)), nowhere = homeless(refs);
-  const past = day < today() || x?.usable?.code === "over";
+  const past = day < workday(refs) || x?.usable?.code === "over";
   const pick = (id: string | null) => router.replace(`/transport/plan/drivers?day=${day}${id ? `&id=${id}` : ""}`, { scroll: false });
 
   const run = async (fn: () => Promise<unknown>, ok?: string, undo?: () => void, stay = false) => {
@@ -145,7 +145,7 @@ export default function DispatchPage() {
           {refs.sites.length > 1 && <h2 className="t-sec mb-3">{sitesText(x.sites, refs, lang)}</h2>}
           <StatRow cols={3}>
             <Stat label={tx("Trips with a driver", "رحلات لها سائق")} value={num(s.covered, lang)} delta={tx(`of ${num(s.trips + left + (s.outside ?? 0), "en")}, on ${driversN(s.drivers_used, "en")}`, `من ${num(s.trips + left + (s.outside ?? 0), lang)}، على ${after(driversN(s.drivers_used, lang))}`) + (s.outside ? tx(`, ${num(s.outside, "en")} from outside`, `، و${tripsN(s.outside, lang)} من الخارج`) : "")} />
-            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang, refs) ? tx(`need about ${hiredText(s, tx, "en", refs)} from outside`, `تحتاج نحو ${hiredText(s, tx, lang, refs)} من الخارج`) : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
+            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang, refs) ? tx(`need about ${hiredText(s, tx, "en", refs)} from outside`, `تحتاج نحو ${hiredText(s, tx, lang, refs)} من الخارج`) : s.outside ? tx("the rest are covered from outside", "الباقي تغطيه سيارات من الخارج") : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
             <Stat label={tx("Longest day", "أطول يوم")} value={hoursN(s.longest_day_min, lang)} delta={s.days_over_soft > 0 ? tx(`${driversN(s.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
           </StatRow>
           <ByHand asks={asks} refs={refs} rowOf={rowOf} busy={busy} onBack={fix.can ? () => void back() : undefined} />

@@ -172,7 +172,9 @@ export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot }: { at: 
       : off && (all || from !== null) ? [{ kind: off, ...(off === "bus_broken" ? { bus: bus?.id } : { driver: did! }), ...(all ? {} : { from_min: from! }) }] : null;
   const seen = useLook(fix, asks), him = refs.driver.get(force?.driver ?? "")?.name ?? "";
   const yes = async () => {
-    const ok = force ? tx(`${refs.nameOf(r)} is with ${him}`, `${refs.nameOf(r)} مع ${him}`) : off === "driver_late" ? tx("The day was moved to fit", "عُدّل اليوم على تأخره") : tx("The trips were handed over", "وُزعت رحلاته على غيره");
+    const went = seen?.a?.moves.filter((m) => m.kind === "driver").length ?? 0, left = seen?.a?.moves.filter((m) => m.kind === "open").length ?? 0;
+    const both = [went > 0 && tx(`${tripsN(went, "en")} went to others`, `${tripsN(went, lang)} ${went === 1 ? "انتقلت" : went === 2 ? "انتقلتا" : "انتقلت"} إلى غيره`), left > 0 && tx(`${tripsN(left, "en")} left without a driver`, `${tripsN(left, lang)} بلا سائق`)].filter(Boolean).join(sep(lang));
+    const ok = force ? tx(`${refs.nameOf(r)} is with ${him}`, `${refs.nameOf(r)} مع ${him}`) : off === "driver_late" ? tx("The day was moved to fit", "عُدّل اليوم على تأخره") : both || tx("Recorded", "تم التسجيل");
     if (asks && await fix.say(asks, ok)) { if (force) { setForce(null); go(did ? { driver: did } : null); } else onClose(); }
   };
   const Back = ({ to, label }: { to: () => void; label: string }) => <button type="button" className="btn btn-icon btn-sm -ms-1.5 me-1.5 align-middle" aria-label={label} title={label} onClick={to}><Ic n="back" size={16} flip /></button>;

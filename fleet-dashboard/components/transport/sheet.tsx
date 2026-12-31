@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, Field, Ic, Sk, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
-import { act, api, clock, dayName, shortName, today, type Dir, type Refs } from "@/lib/transport";
+import { act, api, clock, dayName, shortName, workday, type Dir, type Refs } from "@/lib/transport";
 import { useTransport } from "./store";
 import { agree, dirWord, fleet, peopleN, rowsN, tripsN } from "./words";
 
@@ -212,7 +212,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
           <Field label={tx("Work site", "موقع العمل")}><select className="field" value={site} onChange={(e) => place(e.target.value, day)}><option value="" disabled>{tx("Choose the site", "اختر الموقع")}</option>{refs.sites.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
           <Field label={tx("Day of the sheet", "يوم الشيت")}><input type="date" className="field" value={day} onChange={(e) => place(site, e.target.value)} /></Field>
         </div>
-        <p className="mt-1.5 truncate text-[13px] text-muted">{day ? <>{dayName(day, lang)}{day < today() ? <span className="text-warn">{sep(lang)}{tx("this day has passed", "هذا اليوم مضى")}</span> : null}{sep(lang)}</> : null}<bdi>{data?.file ?? name}</bdi></p>
+        <p className="mt-1.5 truncate text-[13px] text-muted">{day ? <>{dayName(day, lang)}{day < workday(refs) ? <span className="text-warn">{sep(lang)}{tx("this day has passed", "هذا اليوم مضى")}</span> : null}{sep(lang)}</> : null}<bdi>{data?.file ?? name}</bdi></p>
 
         {data?.other_site && <p className="note note-warn mt-4"><Ic n="warn" size={17} className="mt-px" /><span>{tx(`These zones look like ${data.other_site}, not ${s?.name}.`, `هذه المناطق تخص ${data.other_site}، لا ${s?.name}.`)} <button type="button" className="link" onClick={() => { const o = refs.sites.find((x) => x.name === data.other_site); if (o) place(o.id, day); }}>{tx("Change the site", "غيّر الموقع")}</button></span></p>}
 

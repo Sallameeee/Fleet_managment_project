@@ -34,7 +34,8 @@ async function toClipboard(text: string): Promise<boolean> {
   return ok;
 }
 
-export function useCopy(day: string, held: Held) {
+/** quiet: the row itself says that it was copied. */
+export function useCopy(day: string, held: Held, quiet = false) {
   const { tx } = useT();
   const toast = useToast();
   const { me } = useTransport();
@@ -47,7 +48,7 @@ export function useCopy(day: string, held: Held) {
       const now = new Date().toISOString(), seen = <T extends Copy>(y: T): T => ({ ...y, state: "copied", copied_at: now });
       if (held.data) held.put({ ...held.data, groups: held.data.groups.map((g) => (g === x ? seen(g) : g)), drivers: held.data.drivers.map((d) => (d === x ? seen(d) : d)) });
     }
-    toast.success(driver ? tx(`Copied ${x.name}'s message`, `نُسخت رسالة ${x.name}`) : tx("The list was copied", "نُسخت القائمة"));
+    if (!quiet) toast.success(driver ? tx(`Copied ${x.name}'s message`, `نُسخت رسالة ${x.name}`) : tx("The list was copied", "نُسخت القائمة"));
   };
 }
 
@@ -65,9 +66,9 @@ function Bubble({ text }: { text: string }) {
 
 export function Messages({ day, held, onClose, start = null }: { day: string; held: Held; onClose: () => void; start?: string | null }) {
   const { tx, lang } = useT();
-  const { refs } = useTransport();
+  const { refs, me } = useTransport();
   const [at, setAt] = useState<string | null>(start);
-  const copy = useCopy(day, held), d = held.data;
+  const copy = useCopy(day, held, me.can_edit), d = held.data;
   const one = d ? d.drivers.find((x) => x.driver === at) ?? d.groups.find((x) => x.site === at) ?? null : null;
   // the sheet's early departures are in the next plan day: they get their drivers with it
   const cut = refs.raw.settings.sheet?.cutoff_min ?? 180, next = dayName(addDays(day, 1), lang, { weekday: "long" });

@@ -288,6 +288,10 @@ export function today(offset = 0): string {
   const d = new Date(Date.now() + offset * 86400000);
   return df("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
+/** The plan day it is now. Where the company works from sheets a day goes on until 3 AM: at 1 AM the night of the day before is still running, and "tomorrow" is the day that begins in two hours. */
+export function workday(refs: Refs, offset = 0): string {
+  return today(offset - (refs.sites.length ? (refs.raw.settings.sheet?.cutoff_min ?? 180) / 1440 : 0));
+}
 export function addDays(day: string, n: number): string {
   const d = new Date(day + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() + n);
