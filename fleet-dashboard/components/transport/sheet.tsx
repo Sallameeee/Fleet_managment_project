@@ -2,15 +2,17 @@
 
 // A work site's daily sheet: choose the file, read one sentence, answer the few
 // rows that need a person, save. The file is read by the server and thrown
-// away; what comes back is numbers of people, never who they are.
+// away; what comes back is numbers of people. A name shows only beside a row that
+// waits for an answer, and is erased with it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Dialog, Field, Ic, Sk, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { act, api, clock, dayName, shortName, workday, type Dir, type Refs } from "@/lib/transport";
 import { useTransport } from "./store";
-import { agree, dirWord, fleet, peopleN, rowsN, tripsN } from "./words";
+import { after, agree, dirWord, fleet, peopleN, rowsN, tripsN } from "./words";
 
 type Tx = (en: string, ar: string) => string;
 export type Ask = {
@@ -18,10 +20,12 @@ export type Ask = {
   dir?: Dir; shift?: number; zones?: string[]; n?: number; was?: number; driver_id?: string | null; told?: boolean;
 };
 export type Answers = Record<string, string | number>;
+/** Row number to the employee in it: only for the rows that wait for an answer. */
+type Names = Record<string, string>;
 type Moved = { dir: Dir; off: number; shift: number; zones: string[]; n: number; kind: "car" | "bus"; was?: number };
 export type SheetCounts = { people: number; none: number; idle: number; skipped: number; trips: number; arrivals: number; departures: number; next_day: number; cars: number; no_place: number; ask_rows: number };
-type Look = { site_id: string; date: string; file: string; counts: SheetCounts; questions: Ask[]; same: boolean; other_site: string | null; prev: { version: number; file: string; at: string; by: string | null } | null; diff: { added: Moved[]; changed: Moved[]; removed: Moved[] } | null; changes: number };
-export type Import = { id: string; site_id: string; sheet_date: string; version: number; file_name: string; counts: SheetCounts; open: Ask[]; days: string[]; created_at: string; created_by_name: string | null };
+type Look = { site_id: string; date: string; file: string; counts: SheetCounts; questions: Ask[]; names?: Names; same: boolean; other_site: string | null; prev: { version: number; file: string; at: string; by: string | null } | null; diff: { added: Moved[]; changed: Moved[]; removed: Moved[] } | null; changes: number };
+export type Import = { id: string; site_id: string; sheet_date: string; version: number; file_name: string; counts: SheetCounts; open: Ask[]; names?: Names | null; days: string[]; created_at: string; created_by_name: string | null };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** An hour of the working day; past midnight it says so. */
@@ -67,7 +71,7 @@ function NoteAsk({ q, site, onAnswer }: { q: Ask; site: string; onAnswer: (v: st
   );
 }
 
-function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: string | number | undefined; onAnswer: (v: string | number | null) => void }) {
+function AskRow({ q, names, site, value, onAnswer }: { q: Ask; names?: Names | null; site: string; value: string | number | undefined; onAnswer: (v: string | number | null) => void }) {
   const { tx, lang } = useT();
   const { refs } = useTransport();
   const t = askText(q, refs, tx, lang);
@@ -80,7 +84,7 @@ function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: str
     <li className="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-line py-3.5 last:border-b">
       <span className="w-full min-w-0 sm:w-[40%]">
         <span className={cx("block text-[14px]", done ? "text-muted" : "font-medium text-fg")}>{t.title}</span>
-        <span className="block text-[13px] text-muted">{q.rows.length ? <span className="tnum">{tx(q.rows.length > 1 ? "Rows " : "Row ", q.rows.length > 1 ? "الصفوف " : "الصف ")}{q.rows.slice(0, 4).map((r) => num(r, lang).replace(/[,٬]/g, "")).join(sep(lang))}{q.rows.length > 4 ? tx(` and ${num(q.rows.length - 4, "en")} more`, ` و${num(q.rows.length - 4, lang)} غيرها`) : ""}</span> : null}{q.rows.length && t.sub ? sep(lang) : ""}{t.sub}</span>
+        <span className="block text-[13px] text-muted">{q.rows.length ? <span className="tnum">{tx(q.rows.length > 1 ? "Rows " : "Row ", q.rows.length > 1 ? "الصفوف " : "الصف ")}{q.rows.slice(0, 4).map((r, i) => <span key={r}>{i > 0 && sep(lang)}{num(r, lang).replace(/[,٬]/g, "")}{!done && names?.[r] && <> (<bdi className="text-body">{names[r]}</bdi>)</>}</span>)}{q.rows.length > 4 ? tx(` and ${num(q.rows.length - 4, "en")} more`, ` و${num(q.rows.length - 4, lang)} غيرها`) : ""}</span> : null}{q.rows.length && t.sub ? sep(lang) : ""}{t.sub}</span>
       </span>
       {done ? <span className="flex flex-1 items-center gap-3 text-[14px]"><Ic n="check" size={16} className="text-accent" /><span className="text-fg">{done}</span><button type="button" className="link text-[13px]" onClick={() => onAnswer(null)}>{tx("Change", "تغيير")}</button></span> : (
         <span className="flex flex-1 flex-wrap items-center gap-1.5">
@@ -103,8 +107,8 @@ function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: str
   );
 }
 
-function AskList({ asks, site, answers, onAnswer }: { asks: Ask[]; site: string; answers: Answers; onAnswer: (id: string, v: string | number | null) => void }) {
-  return <ul>{asks.map((q) => <AskRow key={q.id} q={q} site={site} value={answers[q.id]} onAnswer={(v) => onAnswer(q.id, v)} />)}</ul>;
+function AskList({ asks, names, site, answers, onAnswer }: { asks: Ask[]; names?: Names | null; site: string; answers: Answers; onAnswer: (id: string, v: string | number | null) => void }) {
+  return <ul>{asks.map((q) => <AskRow key={q.id} q={q} names={names} site={site} value={answers[q.id]} onAnswer={(v) => onAnswer(q.id, v)} />)}</ul>;
 }
 
 /* -------------------------------------------------- answering after saving --- */
@@ -136,7 +140,7 @@ export function AnswerDialog({ list, onClose, onDone }: { list: Import[]; onClos
       {error && <p className="note note-bad mb-3">{error}</p>}
       <div className="space-y-7">{list.map((imp) => <section key={imp.id}>
         <h3 className="t-sec mb-2">{refs.site.get(imp.site_id)?.name}<span className="font-normal text-muted">{sep(lang)}{dayName(imp.sheet_date, lang, { weekday: "long", day: "numeric", month: "long" })}</span></h3>
-        <AskList asks={imp.open} site={imp.site_id} answers={ans[imp.id] ?? {}} onAnswer={(id, v) => setAns((all) => { const x = { ...(all[imp.id] ?? {}) }; if (v === null) delete x[id]; else x[id] = v; return { ...all, [imp.id]: x }; })} />
+        <AskList asks={imp.open} names={imp.names} site={imp.site_id} answers={ans[imp.id] ?? {}} onAnswer={(id, v) => setAns((all) => { const x = { ...(all[imp.id] ?? {}) }; if (v === null) delete x[id]; else x[id] = v; return { ...all, [imp.id]: x }; })} />
       </section>)}</div>
     </Dialog>
   );
@@ -157,6 +161,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
   const [busy, setBusy] = useState<null | "read" | "look" | "save">(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
+  const [made, setMade] = useState<{ trips: number; people: number; again: boolean; id?: string } | null>(null);      // saved: what it made, and the next step
   const input = useRef<HTMLInputElement>(null);
   const turn = useRef(0);
 
@@ -195,6 +200,8 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
       const r = await api<{ same: boolean; id?: string; open: number }>("/sheets/save", { method: "POST", body: { token, site_id: site, date: day, answers: ans } });
       if (asks.some((q) => q.kind === "spell" && q.id in ans)) void reload();
       onSaved(day);
+      // the trips are not shared out yet, and nothing else on the day's page says so as plainly
+      if (refs.shared.some((x) => x.id === site) && day >= workday(refs)) { setMade({ trips: data.counts.trips, people: data.counts.people - data.counts.none - data.counts.idle - data.counts.skipped, again: !!data.prev || r.same, id: r.id }); setBusy(null); return; }
       toast.success(r.same ? tx("This sheet is already in the plan. Nothing changed.", "هذا الشيت موجود بالفعل، ولم يتغير شيء.") : data.prev ? tx("The changes are in the plan.", "دخلت التعديلات في الخطة.") : tx(`${tripsN(data.counts.trips, "en")} are in the plan.`, `دخلت ${tripsN(data.counts.trips, lang)} في الخطة.`),
         r.id ? { label: tx("Undo", "تراجع"), run: () => { void act(`/sheets/${r.id}/undo`).then(() => { onSaved(day); toast.success(tx("The upload was taken out", "أُلغي الرفع")); }).catch((e) => toast.error(e.message)); } } : undefined);
       onClose();
@@ -205,6 +212,14 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
   const left = asks.filter((q) => !(q.id in ans)).length;
   const nothing = !!data?.same && !Object.keys(ans).length;
   const s = refs.site.get(site);
+  if (made) return (
+    <Dialog open onClose={onClose} size="md" title={made.again ? tx("The changes are saved", "حُفظت التعديلات") : tx("The sheet is saved", "حُفظ الشيت")} footer={<div className="flex flex-wrap items-center justify-between gap-3">
+      <button className="btn btn-quiet -ms-2" onClick={onClose}>{tx("See the trips first", "اعرض الرحلات أولًا")}</button>
+      <Link className="btn btn-primary" href={`/transport/plan/drivers?day=${day}`}>{tx("Share out the drivers", "وزّع على السائقين")}</Link></div>}>
+      <p className="t-lead">{tx(`${tripsN(made.trips, "en")} from ${peopleN(made.people, "en")}.`, `${tripsN(made.trips, lang)} من ${after(peopleN(made.people, lang))}.`)}</p>
+      <p className="mt-1.5 text-muted">{tx("They have no drivers yet. Sharing them out is the next step.", "الرحلات بلا سائقين حتى الآن، والخطوة التالية هي توزيعها.")}</p>
+    </Dialog>
+  );
   return (
     <Dialog open onClose={onClose} size={token ? "lg" : "md"} title={tx("Upload the sheet", "رفع الشيت")} footer={token ? (
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -223,7 +238,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
           <span className="mt-1 text-[13px] text-muted">{tx("Nothing is saved before you see it.", "لن يُحفظ شيء قبل أن تراجعه.")}</span>
         </button>
         <input ref={input} type="file" accept=".xlsx,.xlsm" hidden onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ""; }} />
-        <p className="mt-3.5 text-[13px] text-muted">{tx("Only the number of people at each point is kept. Names and phones are not.", "نحتفظ بعدد الموظفين عند كل نقطة فقط، دون أسماء أو أرقام هواتف.")}</p>
+        <p className="mt-3.5 text-[13px] text-muted">{tx("Only the number of people at each point is kept, and no phones. A name shows beside a row that needs your answer, and is then erased.", "نحتفظ بعدد الموظفين عند كل نقطة فقط، دون أرقام هواتف. يظهر الاسم بجانب الصف الذي يحتاج إجابتك، ثم يُمسح.")}</p>
       </> : <>
         {!site || !day ? <p className="t-lead">{tx("Which site and day is this sheet for?", "هذا الشيت لأي موقع وأي يوم؟")}</p>
           : !c ? <div className="space-y-3 py-1"><Sk w="70%" h={20} /></div>
@@ -240,7 +255,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
 
         {data && !nothing && data.prev && <Changes d={d!} n={moved} />}
 
-        {asks.length > 0 && !nothing && <section className="mt-6"><h3 className="t-sec mb-2">{tx("Needs your answer", "تحتاج إجابتك")}</h3><AskList asks={asks} site={site} answers={ans} onAnswer={(id, v) => setAns((a) => { const x = { ...a }; if (v === null) delete x[id]; else x[id] = v; return x; })} /></section>}
+        {asks.length > 0 && !nothing && <section className="mt-6"><h3 className="t-sec mb-2">{tx("Needs your answer", "تحتاج إجابتك")}</h3><AskList asks={asks} names={data?.names} site={site} answers={ans} onAnswer={(id, v) => setAns((a) => { const x = { ...a }; if (v === null) delete x[id]; else x[id] = v; return x; })} /></section>}
 
         {c && !nothing && <details className="tr-more mt-6"><summary><span className="t-sec">{tx("How it was counted", "تفاصيل الأعداد")}</span><Ic n="chevron" size={16} className="chev" /></summary>
           <dl className="in grid gap-y-2 text-[14px]">

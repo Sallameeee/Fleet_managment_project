@@ -5,11 +5,13 @@
 // one and takes it back (views/transport/dispatch.tsx).
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Bus as Plate, Ic, SearchBox, Segmented, cx, num, plural } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { clock, fold, match, type Dir, type Refs, type Row } from "@/lib/transport";
 import type { Ask } from "./fix";
+import { Outsiders } from "./hired";
+import { useGlide, type Progress } from "./making";
 import { hourText } from "./sheet";
 import { after, dirWord, fleet, minutes, peopleN, privateN, tripsN, vansN } from "./words";
 
@@ -21,7 +23,7 @@ export type Note = Said & { code: string; driver?: string | null; trips?: string
 export type Proposal = {
   status: "ok" | "locks_break_rules"; duties: Duty[]; reserved: string[]; outside: string[]; warnings: Note[]; idle: (Said & { driver: string; code: string })[];
   uncovered: { trip: string; why: Said; hand?: boolean; suggestion: { driver: string; start_min: number; why: Said } | null }[];
-  external: { buses: number; cars: number; vehicles: { kind: "bus" | "car"; start_min: number; end_min: number; trips: { trip: string; start_min: number; end_min: number }[] }[] };
+  external: { buses: number; cars: number; vehicles: { n?: number; name?: string | null; kind: "bus" | "car"; start_min: number; end_min: number; trips: { trip: string; start_min: number; end_min: number }[] }[] };
   check: { ok: boolean; problems: (Note & { facts?: Record<string, number> })[]; notes: (Note & { locked: boolean; facts: Record<string, number> })[] };
 };
 export type Sum = { others?: number; first_night?: number; night_from_list?: number; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
@@ -30,7 +32,7 @@ export type Head = {
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;
 };
 export type Moved = { id: string; set: Partial<Row>; was: Partial<Row> };
-export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; applied?: { id: string } | null; over?: boolean; minute?: number | null; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" } & Partial<Said> };
+export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; progress?: Progress | null; applied?: { id: string } | null; over?: boolean; minute?: number | null; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" } & Partial<Said> };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** Why a trip could not be part of the proposal at all, as one line for all of its kind. */
@@ -83,12 +85,32 @@ function flag(d: Person, p: Proposal, refs: Refs, tx: (e: string, a: string) => 
       : has("handover_far") ? { text: tx("The bus is handed over far away", `مكان تسليم ${fleet(refs).the} بعيد`) } : null;
 }
 
-export function Days({ p, refs, rowOf, old, onOpen }: { p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; old?: Set<string>; onOpen: (driver: string) => void }) {
+/** live: who works that day, while the plan is still being made: a row for each from the start, in one order until it is done. */
+export function Days({ p, refs, rowOf, old, live, onOpen }: { p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; old?: Set<string>; live?: string[]; onOpen: (driver: string) => void }) {
   const { tx, lang } = useT();
   const [q, setQ] = useState("");
-  const all = useMemo(() => peopleOf(p, refs), [p, refs]);
+  const stay = useRef<string[]>([]), soft = useRef(false), last = useRef<{ p: Proposal; was: Proposal | null }>({ p, was: null });
+  if (live) soft.current = true;
+  if (last.current.p !== p) last.current = { p, was: last.current.p };
+  const all = useMemo(() => {
+    const got = peopleOf(p, refs);
+    if (!live) return got;
+    const by = new Map(got.map((d) => [d.id, d]));
+    stay.current = [...stay.current, ...[...live, ...got.map((d) => d.id)].filter((id, i, a) => a.indexOf(id) === i && !stay.current.includes(id))];
+    return stay.current.map((id): Person => by.get(id) ?? { id, name: refs.driver.get(id)?.name ?? "–", bus: refs.own(id), duties: [], from: 0, to: 0, n: 0 });
+  }, [p, refs, live]);
+  // a trip that has just gone to somebody else fades where it was
+  const gone = useMemo(() => {
+    const out = new Map<string, Leg[]>(), was = live ? last.current.was : null, now = new Set(p.duties.flatMap((d) => d.trips.map((t) => `${d.driver}|${t.trip}`)));
+    for (const d of was?.duties ?? []) for (const t of d.trips) if (!now.has(`${d.driver}|${t.trip}`)) out.set(d.driver, [...(out.get(d.driver) ?? []), t]);
+    return out;
+  }, [p, live]);
   const seen = useMemo(() => { const s = fold(q); return !s ? all : all.filter((d) => match(fold(`${d.name} ${refs.bus.get(d.bus ?? "")?.no ?? ""}`), s) > 0); }, [all, q, refs]);
-  const lo = Math.floor(Math.min(...all.map((d) => d.from)) / 60) * 60, hi = Math.ceil(Math.max(...all.map((d) => d.to)) / 60) * 60, w = Math.max(60, hi - lo);
+  const busy = all.filter((d) => d.n > 0), empty = !busy.length, night = refs.raw.settings.sheet?.cutoff_min ?? 180;
+  const lo = empty ? night : Math.floor(Math.min(...busy.map((d) => d.from)) / 60) * 60, hi = empty ? night + 1440 : Math.ceil(Math.max(...busy.map((d) => d.to)) / 60) * 60, w = Math.max(60, hi - lo);
+  const box = useGlide(seen.map((d) => d.id).join(), soft.current && !q), first = useRef(true);
+  const fill = !!live && first.current;                       // the first trips come in from morning to night, the later ones as they are found
+  if (live && !empty && last.current.was?.duties.length) first.current = false;
   const at = (m: number) => `${((m - lo) / w) * 100}%`;
   const ticks = Array.from({ length: 13 }, (_, i) => i * 180).filter((m) => m >= lo && m <= hi);
   if (!all.length) return <p className="py-8 text-muted">{tx("No driver has a trip in this proposal.", "لا توجد رحلات لأي سائق في هذا التوزيع.")}</p>;
@@ -101,24 +123,25 @@ export function Days({ p, refs, rowOf, old, onOpen }: { p: Proposal; refs: Refs;
         <span className="inline-flex items-center gap-2"><i className="tr-key is-drive" />{tx("Driving empty", "طريق بلا ركاب")}</span>
         {p.duties.some((d) => d.trips.some((t) => t.hand)) && <span className="inline-flex items-center gap-2"><i className="tr-key is-in is-hand" />{tx("Fixed by hand", "مثبتة يدويًا")}</span>}
       </div>
-      <div className="tr-days">
+      <div ref={box} className={cx("tr-days", soft.current && "is-soft", live && "is-live")}>
         <div className="tr-dayrow is-head" aria-hidden><span /><span className="strip">{ticks.map((m) => <i key={m} className="tick" style={{ insetInlineStart: at(m) }}><b>{clock(m, lang).replace(/[:٫][0٠]{2}/, "")}</b></i>)}</span></div>
         {seen.map((d) => {
           const fl = flag(d, p, refs, tx, lang);
           return (
-            <button key={d.id} type="button" className="tr-dayrow" onClick={() => onOpen(d.id)}>
+            <button key={d.id} data-who={d.id} type="button" className="tr-dayrow" disabled={!!live} onClick={() => onOpen(d.id)}>
               <span className="who min-w-0">
                 <span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{d.name}</bdi><Plate n={refs.bus.get(d.bus ?? "")?.no} /></span>
-                <span className="block truncate text-[13px] text-muted">{d.duties.length > 1 ? tx(`Two shifts, ${tripsN(d.n, "en")}`, `ورديتان، ${tripsN(d.n, lang)}`) : <>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>}</span>
+                <span className="block truncate text-[13px] text-muted">{!d.n ? tx("No trips yet", "بلا رحلات بعد") : d.duties.length > 1 ? tx(`Two shifts, ${tripsN(d.n, "en")}`, `ورديتان، ${tripsN(d.n, lang)}`) : <>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>}</span>
                 {fl && <span className={cx("block truncate text-[13px]", fl.bad ? "text-bad" : "text-warn")}>{fl.text}</span>}
                 {old?.has(d.id) && <span className="block truncate text-[13px] text-warn">{tx("The message has changed", "رسالته اتغيرت")}</span>}
               </span>
               <span className="strip" aria-hidden>
                 {ticks.map((m) => <i key={m} className="tick" style={{ insetInlineStart: at(m) }} />)}
+                {(gone.get(d.id) ?? []).map((t) => <i key={`-${t.trip}`} className={cx("trip is-gone", rowOf(t.trip)?.direction === "out" ? "is-out" : "is-in")} style={{ insetInlineStart: at(t.start_min), width: `${((t.end_min - t.start_min) / w) * 100}%` }} />)}
                 {d.duties.flatMap((x) => x.trips.map((t, i) => (
                   <span key={t.trip}>
                     {i > 0 && t.drive_min > 1 && <i className="drive" style={{ insetInlineStart: at(x.trips[i - 1].end_min), width: `${(t.drive_min / w) * 100}%` }} />}
-                    <i className={cx("trip", rowOf(t.trip)?.direction === "out" ? "is-out" : "is-in", t.hand && "is-hand")} style={{ insetInlineStart: at(t.start_min), width: `${((t.end_min - t.start_min) / w) * 100}%` }} />
+                    <i className={cx("trip", rowOf(t.trip)?.direction === "out" ? "is-out" : "is-in", t.hand && "is-hand")} style={{ insetInlineStart: at(t.start_min), width: `${((t.end_min - t.start_min) / w) * 100}%`, ...(live ? { animationDelay: `${fill ? Math.round(((t.start_min - lo) / w) * 1400) : 150}ms` } : {}) }} />
                   </span>)))}
               </span>
             </button>);
@@ -171,9 +194,10 @@ export function DayBody({ d, p, refs, rowOf, onTrip }: { d: Person; p: Proposal;
 }
 
 /* ------------------------------------------------------- trips without a driver --- */
-export function OpenTrips({ x, p, refs, rowOf, day, onTrip, onOutside, busy }: { x: Full; p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; day: string; onTrip: (trip: string) => void; onOutside?: (trips: string[]) => void; busy?: boolean }) {
+export function OpenTrips({ x, p, refs, rowOf, day, onTrip, onOutside, onNamed, busy }: { x: Full; p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; day: string; onTrip: (trip: string) => void; onOutside?: (trips: string[]) => void; onNamed?: () => Promise<void>; busy?: boolean }) {
   const { tx, lang } = useT();
-  const [by, setBy] = useState<"hour" | "car">("hour");
+  const numbered = p.external.vehicles.some((c) => c.n != null);                // the plan is in the day: its outside vehicles wait for a name
+  const [by, setBy] = useState<"hour" | "car">(numbered ? "car" : "hour");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const hours = useMemo(() => {
     const m = new Map<number, { u: Proposal["uncovered"][number]; r: Row }[]>();
@@ -181,8 +205,9 @@ export function OpenTrips({ x, p, refs, rowOf, day, onTrip, onOutside, busy }: {
     return [...m].sort((a, b) => a[0] - b[0]);
   }, [p, rowOf]);
   const fix = [...(x.left_out ?? []).reduce((m, o) => m.set(o.code, [...(m.get(o.code) ?? []), o]), new Map<string, NonNullable<Full["left_out"]>>())];
-  const agreed = (x.outside ?? []).map((id) => rowOf(id)).filter((r): r is Row => !!r).sort((a, b) => a.depart_min - b.depart_min);
-  if (!p.uncovered.length && !fix.length && !agreed.length) return <p className="py-8 text-muted">{tx("Every trip has a driver.", "لكل رحلة سائق.")}</p>;
+  const inCar = new Set(numbered ? p.external.vehicles.flatMap((c) => c.trips.map((t) => t.trip)) : []);
+  const agreed = (x.outside ?? []).filter((id) => !inCar.has(id)).map((id) => rowOf(id)).filter((r): r is Row => !!r).sort((a, b) => a.depart_min - b.depart_min);
+  if (!p.uncovered.length && !fix.length && !agreed.length && !numbered) return <p className="py-8 text-muted">{tx("Every trip has a driver.", "لكل رحلة سائق.")}</p>;
   const few = p.uncovered.length <= 25, cars = p.external.vehicles;
   const Head = ({ k, big, children, side }: { k: string; big: string; children: React.ReactNode; side?: React.ReactNode }) => (
     <button type="button" className="flex min-h-[54px] w-full items-center gap-x-4 text-start hover:bg-hover" aria-expanded={open[k] ?? few} onClick={() => setOpen((o) => ({ ...o, [k]: !(o[k] ?? few) }))}>
@@ -211,8 +236,8 @@ export function OpenTrips({ x, p, refs, rowOf, day, onTrip, onOutside, busy }: {
         {p.uncovered.length > 0 && <h2 className="t-sec mb-2 mt-9">{tx("No driver can take them", "لا يوجد سائق يلحقها")}</h2>}
       </div>}
       {cars.length > 0 && <div className="mb-3"><Segmented value={by} onChange={setBy} label={tx("Show", "العرض")} options={[{ value: "hour", label: tx("By hour", "حسب الساعة") }, { value: "car", label: tx("By outside vehicle", "حسب السيارة الخارجية") }]} /></div>}
-      {by === "car" && <p className="mb-3 max-w-[64ch] text-[13.5px] text-muted">{tx("How these trips fit into the fewest hired vehicles we found. Each block is one vehicle's day.", "أقل عدد وجدناه من السيارات المستأجرة لهذه الرحلات. كل مجموعة هي يوم سيارة واحدة.")}</p>}
-      <div className="border-b border-line">
+      {by === "car" && !numbered && <p className="mb-3 max-w-[64ch] text-[13.5px] text-muted">{tx("How these trips fit into the fewest hired vehicles we found. Each block is one vehicle's day.", "أقل عدد وجدناه من السيارات المستأجرة لهذه الرحلات. كل مجموعة هي يوم سيارة واحدة.")}</p>}
+      {by === "car" && numbered ? <Outsiders cars={cars} refs={refs} rowOf={rowOf} day={day} can={!!onNamed} onTrip={onTrip} onDone={onNamed ?? (async () => undefined)} /> : <div className="border-b border-line">
         {by === "hour" ? hours.map(([h, xs]) => (
           <section key={h} className="border-t border-line">
             <Head k={`h${h}`} big={clock(h, lang)}>{tripsN(xs.length, lang)}<span className="text-muted">{sep(lang)}{dirs(xs.map((x) => x.r))}{h >= 1440 ? `${sep(lang)}${tx("after midnight", "بعد منتصف الليل")}` : ""}</span></Head>
@@ -229,8 +254,8 @@ export function OpenTrips({ x, p, refs, rowOf, day, onTrip, onOutside, busy }: {
                 {onOutside && <li className="tr-open !border-t-0 pt-2"><button type="button" className="btn btn-line btn-sm" disabled={busy} onClick={() => onOutside(c.trips.map((t) => t.trip))}>{c.trips.length === 1 ? tx("Mark it as covered", "اجعلها مغطاة من الخارج") : tx("Mark them as covered", "اجعلها كلها مغطاة من الخارج")}</button></li>}</ul>}
             </section>);
         })}
-      </div>
-      {onOutside && p.uncovered.length > 1 && <button type="button" className="btn btn-line mt-5" disabled={busy} onClick={() => onOutside(p.uncovered.map((u) => u.trip))}>{busy ? tx("Working…", "جارٍ التنفيذ…") : tx(`All ${num(p.uncovered.length, "en")} are covered from outside`, `كل الباقي من الخارج (${num(p.uncovered.length, lang)})`)}</button>}
+      </div>}
+      {onOutside && !numbered && p.uncovered.length > 1 && <button type="button" className="btn btn-line mt-5" disabled={busy} onClick={() => onOutside(p.uncovered.map((u) => u.trip))}>{busy ? tx("Working…", "جارٍ التنفيذ…") : tx(`All ${num(p.uncovered.length, "en")} are covered from outside`, `كل الباقي من الخارج (${num(p.uncovered.length, lang)})`)}</button>}
     </>
   );
 }

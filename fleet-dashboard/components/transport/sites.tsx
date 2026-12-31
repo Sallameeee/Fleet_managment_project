@@ -87,13 +87,14 @@ function ZoneForm({ z, site, onClose }: { z?: Zone; site: Site; onClose: () => v
   const [moved, setMoved] = useState(false);
   const [always, setAlways] = useState<string[]>(z?.always_with ?? []);
   const [fits, setFits] = useState<string[]>(z?.fits_with ?? []);
+  const [held, setHeld] = useState(!!z?.reserved), [who, setWho] = useState(z?.reserved_name ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState(false);
   const rest = refs.zonesOf(site.id).filter((x) => x.id !== z?.id);
   const others = useMemo<MapStop[]>(() => (site.lat != null && site.lng != null ? [{ id: "site", lat: site.lat, lng: site.lng, label: site.name, tone: "done", big: true }] : []), [site]);
   const send = async (body: Record<string, unknown>, ok: string) => { setBusy(true); setErr(null); try { await act(z ? `/zones/${z.id}` : "/zones", body, z ? "PATCH" : "POST"); await reload(); toast.success(ok); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); setAsk(false); } };
-  const save = () => send({ ...(z ? {} : { site_id: site.id }), name: name.trim(), aliases: words(al), lat: at?.lat ?? null, lng: at?.lng ?? null, approx: moved ? false : z?.approx ?? !at, always_with: always, fits_with: fits }, tx("Saved", "تم الحفظ"));
+  const save = () => send({ ...(z ? {} : { site_id: site.id }), name: name.trim(), aliases: words(al), lat: at?.lat ?? null, lng: at?.lng ?? null, approx: moved ? false : z?.approx ?? !at, always_with: always, fits_with: fits, reserved: held, reserved_name: held ? who.trim() || null : null }, tx("Saved", "تم الحفظ"));
   const seats = refs.raw.settings.sheet?.seats ?? 9;
   return (
     <Dialog open onClose={onClose} size="lg" title={z ? z.name : tx(`New zone, ${site.name}`, `منطقة جديدة، ${site.name}`)} footer={<div className="flex items-center gap-2">{z && <button className="btn btn-quiet !text-bad" onClick={() => setAsk(true)}>{tx("Remove", "إزالة")}</button>}<span className="flex-1" /><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={busy || !name.trim()} onClick={() => void save()}>{tx("Save", "حفظ")}</button></div>}>
@@ -104,6 +105,11 @@ function ZoneForm({ z, site, onClose }: { z?: Zone; site: Site; onClose: () => v
         <PlaceField at={at} name={name} others={others} onAt={(p) => { setAt(p); setMoved(true); }} />
         <ZonePick label={tx("Always in one vehicle with", "تركب دائمًا مع")} hint={tx("Their people leave together, whatever the number.", "ينصرف موظفوها معًا أيًّا كان العدد.")} value={always} options={rest} onChange={(v) => { setAlways(v); setFits(fits.filter((x) => !v.includes(x))); }} />
         <ZonePick label={tx("Shares a vehicle when there is room with", "تركب مع هذه المناطق إذا اتسعت السيارة")} hint={tx(`Joined only when the total is ${seats} or fewer.`, `تُضم فقط إذا كان المجموع ${num(seats, "ar")} أو أقل.`)} value={fits} options={rest} onChange={(v) => { setFits(v); setAlways(always.filter((x) => !v.includes(x))); }} />
+        <div className="sm:col-span-2">
+          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-fg"><input type="checkbox" checked={held} onChange={(e) => setHeld(e.target.checked)} />{tx("Reserved for someone who is not one of the drivers", "محجوزة لشخص ليس من السائقين")}</label>
+          <p className="mt-1.5 text-[13px] text-muted">{tx("Its trips are not shared out.", "لا يدخل التوزيع رحلاتها.")}</p>
+          {held && <Field className="mt-3 max-w-[280px]" label={tx("Their name", "اسمه")} hint={tx("It is written on these trips in the group list.", "يُكتب على هذه الرحلات في قائمة الجروب.")}><input className="field" value={who} maxLength={60} onChange={(e) => setWho(e.target.value)} /></Field>}
+        </div>
       </div>
       <Confirm open={ask} onClose={() => setAsk(false)} busy={busy} title={tx(`Remove ${z?.name}?`, `إزالة ${z?.name}؟`)} action={tx("Remove", "إزالة")} onConfirm={() => void send({ archived: true }, tx("Removed. Past trips keep its name.", "أُزيلت، والرحلات السابقة تحتفظ باسمها."))}>{tx("The next sheet will ask about it if it is met again.", "إذا وردت في شيت قادم فسنسألك عنها.")}</Confirm>
     </Dialog>
@@ -128,7 +134,7 @@ export function SitesTab({ settings, save, Num }: { settings?: Settings; save: (
             {site.lat == null && <p className="py-2 text-[13.5px] text-warn">{tx("Its place is not set, so trip times cannot be estimated well.", "مكانه غير محدد، فلا يمكن تقدير مدة الرحلات جيدًا.")}</p>}
             {zs.length ? <ul className="border-b border-line">{zs.map((z) => {
               const w = z.always_with.map((x) => refs.zone.get(x)?.name).filter(Boolean), f = z.fits_with.map((x) => refs.zone.get(x)?.name).filter(Boolean);
-              const note = [z.aliases.length ? tx(`${z.aliases.length} other ${z.aliases.length === 1 ? "spelling" : "spellings"}`, `تُكتب أيضًا: ${z.aliases.slice(0, 2).join(sep(lang))}${z.aliases.length > 2 ? "…" : ""}`) : "", w.length ? tx(`always with ${w.join(", ")}`, `دائمًا مع ${w.join("، ")}`) : "", f.length ? tx(`with ${f.join(", ")} when there is room`, `مع ${f.join("، ")} إذا اتسعت`) : ""].filter(Boolean).join(sep(lang));
+              const note = [z.aliases.length ? tx(`${z.aliases.length} other ${z.aliases.length === 1 ? "spelling" : "spellings"}`, `تُكتب أيضًا: ${z.aliases.slice(0, 2).join(sep(lang))}${z.aliases.length > 2 ? "…" : ""}`) : "", w.length ? tx(`always with ${w.join(", ")}`, `دائمًا مع ${w.join("، ")}`) : "", f.length ? tx(`with ${f.join(", ")} when there is room`, `مع ${f.join("، ")} إذا اتسعت`) : "", z.reserved ? (z.reserved_name ? tx(`reserved for \u2068${z.reserved_name}\u2069`, `محجوزة لـ\u2068${z.reserved_name}\u2069`) : tx("reserved, no name written", "محجوزة، والاسم غير مكتوب")) : ""].filter(Boolean).join(sep(lang));
               return <li key={z.id}><button type="button" className="flex min-h-[52px] w-full items-center gap-4 border-t border-line py-2 text-start hover:bg-hover" onClick={() => can && setPop({ zone: z, of: site })}><span className="min-w-0 flex-1"><span className="block text-[14.5px] text-fg">{z.name}</span>{note && <span className="block truncate text-[13px] text-muted">{note}</span>}</span><span className="shrink-0 text-[13px] text-muted">{z.lat == null ? <span className="text-warn">{tx("no place", "بلا مكان")}</span> : z.approx ? tx("approximate place", "مكان تقريبي") : ""}</span>{can && <Ic n="next" size={15} flip className="shrink-0 text-faint" />}</button></li>;
             })}</ul> : <p className="py-3 text-muted">{tx("No zones yet.", "لا توجد مناطق بعد.")}</p>}
           </Section>);

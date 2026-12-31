@@ -109,8 +109,8 @@ export function SheetPlan() {
   );
   const props = (shared.data?.plans ?? []).filter((p) => p.kind === "day" && p.plan_date === day && p.status !== "cancelled"), last = props[0], used = props.some((p) => p.applied_at && !p.undone_at);
   const toShare = edit && on.length > 0 && plan.rows.some((r) => alive(r) && !r.driver_id && ours.some((s) => s.id === r.site_id)) && !!shared.data;
-  const share = toShare && <Link className={cx("btn", used && last?.status === "done" ? "btn-line" : "btn-primary")} href={`/transport/plan/drivers?day=${day}`}>{last && (last.status === "queued" || last.status === "running") ? tx("Drivers are being shared out", "التوزيع قيد التجهيز") : last?.status === "done" && !last.applied_at ? tx("Review the proposed drivers", "راجع التوزيع المقترح") : used ? tx("The applied proposal", "التوزيع المطبّق") : tx("Share out the drivers", "وزّع على السائقين")}</Link>;
-  const upload = me.can_edit && <button className={cx("btn", toShare ? "btn-line" : "btn-primary")} onClick={() => setOpen("upload")}><Ic n="upload" size={16} />{tx("Upload the sheet", "ارفع الشيت")}</button>;
+  const share = toShare && <Link className={cx("btn", used ? "btn-line" : "btn-primary")} href={`/transport/plan/drivers?day=${day}`}>{last && (last.status === "queued" || last.status === "running") ? tx("Drivers are being shared out", "التوزيع قيد التجهيز") : last?.status === "done" && !last.applied_at ? tx("Review the proposed drivers", "راجع التوزيع المقترح") : used ? tx("The applied proposal", "التوزيع المطبّق") : tx("Share out the drivers", "وزّع على السائقين")}</Link>;
+  const upload = me.can_edit && <button className={cx("btn", toShare || used ? "btn-line" : "btn-primary")} onClick={() => setOpen("upload")}><Ic n="upload" size={16} />{tx("Upload the sheet", "ارفع الشيت")}</button>;
   const add = edit && <button className="btn btn-line" onClick={() => setOpen("add")}>{tx("Add a trip", "إضافة رحلة")}</button>;
   const none = !plan.loading && !plan.rows.length && !plan.error;
   const trip = open && typeof open === "object" && "trip" in open ? plan.byId.get(open.trip) : undefined;
@@ -118,7 +118,7 @@ export function SheetPlan() {
 
   return (
     <>
-      <PageHeader title={title} meta={head} actions={none ? undefined : <>{upload}{share}</>} />
+      <PageHeader title={title} meta={head} actions={none ? undefined : <>{upload}{share}{used && <button className="btn btn-primary" onClick={() => setOpen("copy")}>{tx("Messages", "الرسائل")}</button>}</>} />
       {plan.error && <ErrorNote onRetry={() => void plan.reload()}>{plan.error}</ErrorNote>}
 
       {askN > 0 && (
@@ -150,7 +150,7 @@ export function SheetPlan() {
             : <select className="field !w-[180px]" value={site} onChange={(e) => setSite(e.target.value)} aria-label={tx("Work site", "موقع العمل")}><option value="">{tx("All sites", "كل المواقع")}</option>{refs.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
           <span className="flex-1" />
           {edit && plan.canUndo && <button className="btn btn-quiet" onClick={() => void plan.undo()} title={tx("Undo (Ctrl Z)", "تراجع (Ctrl Z)")}>{tx("Undo", "تراجع")}</button>}
-          <button className="btn btn-line" onClick={() => setOpen("copy")}><Ic n="mail" size={15} />{tx("Messages", "الرسائل")}</button>
+          {!used && <button className="btn btn-line" onClick={() => setOpen("copy")}><Ic n="mail" size={15} />{tx("Messages", "الرسائل")}</button>}
           <Menu label={tx("More tools", "أدوات أخرى")} width={250} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[
             edit && { label: tx("Add a trip", "إضافة رحلة"), icon: "plus", onClick: () => setOpen("add") },
             edit && refs.lines.length > 0 && { label: tx("Extra trip on a line", "رحلة إضافية على خط"), icon: "route", onClick: () => setOpen("line") },

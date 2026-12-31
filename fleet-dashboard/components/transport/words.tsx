@@ -30,7 +30,9 @@ export function hoursText(d: Pick<Driver, "work_start_min" | "work_start_max" | 
 }
 export const rowsN = (n: number, lang: string) => plural(n, lang, ["row", "rows"], ["صف واحد", "صفان", "صفوف", "صفًا"]);
 /** A counted noun after a preposition: "في رحلتين", not "في رحلتان". */
-export const after = (counted: string) => counted.replace(/(ت|ق|ط|ص)ان( ملاكي)?$/, "$1ين$2");
+export const after = (counted: string) => counted.replace(/(ت|ق|ط|ص|ف)ان( ملاكي)?$/, "$1ين$2");
+
+export const outsideN = (n: number, lang: string) => plural(n, lang, ["outside vehicle", "outside vehicles"], ["سيارة خارجية واحدة", "سيارتان خارجيتان", "سيارات خارجية", "سيارة خارجية"]);
 
 /** What the vehicles are called. A company that works from sheets writes "باص" and "ملاكي" in its own lists, so its
  *  screens and messages say the same. The others keep their words, and English is the same for all.

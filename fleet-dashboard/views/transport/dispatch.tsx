@@ -15,6 +15,7 @@ import { AtWork } from "@/components/transport/at-work";
 import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
 import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
+import { Fold, Making, Rolling, sofar } from "@/components/transport/making";
 import { Messages, useCopy, type Texts } from "@/components/transport/messages";
 import { PersonDrawer } from "@/components/transport/person";
 import { useGet, usePlan, useTransport } from "@/components/transport/store";
@@ -41,7 +42,8 @@ export default function DispatchPage() {
   const now = useGet<Full>(running ? `/dispatch/${day}/live` : null);
   const texts = useGet<Texts>(running ? `/dispatch/${day}/messages` : null), copy = useCopy(day, texts), old = new Set(running ? texts.data?.drivers.filter((d) => d.state === "changed").map((d) => d.driver) : []);
   const stood = running && now.data?.applied?.id === head.id && now.data.plan_date === day ? now.data : null;
-  const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out, minute: stood.minute } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
+  const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out, minute: stood.minute } : running && !now.error && steps.length ? null : kept, making = working(x?.status ?? head?.status), busOf = useCallback((d: string) => refs.own(d), [refs]);
+  const early = useMemo(() => sofar(making ? x?.progress : null, busOf), [making, x?.progress, busOf]), p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
   const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | "texts" | At | { person: string }>(null);
   const [busy, setBusy] = useState(false), [saving, setSaving] = useState(false);          // saving: who works that day is being written
@@ -115,6 +117,19 @@ export default function DispatchPage() {
         <label key={v} className="flex cursor-pointer items-center gap-2.5 text-body"><input type="radio" name="keep" checked={keep === v} onChange={() => setKeep(v)} />{l}</label>))}
     </fieldset>}
   </>;
+  // while it is being made: what the engine has said last, and who works that day
+  const g = making ? x?.progress : null, lastG = useRef(g), seenLive = useRef(false), [settling, setSettling] = useState(false);
+  if (g) lastG.current = g;
+  if (making) seenLive.current = true;
+  useEffect(() => {                                           // the last step stays on the screen for a moment before the result takes its place
+    if (making || !seenLive.current) return;
+    if (status !== "done") { seenLive.current = false; return; }
+    setSettling(true);
+    const h = setTimeout(() => setSettling(false), 2600);
+    return () => clearTimeout(h);
+  }, [making, status]);
+  const onDuty = useMemo(() => refs.drivers.filter((d) => d.status === "active" && d.work_start_min != null && d.work_end_min != null && !refs.driverOff(d.id, day)).sort((a, b) => (a.work_start_min! - b.work_start_min!) || a.name.localeCompare(b.name, "ar")).map((d) => d.id), [refs, day]);
+  const busyNow = new Set(early.duties.map((d) => d.driver)).size;
   // what the person has to do something about, worst first
   const clash = (p?.warnings ?? []).filter((w) => w.code === "locks_conflict" && w.driver), left = x?.left_out?.length ?? 0;
   const broken = p ? brokenOf(p, refs, tx, lang).filter((b) => !clash.some((w) => w.driver === b.driver)) : [];
@@ -138,31 +153,35 @@ export default function DispatchPage() {
             action={live.length > 0 && me.can_edit && !past && (given < live.length || keep === "locked") ? <button className="btn btn-primary" disabled={busy || saving} onClick={() => void make()}>{tx("Prepare a proposal", "جهّز التوزيع")}</button> : undefined}>
             {!past && live.length > 0 && <><p>{tx("The system fills each driver's day and shows it to you first. Nothing changes until you apply it, and no driver is told.", "يملأ النظام يوم كل سائق ويعرضه عليك أولًا. لا يتغير شيء حتى تطبّقه، ولا يصل أي إشعار للسائقين.")}</p>{me.can_edit && <>{choice}{toDo}</>}</>}
           </Empty>)
-        : working(status) ? <Working since={head.created_at} waiting={status === "queued"} can={me.can_edit} busy={busy} onStop={() => void run(() => act(`/dispatch/plans/${head.id}/cancel`), tx("Stopped", "تم الإيقاف"))} />
-        : status !== "done" ? (
+        : status !== "done" && !making ? (
           <Empty className="tr-none" title={status === "cancelled" ? tx("This proposal was stopped", "أُوقف هذا التوزيع قبل أن يكتمل") : tx("The proposal could not be finished", "لم يكتمل التوزيع")} action={me.can_edit && !past && <button className="btn btn-primary" disabled={busy} onClick={() => setOpen("new")}>{tx("Try again", "حاول مرة أخرى")}</button>}>
             {x?.error ? said(x.error, lang) : tx("No trip was changed.", "لم تتغير أي رحلة.")}
           </Empty>)
-        : p && s && x && <>
-          {!on(x) && !fits && <div className={cx("note mb-6 items-center", x.usable?.code !== "over" && "note-warn")}><Ic n={x.usable?.code === "over" ? "clock" : "warn"} size={17} /><span>{lang === "ar" ? x.usable?.ar : x.usable?.en}</span></div>}
-          {refs.sites.length > 1 && <h2 className="t-sec mb-3">{sitesText(x.sites, refs, lang)}</h2>}
-          <StatRow cols={3}>
-            <Stat label={tx("Trips with a driver", "رحلات لها سائق")} value={num(s.covered, lang)} delta={tx(`of ${num(s.trips + left + (s.outside ?? 0), "en")}, on ${driversN(s.drivers_used, "en")}`, `من ${num(s.trips + left + (s.outside ?? 0), lang)}، على ${after(driversN(s.drivers_used, lang))}`) + (s.outside ? tx(`, ${num(s.outside, "en")} from outside`, `، و${tripsN(s.outside, lang)} من الخارج`) : "")} />
-            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang, refs) ? tx(`need about ${hiredText(s, tx, "en", refs)} from outside`, `تحتاج نحو ${hiredText(s, tx, lang, refs)} من الخارج`) : s.outside ? tx("the rest are covered from outside", "الباقي تغطيه سيارات من الخارج") : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
-            <Stat label={tx("Longest day", "أطول يوم")} value={hoursN(s.longest_day_min, lang)} delta={s.days_over_soft > 0 ? tx(`${driversN(s.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
+        : (making || (p && s && x)) && <>
+          {x && !making && !on(x) && !fits && <div className={cx("note mb-6 items-center", x.usable?.code !== "over" && "note-warn")}><Ic n={x.usable?.code === "over" ? "clock" : "warn"} size={17} /><span>{lang === "ar" ? x.usable?.ar : x.usable?.en}</span></div>}
+          {refs.sites.length > 1 && <h2 className="t-sec mb-3">{sitesText((x ?? head).sites, refs, lang)}</h2>}
+          <StatRow cols={4}>
+            <Stat label={tx("Trips with a driver", "رحلات لها سائق")} value={<Rolling n={making ? g?.covered : s!.covered} />} delta={making ? (g?.covered != null ? tx(`of ${num(g.covered + (g.open ?? 0), "en")}, on ${driversN(busyNow, "en")}`, `من ${num(g.covered + (g.open ?? 0), lang)}، على ${after(driversN(busyNow, lang))}`) : tx(`${driversN(onDuty.length, "en")} that day`, `${driversN(onDuty.length, lang)} في هذا اليوم`))
+              : tx(`of ${num(s!.trips + left + (s!.outside ?? 0), "en")}, on ${driversN(s!.drivers_used, "en")}`, `من ${num(s!.trips + left + (s!.outside ?? 0), lang)}، على ${after(driversN(s!.drivers_used, lang))}`) + (s!.outside ? tx(`, ${num(s!.outside, "en")} from outside`, `، و${tripsN(s!.outside, lang)} من الخارج`) : "")} />
+            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={<Rolling n={making ? g?.open : s!.uncovered + left} />} delta={making ? tx("so far", "حتى الآن") : s!.uncovered + left > 0 ? tx("nobody of yours can reach them in time", "لا يلحق بها أحد من سائقيك") : s!.outside ? tx("the rest are covered from outside", "الباقي تغطيه سيارات من الخارج") : tx("nothing is left", "لا توجد رحلات باقية")} />
+            <Stat label={tx("Outside vehicles", "سيارات من الخارج")} value={<Rolling n={making ? g?.vehicles : s!.external_buses + s!.external_cars} />} delta={making ? tx("so far", "حتى الآن") : hiredText(s!, tx, lang, refs) || tx("nothing to hire", "لا تحتاج إلى أي سيارة")} />
+            <Stat label={tx("Longest day", "أطول يوم")} value={making && g?.longest == null ? "–" : hoursN(making ? g!.longest! : s!.longest_day_min, lang)} delta={making ? tx("so far", "حتى الآن") : s!.days_over_soft > 0 ? tx(`${driversN(s!.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s!.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
           </StatRow>
+          <Fold open={making || settling}><div className="pt-5">{(making || settling || seenLive.current) && <Making g={g ?? lastG.current} live={making} queued={status === "queued"} since={head.created_at} can={me.can_edit} busy={busy} onStop={() => void run(() => act(`/dispatch/plans/${head.id}/cancel`), tx("Stopped", "تم الإيقاف"))} />}</div></Fold>
+          <Fold open={!making && !settling}>{p && s && x && <>
           <ByHand asks={asks} refs={refs} rowOf={rowOf} busy={busy} onBack={fix.can ? () => void back() : undefined} />
           {old.size > 0 && <ul className="mt-6"><Todo text={tx(`${old.size === 1 ? "One driver has" : `${num(old.size, "en")} drivers have`} an old message: their trips changed after it was copied`, `${driversN(old.size, lang)} ${old.size === 1 ? "رسالته اتغيرت" : "رسايلهم اتغيرت"} بعد نسخها`)} act={tx("Open the messages", "افتح الرسائل")} go={() => setOpen("texts")} /></ul>}
           {broken.length > 0 && <ul className="mt-6">{broken.map((b) => <Todo key={b.driver} red text={b.text} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: b.driver })} />)}</ul>}
           {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night || !!s.night_from_list) && toDo}
+          </>}</Fold>
 
-          <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: peopleOf(p, refs).length }, { value: "open", label: tx("Without a driver", "بلا سائق"), n: s.uncovered + left }]} />
-          {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} old={old} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
-          <div className="mt-10">
+          <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: making ? busyNow : peopleOf(p!, refs).length }, ...(making ? [] : [{ value: "open" as const, label: tx("Without a driver", "بلا سائق"), n: s!.uncovered + left }])]} />
+          {making || tab === "days" ? <Days key={head.id} p={p ?? early} refs={refs} rowOf={rowOf} old={old} live={making ? onDuty : undefined} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips key={running ? "day" : "proposal"} x={x!} p={p!} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onNamed={running && fix.can ? async () => { await Promise.all([now.reload(), plan.reload()]); void texts.reload(); } : undefined} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
+          {p && x && !making && <div className="mt-10">
             <Idle p={p} refs={refs} can={me.can_edit} onPerson={(person) => setOpen({ person })} />
             <LeftOut p={p} by={x.outside ?? []} refs={refs} rowOf={rowOf} />
             <Before list={all} at={head.id} onPick={pick} />
-          </div>
+          </div>}
         </>}
       {head && status !== "done" && !working(status) && all.length > 1 && <div className="mt-10"><Before list={all} at={head.id} onPick={pick} /></div>}
 
@@ -184,21 +203,6 @@ export default function DispatchPage() {
 /** A thing to do before saying yes: what it is, and the way to it. */
 function Todo({ text, act: label, go, red }: { text: string; act?: string; go?: () => void; red?: boolean }) {
   return <li className={cx("tr-todo", red && "is-red")}><span className="min-w-0 flex-1 text-[14px] text-fg">{text}</span>{label && go && <button type="button" className="btn btn-line btn-sm" onClick={go}>{label}</button>}</li>;
-}
-
-/** How long it has been working. It says what is known and draws no made-up progress. */
-function Working({ since, waiting, can, busy, onStop }: { since: string; waiting: boolean; can: boolean; busy: boolean; onStop: () => void }) {
-  const { tx, lang } = useT();
-  const [, tick] = useState(0);
-  useEffect(() => { const h = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(h); }, []);
-  const t = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 1000)), two = (n: number) => num(n, lang).padStart(2, num(0, lang));
-  return (
-    <div className="tr-none py-4" role="status">
-      <p className="flex items-center gap-2.5 text-[15px] font-medium text-fg"><span className="dot dot-good live-dot" />{waiting ? tx("Waiting for its turn", "في انتظار الدور") : tx("Filling the drivers' days", "نملأ أيام السائقين")}<bdi className="tnum font-normal text-muted" dir="ltr">{num(Math.floor(t / 60), lang)}:{two(t % 60)}</bdi></p>
-      <p className="mt-1 max-w-[56ch] text-muted">{tx("It takes one to five minutes. You can leave this page and come back.", "يستغرق من دقيقة إلى خمس دقائق. يمكنك ترك الصفحة والعودة إليها.")}</p>
-      {can && <button className="btn btn-line mt-4" disabled={busy} onClick={onStop}>{tx("Stop", "أوقف")}</button>}
-    </div>
-  );
 }
 
 /** What saying yes will write, in numbers. */

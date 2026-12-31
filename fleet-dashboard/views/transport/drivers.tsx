@@ -12,11 +12,12 @@ import { act, fold, match, phoneShow, today, shortName, type Driver, type Line }
 import { Filters, Pick } from "@/components/transport/filters";
 import { ImportDialog } from "@/components/transport/import";
 import { CodeDialog, DriverForm, LeaveDialog, PersonDrawer, expiry, stateOf } from "@/components/transport/person";
+import { noHours } from "@/components/transport/dispatch";
 import { Score, type Board } from "@/components/transport/rating";
 import { useGet, useTransport } from "@/components/transport/store";
 import { driversN, hoursText } from "@/components/transport/words";
 
-type F = "all" | "off" | "noline" | "expiring" | "nocode" | "suspended" | "removed";
+type F = "all" | "off" | "nohours" | "noline" | "expiring" | "nocode" | "suspended" | "removed";
 export default function DriversPage() {
   const { tx, lang } = useT();
   const { refs, me, reload } = useTransport();
@@ -38,17 +39,17 @@ export default function DriversPage() {
   const has = (d: Driver, k: F): boolean => {
     if (k === "removed") return d.status === "removed";
     if (d.status === "removed") return false;
-    switch (k) { case "off": return refs.driverOff(d.id, day)?.why === "leave"; case "suspended": return d.status === "suspended"; case "noline": return d.status === "active" && !lines.has(d.id); case "expiring": return !!d.licence_expiry && Date.parse(d.licence_expiry) - Date.parse(day) <= 30 * 86400000; case "nocode": return d.status === "active" && !d.has_code; default: return true; }
+    switch (k) { case "off": return refs.driverOff(d.id, day)?.why === "leave"; case "suspended": return d.status === "suspended"; case "nohours": return refs.sites.length > 0 && noHours(refs, d.id); case "noline": return d.status === "active" && !lines.has(d.id); case "expiring": return !!d.licence_expiry && Date.parse(d.licence_expiry) - Date.parse(day) <= 30 * 86400000; case "nocode": return d.status === "active" && !d.has_code; default: return true; }
   };
   const base = useMemo(() => { const s = fold(q); return refs.raw.drivers.filter((d) => (!emp || d.employment === emp) && (!s || match(fold(`${d.name} ${d.phone_norm ?? ""} ${phoneShow(d.phone).replace(/ /g, "")} ${refs.bus.get(d.usual_vehicle_id ?? "")?.no ?? ""} ${(lines.get(d.id) ?? []).map((l) => l.name).join(" ")} ${d.contractor ?? ""}`), s) > 0)); }, [refs, q, emp, lines]);
   const list = useMemo(() => base.filter((d) => has(d, f)).sort((a, b) => (sort === "score" ? (rate.get(b.id)?.score ?? -1) - (rate.get(a.id)?.score ?? -1) : a.name.localeCompare(b.name, "ar"))), [base, f, sort, rate]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tabs: [F, string][] = [["all", tx("All", "الكل")], ["off", tx("On leave today", "في إجازة اليوم")], ["noline", tx("No line of their own", "بلا خط ثابت")], ["expiring", tx("Licence ending", "رخصة تنتهي قريبًا")], ["nocode", tx("No app code", "بلا رمز دخول")], ["suspended", tx("Suspended", "موقوفون")], ["removed", tx("Removed", "تمت إزالتهم")]];
+  const tabs: [F, string][] = [["all", tx("All", "الكل")], ["off", tx("On leave today", "في إجازة اليوم")], ["nohours", tx("No working hours", "بلا ساعات عمل")], ["noline", tx("No line of their own", "بلا خط ثابت")], ["expiring", tx("Licence ending", "رخصة تنتهي قريبًا")], ["nocode", tx("No app code", "بلا رمز دخول")], ["suspended", tx("Suspended", "موقوفون")], ["removed", tx("Removed", "تمت إزالتهم")]];
   const ids = [...sel], ending = base.filter((d) => has(d, "expiring")).length;
   const suspend = async () => { let bad = 0; for (const i of ids) { try { await act(`/drivers/${i}/status`, { status: "suspended" }); } catch { bad++; } } await reload(); setSel(new Set()); if (bad) toast.error(tx(`${bad} could not be suspended`, `تعذر إيقاف ${num(bad, lang)}`)); else toast.success(tx("Suspended", "تم الإيقاف")); };
   return (
     <>
       <PageHeader title={tx("Drivers and buses", "السائقون والحافلات")} meta={refs.drivers.length ? driversN(refs.drivers.length, lang) : undefined}
-        actions={me.can_edit && <><Menu label={tx("More", "المزيد")} width={230} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add several at once", "إضافة عدة سائقين"), icon: "people", onClick: () => setPop("many") }, { label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }]} />{refs.raw.drivers.length > 0 && <button className="btn btn-primary" onClick={() => setPop("new")}><Ic n="plus" size={16} />{tx("New driver", "سائق جديد")}</button>}</>} />
+        actions={me.can_edit && <><Menu label={tx("More", "المزيد")} width={230} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add several at once", "إضافة عدة سائقين"), icon: "people", onClick: () => setPop(refs.sites.length ? "import" : "many") }, !refs.sites.length && { label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }]} />{refs.raw.drivers.length > 0 && <button className="btn btn-primary" onClick={() => setPop("new")}><Ic n="plus" size={16} />{tx("New driver", "سائق جديد")}</button>}</>} />
       {!refs.raw.drivers.length ? <Empty className="tr-none" title={tx("No drivers yet", "لا يوجد سائقون بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setPop("new")}>{tx("Add a driver", "أضف سائقًا")}</button>}>{tx("A name and a mobile number are enough to start.", "يكفي الاسم ورقم الموبايل للبداية.")}</Empty> : <>
         <div className="tr-bar">
           <SearchBox value={q} onChange={setQ} placeholder={tx("Name, mobile, bus or line", "اسم أو موبايل أو حافلة أو خط")} className="w-full sm:w-[300px]" />
@@ -66,7 +67,7 @@ export default function DriversPage() {
             return (
               <tr key={d.id} className="cursor-pointer" onClick={() => setOpen(d.id)}>
                 {me.can_edit && <td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" aria-label={d.name} checked={sel.has(d.id)} onChange={(ev) => setSel((s) => { const x = new Set(s); if (ev.target.checked) x.add(d.id); else x.delete(d.id); return x; })} /></td>}
-                <td className="min-w-[210px]"><span className="flex items-center gap-2.5"><Avatar name={d.name} size={28} /><span className="min-w-0"><bdi className="block truncate font-medium text-fg">{d.name}</bdi>{refs.sites.length > 0 && hoursText(d, tx, lang) && <span className="block truncate text-[13px] text-muted">{hoursText(d, tx, lang)}</span>}</span></span></td>
+                <td className="min-w-[210px]"><span className="flex items-center gap-2.5"><Avatar name={d.name} size={28} /><span className="min-w-0"><bdi className="block truncate font-medium text-fg">{d.name}</bdi>{refs.sites.length > 0 && (noHours(refs, d.id) ? <span className="block truncate text-[13px] text-warn">{tx("No working hours", "بلا ساعات عمل")}</span> : hoursText(d, tx, lang) && <span className="block truncate text-[13px] text-muted">{hoursText(d, tx, lang)}</span>)}</span></span></td>
                 <td onClick={(ev) => ev.stopPropagation()}><Inline can={me.can_edit && d.status !== "removed"} value={phoneShow(d.phone)} ltr calm={refs.sites.length > 0} empty={tx("Missing", "غير مسجل")} onSave={async (v) => { await act(`/drivers/${d.id}`, { phone: v }, "PATCH"); await reload(); }} /></td>
                 <td onClick={(ev) => ev.stopPropagation()}>{me.can_edit && d.status !== "removed" ? <select className="tr-pick" aria-label={tx("Usual bus", "الحافلة المعتادة")} value={d.usual_vehicle_id ?? ""} onChange={async (ev) => { try { await act(`/drivers/${d.id}`, { usual_vehicle_id: ev.target.value || null }, "PATCH"); await reload(); toast.success(tx("Saved", "تم الحفظ")); } catch (x) { toast.error((x as Error).message); } }}><option value="">{refs.bus.get(ls[0]?.default_vehicle_id ?? "")?.no ?? "–"}</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select> : <Plate n={refs.bus.get(d.usual_vehicle_id ?? ls[0]?.default_vehicle_id ?? "")?.no} />}{refs.driversOf(d.usual_vehicle_id).length > 1 && <span className="block text-[13px] text-muted">{tx("shared with", "مشتركة مع")} {refs.driversOf(d.usual_vehicle_id).filter((x) => x.id !== d.id).map((x) => shortName(x.name)).join(" + ")}</span>}</td>
                 <td className="whitespace-nowrap"><Now st={st} />{e && e.tone !== "none" && <span className={cx("block text-[13px]", e.tone === "bad" ? "text-bad" : "text-warn")}>{e.tone === "bad" ? tx("Licence expired", "انتهت رخصته") : tx(`Licence ends ${e.text}`, `تنتهي رخصته ${e.text}`)}</span>}</td>
