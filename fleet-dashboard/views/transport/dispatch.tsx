@@ -12,9 +12,10 @@ import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act, alive, api, ApiError, dayName, today, type Row } from "@/lib/transport";
 import { DayDrawer, Days, Idle, LeftOut, OpenTrips, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
+import { PlaceHomes, homeless } from "@/components/transport/homes";
 import { PersonDrawer } from "@/components/transport/person";
 import { useGet, usePlan, useTransport } from "@/components/transport/store";
-import { after, driversN, tripsN } from "@/components/transport/words";
+import { after, driversN, fleet, tripsN } from "@/components/transport/words";
 
 const working = (s?: string) => s === "queued" || s === "running";
 const on = (h?: Head | null) => !!h?.applied_at && !h.undone_at;
@@ -33,7 +34,7 @@ export default function DispatchPage() {
   const one = useGet<Full>(head ? `/dispatch/plans/${head.id}` : null, hot ? 2500 : 0);
   const x = one.data?.id === head?.id ? one.data : null, p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
-  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | { driver: string } | { person: string }>(null);
+  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | { driver: string } | { person: string }>(null);
   const [busy, setBusy] = useState(false);
   const tabs = useRef<HTMLDivElement>(null);
   const [keep, setKeep] = useState<"given" | "locked">("given");
@@ -49,7 +50,7 @@ export default function DispatchPage() {
   useEffect(() => { if (last.current !== undefined && rev !== undefined && last.current !== rev) void one.reload(); last.current = rev; }, [rev, one]);
 
   const rowOf = useCallback((id: string) => plan.byId.get(id), [plan.byId]);
-  const live = plan.rows.filter((r) => alive(r) && r.site_id && sites.includes(r.site_id)), given = live.filter((r) => r.driver_id).length, bare = refs.drivers.filter((d) => noHours(refs, d.id));
+  const live = plan.rows.filter((r) => alive(r) && r.site_id && sites.includes(r.site_id)), given = live.filter((r) => r.driver_id).length, bare = refs.drivers.filter((d) => noHours(refs, d.id)), nowhere = homeless(refs);
   const past = day < today() || x?.usable?.code === "over";
   const pick = (id: string | null) => router.replace(`/transport/plan/drivers?day=${day}${id ? `&id=${id}` : ""}`, { scroll: false });
 
@@ -93,6 +94,7 @@ export default function DispatchPage() {
     {clash.map((w) => <Todo key={w.driver} red text={tx(`Trips that were already with ${refs.driver.get(w.driver!)?.name ?? "a driver"} clash`, `رحلات كانت مع ${refs.driver.get(w.driver!)?.name ?? "سائق"} من قبل متعارضة`)} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: w.driver! })} />)}
     {left > 0 && <Todo text={tx(`${tripsN(left, "en")} could not be shared out until ${left === 1 ? "it is" : "they are"} changed`, `${tripsN(left, lang)} لم تدخل التوزيع وتحتاج تعديلًا`)} act={tx("See them", "راجعها")} go={() => { setTab("open"); tabs.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }} />}
     {bare.length > 0 && <Todo text={tx(`${driversN(bare.length, "en")} without written working hours, so no trips were added for them`, `${driversN(bare.length, lang)} بلا ساعات عمل مكتوبة، لذلك لا يضيف لهم التوزيع رحلات`)} act={me.can_edit ? tx("Write the hours", "اكتب الساعات") : undefined} go={() => setOpen("hours")} />}
+    {nowhere.length > 0 && <Todo text={tx(`${driversN(nowhere.length, "en")} with no overnight place, so their day cannot start near it`, `${driversN(nowhere.length, lang)} لم يُحدد ${fleet(refs).sleeps} لهم، لذلك لا يبدأ يومهم بالقرب منه`)} act={me.can_edit ? tx("Place them", "حدده") : undefined} go={() => setOpen("homes")} />}
     {!!s?.first_night && <Todo text={tx(`No plan for the night before, so ${driversN(s.first_night, "en")} on the night shift ${s.first_night === 1 ? "is" : "are"} taken to end the night at the site`, `لا توجد خطة لليلة السابقة، لذلك حسبنا أن ${driversN(s.first_night, lang)} من الوردية الليلية ${s.first_night === 1 ? "ينهي ليلته" : "ينهون ليلتهم"} عند الموقع`)} go={() => undefined} />}
   </ul>;
 
@@ -120,7 +122,7 @@ export default function DispatchPage() {
             <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang) ? tx(`needs about ${hiredText(s, tx, "en")} from outside`, `تحتاج نحو ${hiredText(s, tx, lang)} من الخارج`) : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
             <Stat label={tx("Longest day", "أطول يوم")} value={hoursN(s.longest_day_min, lang)} delta={s.days_over_soft > 0 ? tx(`${driversN(s.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
           </StatRow>
-          {!on(x) && !past && (bare.length > 0 || left > 0 || clash.length > 0 || !!s.first_night) && toDo}
+          {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night) && toDo}
 
           <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: peopleOf(p, refs).length }, { value: "open", label: tx("Without a driver", "بلا سائق"), n: s.uncovered + left }]} />
           {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} />}
@@ -139,6 +141,7 @@ export default function DispatchPage() {
         <p>{on(x) ? tx("The one that was applied stays in the plan until you apply the new one.", "يبقى التوزيع المطبّق في الخطة إلى أن تطبّق الجديد.") : tx("It starts from the trips as they are now. This one stays in the list below.", "يبدأ من حالة الرحلات الآن، ويبقى هذا التوزيع في القائمة بالأسفل.")}</p><Choice /></Confirm>}
       {open === "hours" && <Dialog open onClose={() => setOpen(null)} title={tx("Drivers without working hours", "سائقون بلا ساعات عمل")}>
         <ul>{bare.map((d) => <li key={d.id} className="border-t border-line first:border-t-0"><button type="button" className="flex min-h-[48px] w-full items-center gap-3 text-start text-[14px] text-fg hover:text-accent" onClick={() => setOpen({ person: d.id })}><bdi className="min-w-0 truncate">{d.name}</bdi><Ic n="next" size={15} flip className="ms-auto shrink-0 text-muted" /></button></li>)}</ul></Dialog>}
+      {open === "homes" && <PlaceHomes ids={nowhere.map((d) => d.id)} onClose={(n) => { setOpen(null); if (n) void one.reload(); }} />}
       {open && typeof open === "object" && "driver" in open && p && <DayDrawer id={open.driver} day={day} p={p} refs={refs} rowOf={rowOf} onClose={() => setOpen(null)} />}
       {open && typeof open === "object" && "person" in open && <PersonDrawer kind="driver" id={open.person} onClose={() => { setOpen(null); void one.reload(); }} />}
     </>

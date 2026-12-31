@@ -18,16 +18,16 @@ const sep = (l: string) => (l === "ar" ? "، " : ", ");
 const words = (s: string) => [...new Set(s.split(/[\n,،;]+/).map((x) => x.trim()).filter(Boolean))];
 
 /* -------------------------------------------------------- a place on the map --- */
-type Spot = { lat: number; lng: number } | null;
-function PlaceField({ at, onAt, name, others = [] }: { at: Spot; onAt: (p: Spot, address?: string) => void; name: string; others?: MapStop[] }) {
+export type Spot = { lat: number; lng: number } | null;
+export function PlaceField({ at, onAt, name, others = [], label, near }: { at: Spot; onAt: (p: Spot, address?: string, short?: string) => void; name: string; others?: MapStop[]; label?: string; near?: Spot }) {
   const { tx } = useT();
   const marks: MapStop[] = [...others, ...(at ? [{ id: "me", lat: at.lat, lng: at.lng, label: name || tx("Here", "هنا"), tone: "main" as const, big: true }] : [])];
-  const start = useMemo<Fit | null>(() => { const p = at ? [at] : others.filter((o) => o.lat && o.lng); return p.length ? { pts: p.map((x) => [x.lng, x.lat]), key: "start", max: 13 } : null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = useMemo<Fit | null>(() => { const p = at ? [at] : near ? [near] : others.filter((o) => o.lat && o.lng); return p.length ? { pts: p.map((x) => [x.lng, x.lat]), key: "start", max: 13 } : null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [fit, setFit] = useState(start);
   return (
     <div className="sm:col-span-2">
-      <span className="lbl">{tx("Place on the map", "المكان على الخريطة")}</span>
-      <PlaceSearch placeholder={tx("Search, or paste a map link", "ابحث، أو الصق رابط الخريطة")} onPick={(r) => { onAt({ lat: r.center[1], lng: r.center[0] }, r.place); setFit({ pts: [r.center], key: r.center.join(), max: 14 }); }} />
+      <span className="lbl">{label ?? tx("Place on the map", "المكان على الخريطة")}</span>
+      <PlaceSearch placeholder={tx("Search, or paste a map link", "ابحث، أو الصق رابط الخريطة")} onPick={(r) => { onAt({ lat: r.center[1], lng: r.center[0] }, r.place, r.name); setFit({ pts: [r.center], key: r.center.join(), max: 14 }); }} />
       <div className="relative mt-2 h-[230px] overflow-hidden rounded-[8px] border border-line"><FleetMap buses={[]} lines={[]} stops={marks} fit={fit} onMapClick={(x, y) => onAt({ lat: y, lng: x })} onStopMove={(id, x, y) => { if (id === "me") onAt({ lat: y, lng: x }); }} /></div>
       <p className="mt-1.5 text-[13px] text-muted">{at ? tx("Tap the map or drag the point to move it.", "انقر على الخريطة أو اسحب النقطة لنقلها.") : tx("Tap the map to place it.", "انقر على الخريطة لتحديد المكان.")}</p>
     </div>

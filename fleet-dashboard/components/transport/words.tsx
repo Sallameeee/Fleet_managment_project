@@ -20,6 +20,7 @@ export const driversN = (n: number, lang: string) => plural(n, lang, ["driver", 
 export const tripsN = (n: number, lang: string) => plural(n, lang, ["trip", "trips"], ["رحلة واحدة", "رحلتان", "رحلات", "رحلة"]);
 export const stopsN = (n: number, lang: string) => plural(n, lang, ["stop", "stops"], ["محطة واحدة", "محطتان", "محطات", "محطة"]);
 export const busesN = (n: number, lang: string) => plural(n, lang, ["bus", "buses"], ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"]);
+export const carsN = (n: number, lang: string) => plural(n, lang, ["car", "cars"], ["سيارة واحدة", "سيارتان", "سيارات", "سيارة"]);
 export const peopleN = (n: number, lang: string) => plural(n, lang, ["person", "people"], ["موظف واحد", "موظفان", "موظفين", "موظفًا"]);
 /** A driver's own hours: "from 8:00 or 9:00 AM to 6:00 PM". The end may be past midnight. */
 export function hoursText(d: Pick<Driver, "work_start_min" | "work_start_max" | "work_end_min" | "work_end_max">, tx: (e: string, a: string) => string, lang: string): string | null {
@@ -29,7 +30,21 @@ export function hoursText(d: Pick<Driver, "work_start_min" | "work_start_max" | 
 }
 export const rowsN = (n: number, lang: string) => plural(n, lang, ["row", "rows"], ["صف واحد", "صفان", "صفوف", "صفًا"]);
 /** A counted noun after a preposition: "في رحلتين", not "في رحلتان". */
-export const after = (counted: string) => counted.replace(/تان$/, "تين").replace(/قان$/, "قين").replace(/طان$/, "طين");
+export const after = (counted: string) => counted.replace(/(ت|ق|ط|ص)ان( ملاكي)?$/, "$1ين$2");
+
+/** What the vehicles are called. A company that works from sheets writes "باص" and "ملاكي" in its own lists, so its
+ *  screens and messages say the same. The others keep their words, and English is the same for all.
+ *  Its twins on the server are BUS and CAR in transport_msgs.py and the sentences of dispatch_engine/words.py. */
+const FLEET = {
+  lines: { bus: "حافلة", the: "الحافلة", his: "حافلته", none: "بلا حافلة", pick: "اختر حافلة", usual: "الحافلة المعتادة", sleeps: "مبيت الحافلة", car: "سيارة خاصة", drivesCar: "يقود سيارة خاصة",
+    n: ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"], cars: ["سيارة خاصة واحدة", "سيارتان خاصتان", "سيارات خاصة", "سيارة خاصة"] },
+  sheets: { bus: "باص", the: "الباص", his: "باصه", none: "بلا باص", pick: "اختر الباص", usual: "الباص المعتاد", sleeps: "مبيت الباص", car: "ملاكي", drivesCar: "يقود سيارة ملاكي",
+    n: ["باص واحد", "باصان", "باصات", "باصًا"], cars: ["سيارة ملاكي", "سيارتان ملاكي", "سيارات ملاكي", "سيارة ملاكي"] },
+} satisfies Record<string, Record<string, string | [string, string, string, string]>>;
+export const fleet = (refs: Refs) => (refs.sites.length ? FLEET.sheets : FLEET.lines);
+type Four = [string, string, string, string];
+export const vansN = (n: number, lang: string, refs: Refs) => plural(n, lang, ["bus", "buses"], fleet(refs).n as Four);
+export const privateN = (n: number, lang: string, refs: Refs) => plural(n, lang, ["car", "cars"], fleet(refs).cars as Four);
 
 export const LEAVE: Record<string, [string, string]> = {
   annual: ["Annual leave", "إجازة سنوية"], sick: ["Sick leave", "إجازة مرضية"], family: ["Family circumstance", "ظرف عائلي"], no_show: ["Did not come", "لم يحضر"], other: ["Other", "سبب آخر"],

@@ -291,6 +291,8 @@ def edit_driver(refs: tc.Refs, did: str, body: dict) -> None:
     tc.need(d is not None, 404, "Driver not found.")
     prof: dict = {}
     info = _info(body, refs)
+    if "home_approx" not in body and "home_lat" in info and (info["home_lat"], info.get("home_lng")) == (d.get("home_lat"), d.get("home_lng")):
+        info.pop("home_approx", None)                    # the same point came back with the rest of the form: nobody placed it
     if "name" in body:
         prof["name"] = tc.clean(body["name"])
         if len(prof["name"]) < 2:

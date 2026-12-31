@@ -526,3 +526,7 @@ button.tr-dayrow:hover { background: rgb(var(--hover)); }
 .tr-chain .stop.is-in::before { background: rgb(var(--accent-solid)); }
 .tr-chain .time { width: 72px; flex: none; color: rgb(var(--fg)); }
 .tr-chain .gap { padding-block: 9px 7px; font-size: 13px; color: rgb(var(--muted)); }
+.tr-chain .is-home { padding-block: 0 10px; }
+.tr-chain li:last-child > .is-home { padding-block: 10px 0; }
+.tr-chain .is-home svg { position: absolute; inset-inline-start: -2px; margin-top: 2px; background: rgb(var(--raised)); }
+.tr-chain > li:last-child:has(.is-home)::before { height: 12px; }

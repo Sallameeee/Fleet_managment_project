@@ -10,12 +10,12 @@ import { Bus as Plate, Drawer, Ic, SearchBox, Segmented, cx, num, plural } from 
 import { useT } from "@/lib/i18n";
 import { clock, fold, match, type Dir, type Refs, type Row } from "@/lib/transport";
 import { hourText } from "./sheet";
-import { after, busesN, dirWord, minutes, peopleN, tripsN } from "./words";
+import { after, busesN, carsN, dirWord, fleet, minutes, peopleN, tripsN } from "./words";
 
 /* ------------------------------------------------------- what the server says --- */
 type Said = { ar: string; en: string };
 export type Leg = { trip: string; start_min: number; end_min: number; drive_min: number; empty_km: number; wait_min: number; spare_min: number | null; locked: boolean; why: Said };
-export type Duty = { driver: string; window: number; bus: string | null; start_min: number; end_min: number; length_min: number; empty_km: number; waiting_min: number; longest_stretch_min: number; trips: Leg[] };
+export type Duty = { driver: string; window: number; bus: string | null; start_min: number; end_min: number; length_min: number; empty_km: number; waiting_min: number; longest_stretch_min: number; leave_home_km?: number | null; back_home_km?: number | null; trips: Leg[] };
 type Note = Said & { code: string; driver?: string | null; trips?: string[] };
 export type Proposal = {
   status: "ok" | "locks_break_rules"; duties: Duty[]; reserved: string[]; outside: string[]; warnings: Note[]; idle: (Said & { driver: string; code: string })[];
@@ -40,7 +40,6 @@ const WHY: Record<string, [string, string]> = {
 /** The names of the sites a plan is about; the sites come one after another, the way they are read. */
 export const sitesText = (ids: string[] | null | undefined, refs: Refs, lang: string) => { const got = refs.sites.filter((s) => !ids?.length || ids.includes(s.id)).map((s) => s.name); return got.length < 3 ? got.join(lang === "ar" ? " و" : " and ") : got.join(sep(lang)); };
 export const said = (x: Said, lang: string) => (lang === "ar" ? x.ar : x.en);
-export const carsN = (n: number, lang: string) => plural(n, lang, ["car", "cars"], ["سيارة واحدة", "سيارتان", "سيارات", "سيارة"]);
 export const hoursN = (min: number, lang: string) => { const h = Math.round(min / 6) / 10; return Number.isInteger(h) ? plural(h, lang, ["hour", "hours"], ["ساعة واحدة", "ساعتان", "ساعات", "ساعة"]) : `${num(h, lang, 1)} ${lang === "ar" ? "ساعة" : "hours"}`; };
 
 /* -------------------------------------------------------------- drivers' days --- */
@@ -127,6 +126,7 @@ export function DayDrawer({ id, day, p, refs, rowOf, onClose }: { id: string; da
         <section key={x.window} className={k ? "mt-7" : ""}>
           {d.duties.length > 1 && <h3 className="t-sec mb-3">{k === 0 ? tx("The end of last night", "نهاية ليلة أمس") : tx("Tonight", "الليلة")}</h3>}
           <ol className="tr-chain">
+            {x.leave_home_km != null && <li><p className="gap is-home"><Ic n="home" size={14} />{tx(`${num(x.leave_home_km, "en")} km from where the bus sleeps`, `${num(x.leave_home_km, lang)} كم من ${fleet(refs).sleeps}`)}</p></li>}
             {x.trips.map((t, i) => {
               const r = rowOf(t.trip), n = chosen.get(t.trip), late = n?.code === "start_window" && n.facts.minutes > 0 ? n.facts.minutes : 0;
               const hit = clash.find((q) => q.trips?.[q.trips.length - 1] === t.trip), f = hit?.facts;
@@ -145,6 +145,7 @@ export function DayDrawer({ id, day, p, refs, rowOf, onClose }: { id: string; da
                   </div>
                 </li>);
             })}
+            {x.back_home_km != null && <li><p className="gap is-home"><Ic n="home" size={14} />{tx(`${num(x.back_home_km, "en")} km back to where it sleeps`, `${num(x.back_home_km, lang)} كم إلى ${fleet(refs).sleeps}`)}</p></li>}
           </ol>
         </section>))}
       {!clash.length && <p className="mt-6 border-t border-line pt-3.5 text-[13.5px] text-muted">{tx(`${num(km, "en")} km without passengers`, `${num(km, lang)} كم بلا ركاب`)}{wait >= 1 ? `${sep(lang)}${tx(`${num(wait / 60, "en", 1)} h of waiting`, `انتظار ${after(hoursN(wait, lang))}`)}` : ""}</p>}
