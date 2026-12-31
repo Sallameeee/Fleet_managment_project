@@ -14,7 +14,7 @@ import { agree, dirWord, fleet, peopleN, rowsN, tripsN } from "./words";
 
 type Tx = (en: string, ar: string) => string;
 export type Ask = {
-  id: string; kind: "spell" | "zone" | "start" | "end" | "early" | "changed" | "gone"; rows: number[]; text?: string | null; block?: number | null; start?: number | null; end?: number | null; point?: string | null; suggest?: string[]; hours?: number[];
+  id: string; kind: "spell" | "zone" | "start" | "end" | "early" | "changed" | "gone" | "note"; rows: number[]; text?: string | null; block?: number | null; start?: number | null; end?: number | null; point?: string | null; suggest?: string[]; now?: string | null; ways?: Record<Dir, { text: string | null; suggest: string[] }>; hours?: number[];
   dir?: Dir; shift?: number; zones?: string[]; n?: number; was?: number; driver_id?: string | null; told?: boolean;
 };
 export type Answers = Record<string, string | number>;
@@ -41,9 +41,30 @@ function askText(q: Ask, refs: Refs, tx: Tx, lang: string): { title: string; sub
     case "start": return { title: tx("When does this person start?", "متى يبدأ هذا الموظف؟"), sub: more };
     case "end": return { title: tx("When does this person finish?", "متى ينصرف هذا الموظف؟"), sub: more };
     case "early": return { title: tx(`An arrival at ${clock(q.start, "en")}. Is the hour right?`, `حضور الساعة ${clock(q.start, lang)}. هل الموعد صحيح؟`), sub: tx("It is driven the night before.", "تُنقل في ليلة اليوم السابق.") };
+    case "note": {
+      const a = q.ways?.in.text, b = q.ways?.out.text, now = q.now ? refs.zone.get(q.now)?.name : "";
+      return { title: `«${q.text}»`, sub: a || b
+        ? tx(`We understood: ${[a && `arrives from ${a}`, b && `goes home to ${b}`].filter(Boolean).join(", ")}`, `فهمنا: ${[a && `الحضور من ${a}`, b && `الانصراف إلى ${b}`].filter(Boolean).join("، و")}`)
+        : tx(`This looks like an instruction, not a place.${now ? ` The zone now: ${now}` : ""}`, `هذه تبدو تعليمات وليست مكانًا.${now ? ` المنطقة الآن: ${now}` : ""}`) };
+    }
     case "changed": return { title: tx(`${num(q.n, "en")} people now, it was ${num(q.was, "en")}. You divided this trip.`, `العدد أصبح ${num(q.n, lang)} بدلًا من ${num(q.was, lang)}، وأنت قسّمت هذه الرحلة.`), sub: trip() };
     default: return { title: who ? tx(`Not in the new sheet, and ${who} is on it.`, `لم تعد في الشيت، وعليها ${who}.`) : tx("Not in the new sheet, and you worked on it.", "لم تعد في الشيت، وأنت عدّلت عليها."), sub: `${trip()}${q.told ? `${sep(lang)}${tx("the driver was told", "أُبلغ السائق بها")}` : ""}` };
   }
+}
+
+/** One place to arrive from and another to go home to: a zone for each way, already on what the system understood. */
+function NoteAsk({ q, site, onAnswer }: { q: Ask; site: string; onAnswer: (v: string) => void }) {
+  const { tx } = useT();
+  const { refs } = useTransport();
+  const [z, setZ] = useState<Record<Dir, string>>({ in: q.ways?.in.suggest[0] ?? q.now ?? "", out: q.ways?.out.suggest[0] ?? q.now ?? "" });
+  return (
+    <span className="flex flex-1 flex-wrap items-end gap-x-2 gap-y-2.5">
+      {(["in", "out"] as const).map((d) => <label key={d} className="block"><span className="mb-1 block text-[13px] text-muted">{d === "in" ? tx("Arrives from", "الحضور من") : tx("Goes home to", "الانصراف إلى")}</span>
+        <select className="field field-sm !w-[170px]" value={z[d]} onChange={(e) => setZ({ ...z, [d]: e.target.value })}>{!z[d] && <option value="">{tx("Choose the zone", "اختر المنطقة")}</option>}{refs.zonesOf(site).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>)}
+      <button type="button" className="btn btn-line btn-sm" disabled={!z.in || !z.out} onClick={() => onAnswer(`${z.in}|${z.out}`)}>{tx("Use this", "اعتمد هذا")}</button>
+      <button type="button" className="btn btn-quiet btn-sm" onClick={() => onAnswer("skip")}>{tx("Leave the row as it is", "اترك الصف كما هو")}</button>
+    </span>
+  );
 }
 
 function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: string | number | undefined; onAnswer: (v: string | number | null) => void }) {
@@ -52,8 +73,8 @@ function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: str
   const t = askText(q, refs, tx, lang);
   const zones = refs.zonesOf(site), first = (q.suggest ?? []).filter((z) => refs.zone.has(z)).slice(0, 3);
   const isZone = q.kind === "spell" || q.kind === "zone", isHour = q.kind === "start" || q.kind === "end" || q.kind === "early";
-  const skip = q.kind === "start" ? tx("No arrival", "بلا حضور") : q.kind === "end" ? tx("No departure", "بلا انصراف") : tx("Skip", "تجاهل");
-  const done = value === undefined ? "" : value === "skip" ? skip : value === "ok" ? tx("The hour is right", "الموعد صحيح") : value === "take" ? (q.kind === "gone" ? tx("Remove it", "احذفها") : tx("Use the sheet", "اعتمد الشيت")) : value === "keep" ? tx("Keep mine", "أبقِ ما عندي") : typeof value === "number" ? clock(value, lang) : refs.zone.get(value)?.name ?? "";
+  const skip = q.kind === "note" ? tx("The row stays as it is", "بقي الصف كما هو") : q.kind === "start" ? tx("No arrival", "بلا حضور") : q.kind === "end" ? tx("No departure", "بلا انصراف") : tx("Skip", "تجاهل");
+  const done = value === undefined ? "" : value === "skip" ? skip : value === "ok" ? tx("The hour is right", "الموعد صحيح") : value === "take" ? (q.kind === "gone" ? tx("Remove it", "احذفها") : tx("Use the sheet", "اعتمد الشيت")) : value === "keep" ? tx("Keep mine", "أبقِ ما عندي") : typeof value === "number" ? clock(value, lang) : value.includes("|") ? value.split("|").map((x, i) => `${i ? tx("home to", "الانصراف إلى") : tx("from", "الحضور من")} ${refs.zone.get(x)?.name ?? ""}`).join(sep(lang)) : refs.zone.get(value)?.name ?? "";
   const B = ({ v, children }: { v: string | number; children: React.ReactNode }) => <button type="button" className="btn btn-line btn-sm" onClick={() => onAnswer(v)}>{children}</button>;
   return (
     <li className="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-line py-3.5 last:border-b">
@@ -63,6 +84,7 @@ function AskRow({ q, site, value, onAnswer }: { q: Ask; site: string; value: str
       </span>
       {done ? <span className="flex flex-1 items-center gap-3 text-[14px]"><Ic n="check" size={16} className="text-accent" /><span className="text-fg">{done}</span><button type="button" className="link text-[13px]" onClick={() => onAnswer(null)}>{tx("Change", "تغيير")}</button></span> : (
         <span className="flex flex-1 flex-wrap items-center gap-1.5">
+          {q.kind === "note" && <NoteAsk q={q} site={site} onAnswer={onAnswer} />}
           {isZone && <>
             {first.map((z) => <B key={z} v={z}>{refs.zone.get(z)!.name}</B>)}
             <select className="field field-sm !w-[150px]" value="" aria-label={tx("Another zone", "منطقة أخرى")} onChange={(e) => e.target.value && onAnswer(e.target.value)}><option value="">{first.length ? tx("Another zone", "منطقة أخرى") : tx("Choose the zone", "اختر المنطقة")}</option>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>

@@ -154,6 +154,7 @@ def _read_sheet(ws) -> tuple:
     wait: list = []
     ids: Counter = Counter()
     early: dict = {}
+    notes: dict = {}
     any_cell = False
     for no, cells in enumerate(ws.iter_rows(values_only=True), 1):
         if no > MAX_ROWS:
@@ -193,6 +194,8 @@ def _read_sheet(ws) -> tuple:
         who = tc.clean(at("name"))
         z, p = _safe(at("route"), who), _safe(at("point"), who)
         hour = block if block is not None else s_min
+        if note_of(p) is not None:
+            notes.setdefault(tc.norm(p)[:200], {"text": p, "rows": [], "z": tc.norm(z)})["rows"].append(no)
         need = []
         if not z or "?" in z or "؟" in z:
             need.append("zone")
@@ -224,7 +227,23 @@ def _read_sheet(ws) -> tuple:
         return None, any_cell
     return {"title": " ".join(x for x in title if x)[:300], "people": people, "none": none, "idle": idle, "blocks": [b for b in blocks if b is not None],
             "arr": [[*k, n] for k, n in arr.items()], "dep": [[*k, n] for k, n in dep.items()],
-            "runs": {str(k): v for k, v in run_block.items()}, "spell": spell, "wait": wait, "early": early}, any_cell
+            "runs": {str(k): v for k, v in run_block.items()}, "spell": spell, "wait": wait, "early": early, "notes": notes}, any_cell
+
+
+_WAY = re.compile(r"(?:^|\s)(?:ال)?(حضور|انصراف)\s*[:\-]?\s+")
+_ORDER = re.compile(r"(?:^| )(?:او|فقط|الساعه|ساعه|الاخري|يوم)(?: |$)|(?:^| )\d{1,2}(?: \d{2})? ?(?:ص|م|صباحا|مساء|am|pm)(?: |$)")
+
+
+def note_of(p: str) -> Optional[dict]:
+    """What a pickup cell says beyond one place: {in, out} when each way has its own place, {} when it is an
+    instruction, None when it is only a place. Plain rules; a person decides what it means."""
+    if not p:
+        return None
+    at = [m for m in _WAY.finditer(p)]
+    if at:
+        got = {("in" if m.group(1) == "حضور" else "out"): tc.clean(p[m.end():(at[i + 1].start() if i + 1 < len(at) else len(p))]).strip(" -/،,") for i, m in enumerate(at)}
+        return {k: v for k, v in got.items() if v}
+    return {} if _ORDER.search(tc.norm(tc.en_digits(p))) else None
 
 
 def _met(spell: dict, z: str, row: int) -> None:
@@ -389,6 +408,14 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
     zone_at = _speller(zones)
     asks: list = []
     skipped = 0
+    notes = facts.get("notes") or {}
+    before = _notes_said(refs.org_id, site_id) if notes else {}
+    where: dict = {}                                         # a note -> {in: (zone, place), out: ...}, once a person has said
+    for key, x in notes.items():
+        a, part = ans.get("note:" + key), note_of(x["text"]) or {}
+        two = a.split("|") if isinstance(a, str) and "|" in a else [None, None] if a == "skip" else [before[key].get("in"), before[key].get("out")] if key in before else None
+        if two and all(v is None or v in zones for v in two):
+            where[key] = {w: (v, part.get(w) or x["text"]) for w, v in zip(("in", "out"), two) if v}
     near: dict = defaultdict(Counter)                        # pickup point -> the zones it is written under in this sheet
     ends_of: dict = defaultdict(Counter)                     # start of the shift -> when people of that shift finish
     spelt: dict = {}
@@ -403,11 +430,21 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
             spelt[z] = v
         return spelt[z]
 
+    def put(way: str, v: Optional[str], p: str) -> tuple:
+        """Where this person really is, this way: the row's own zone and point, unless a note was explained."""
+        return where.get(tc.norm(p)[:200], {}).get(way) or (v, p) if where and p else (v, p)
+
     for src in ("arr", "dep"):
         for *_x, z, p, n in facts[src]:
             v = zone(z)
-            if v in zones and p:
+            if v in zones and p and tc.norm(p)[:200] not in notes:
                 near[tc.norm(p)][v] += n
+    for key, x in notes.items():
+        if key not in where:
+            now, part = zone(x["z"]), note_of(x["text"]) or {}
+            now = now if now in zones else None
+            asks.append({"id": "note:" + key, "kind": "note", "rows": x["rows"], "text": x["text"], "now": now,
+                         "ways": {w: {"text": part.get(w), "suggest": list(dict.fromkeys([*(_same_place(zones, near, part[w]) if part.get(w) else []), *([now] if now else [])]))[:3]} for w in ("in", "out")}})
     for off, e, z, p, n in facts["dep"]:
         ends_of["all"][e] += n
     for z, x in facts["spell"].items():
@@ -421,15 +458,17 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
     starts: dict = defaultdict(Counter)
     for run, s, z, p, n in facts["arr"]:
         starts[run][s] += n
-        if zone(z) in zones:
-            arr[run][s][(zone(z), p)] += n
+        v, p = put("in", zone(z), p)
+        if v in zones:
+            arr[run][s][(v, p)] += n
     for off, e, z, p, n in facts["dep"]:
-        if zone(z) in zones:
-            dep[(off, e)][(zone(z), p)] += n
+        v, p = put("out", zone(z), p)
+        if v in zones:
+            dep[(off, e)][(v, p)] += n
 
     # rows only a person can answer
     for w in facts["wait"]:
-        where = {"rows": [w["row"]], "block": w["block"], "start": w["start"], "end": w["end"], "point": w["p"] or None, "text": w["z"] or None}
+        here = {"rows": [w["row"]], "block": w["block"], "start": w["start"], "end": w["end"], "point": w["p"] or None, "text": w["z"] or None}
         zid = None
         if "zone" in w["need"]:
             a = ans.get("zone:" + w["id"])
@@ -443,7 +482,7 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
                     if r2 == w["run"] and zone(z) in zones:
                         ride[zone(z)] += n
                 order = [z for z, _ in near.get(tc.norm(w["p"]), Counter()).most_common(2)] + [z for z, _ in ride.most_common(2)]
-                asks.append({**where, "id": "zone:" + w["id"], "kind": "zone", "suggest": list(dict.fromkeys(order))[:3]})
+                asks.append({**here, "id": "zone:" + w["id"], "kind": "zone", "suggest": list(dict.fromkeys(order))[:3]})
         else:
             zid = zone(tc.norm(w["z"]))
             zid = zid if zid in zones else None
@@ -453,21 +492,21 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
             if isinstance(a, int):
                 s = a
             elif a != "skip":
-                asks.append({**where, "id": "start:" + w["id"], "kind": "start", "hours": [w["block"]] if w["block"] is not None else []})
+                asks.append({**here, "id": "start:" + w["id"], "kind": "start", "hours": [w["block"]] if w["block"] is not None else []})
         if "end" in w["need"]:
             a = ans.get("end:" + w["id"])
             if isinstance(a, int):
                 e = a
                 off = 1 if w["block"] is not None and e < w["block"] else 0
             elif a != "skip":
-                asks.append({**where, "id": "end:" + w["id"], "kind": "end", "hours": _usual_ends(facts, w["block"])})
+                asks.append({**here, "id": "end:" + w["id"], "kind": "end", "hours": _usual_ends(facts, w["block"])})
         if zid is None:
             continue
         if s is not None:
-            arr[w["run"]][s][(zid, w["p"])] += 1
+            arr[w["run"]][s][put("in", zid, w["p"])] += 1
             starts[w["run"]][s] += 1
         if e is not None:
-            dep[(off, e)][(zid, w["p"])] += 1
+            dep[(off, e)][put("out", zid, w["p"])] += 1
 
     trips: list = []
 
@@ -543,6 +582,29 @@ def _usual_ends(facts: dict, block: Optional[int]) -> list:
     far = lambda e: (e - block) % 1440
     likely = [e for e in all_ if 420 <= far(e) <= 600]
     return sorted(likely, key=lambda e: (abs(far(e) - 540), -all_[e]))[:3] or [(block + 540) % 1440]
+
+
+def _notes_said(org_id: str, site_id: str) -> dict:
+    """A note in the pickup column -> what a person said it means, once for every later sheet."""
+    got = supabase.table("tr_said").select("said, means").eq("org_id", org_id).eq("kind", "note").eq("site", site_id).limit(1000).execute().data or []
+    return {x["said"]: x["means"] or {} for x in got}
+
+
+def _same_place(zones: dict, near: dict, text: str) -> list:
+    """The zones under which the same sheet writes this place, the closest wording first. A rare word says more than a common one."""
+    words = {p: set(p.split()) for p in near}
+    df = Counter(w for ws in words.values() for w in ws)
+    mine = {w for w in tc.norm(text).split() if len(w) > 1}
+    score: Counter = Counter()
+    for p, ws in words.items():
+        s = sum(1 / df[w] ** 0.5 for w in ws & mine)
+        for z, n in near[p].items() if s >= 0.3 else ():
+            score[z] = max(score[z], s * (1 + min(n, 9) / 100))
+    for z, x in zones.items():
+        if any(len(w) > 3 and w in mine for v in [x["name"], *(x.get("aliases") or [])] for w in tc.norm(v).split()):
+            score[z] += 0.2
+    top = max(score.values(), default=0)
+    return [z for z, s in score.most_common(3) if s >= top / 2]
 
 
 def _like(zones: dict, z: str) -> list:
@@ -787,7 +849,7 @@ def _known(imp: Optional[dict]) -> dict:
 def clean_answers(v) -> dict:
     out = {}
     for k, x in (v or {}).items():
-        if isinstance(k, str) and len(k) < 300 and (isinstance(x, str) and len(x) < 60 or isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 1440):
+        if isinstance(k, str) and len(k) < 300 and (isinstance(x, str) and len(x) < 90 or isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 1440):
             out[k] = x
     return out
 
@@ -803,7 +865,7 @@ def look(refs: tc.Refs, user_id: str, token: str, site_id: str, day: date, answe
     imp_id = str(uuid.uuid4())
     c = compare(refs, site_id, day, b["trips"], cur, ans, imp_id)
     asks = b["questions"] + c["asks"]
-    same = bool(prev) and (prev["file_hash"] == f["hash"] or not c["ops"]) and {q["id"] for q in asks} == {q["id"] for q in prev["open"] or []}
+    same = bool(prev) and (prev["file_hash"] == f["hash"] and ans == _known(prev) or not c["ops"]) and {q["id"] for q in asks} == {q["id"] for q in prev["open"] or []}
     other = [s["name"] for s in live_sites(refs) if s["id"] != site_id and build(refs, s["id"], f["facts"], {})["counts"]["known"] > 80] if b["counts"]["known"] < 50 else []
     return {"draft": f, "prev": prev, "built": b, "diff": c, "asks": asks, "answers": ans, "same": same, "id": imp_id, "other": other}
 
@@ -836,8 +898,16 @@ def _answer_log(before: list, ans: dict, asks_before: dict, who: dict) -> list:
     return out
 
 
-def _learn(refs: tc.Refs, ans: dict, facts: dict) -> None:
-    """A spelling a person explained once is never asked about again."""
+def _learn(refs: tc.Refs, site_id: str, who: dict, ans: dict, facts: dict) -> None:
+    """A spelling or a note a person explained once is never asked about again."""
+    notes = facts.get("notes") or {}
+    said = {k: [None, None] if ans["note:" + k] == "skip" else str(ans["note:" + k]).split("|") for k in notes if "note:" + k in ans}
+    if said:
+        old, zones = _notes_said(refs.org_id, site_id), zones_of(refs, site_id)
+        rows = [{"org_id": refs.org_id, "kind": "note", "site": site_id, "said": k, "means": {"in": v[0], "out": v[1]}, "updated_by": who.get("id"), "updated_at": tc.now_utc().isoformat()}
+                for k, v in said.items() if len(v) == 2 and all(z is None or z in zones for z in v) and old.get(k) != {"in": v[0], "out": v[1]}]
+        if rows:
+            supabase.table("tr_said").upsert(rows, on_conflict="org_id,kind,site,said").execute()
     add: dict = defaultdict(list)
     for k, v in ans.items():
         z = refs.zones.get(v) if k.startswith("spell:") and isinstance(v, str) else None
@@ -877,7 +947,7 @@ def save(refs: tc.Refs, user: dict, token: str, site_id: str, day: date, answers
            "data": {k: v for k, v in facts.items() if k != "title"}, "open": x["asks"], "answers": _answer_log((prev or {}).get("answers"), x["answers"], {q["id"]: q for q in first["asks"]}, who),
            "batch_id": batch, "days": days, "created_by": who["id"], "created_by_name": who["name"]}
     got = _send(refs.org_id, site_id, day, prev["version"] if prev else 0, **{"import": row}, parts=_parts(ops, who, batch, "sheet", x["draft"]["file"]))
-    _learn(refs, x["answers"], facts)
+    _learn(refs, site_id, who, x["answers"], facts)
     return {"same": False, "id": got["id"], "version": got["version"], "days": days, "open": len(x["asks"]),
             "added": len(x["diff"]["added"]), "changed": len(x["diff"]["changed"]), "removed": len(x["diff"]["removed"])}
 
@@ -904,7 +974,7 @@ def answer(refs: tc.Refs, user: dict, iid: str, answers: dict) -> dict:
     _send(refs.org_id, imp["site_id"], day, imp["version"], parts=_parts(c["ops"], who, imp["batch_id"], "sheet", "answer"),
           patch={"id": iid, "answers": _answer_log(imp["answers"], ans, {q["id"]: q for q in imp["open"]}, who), "open": asks, "days": days,
                  "counts": {**b["counts"], "ask_rows": _ask_rows(asks)}})
-    _learn(refs, ans, imp["data"])
+    _learn(refs, imp["site_id"], who, ans, imp["data"])
     return {"id": iid, "open": asks, "days": days}
 
 
