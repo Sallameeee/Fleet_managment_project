@@ -64,6 +64,14 @@ function Bubble({ text }: { text: string }) {
   return <div dir="rtl" lang="ar" className="tr-said">{text.split("\n").map((l, i) => { const b = /^\*(.+)\*$/.exec(l); return <p key={i}>{b ? <b>{b[1]}</b> : l || "\u00a0"}</p>; })}</div>;
 }
 
+/** What the marks after a name mean. It stands beside the list and is never copied with it. */
+function Legend() {
+  const { tx } = useT();
+  const { refs } = useTransport();
+  const rows: [string, string][] = [["🚗", tx("a private car on a bus-size trip", `ملاكي أخذ رحلة ${fleet(refs).bus}`)], ["✌️", tx("a far area, counts as two trips", "منطقة بعيدة، بمشوارين")], ["😡", tx("almost no time after the trip before", "الوقت ضيق بعد رحلته السابقة")]];
+  return <p className="flex w-full flex-wrap gap-x-4 gap-y-0.5 text-[13px] text-muted">{rows.map(([e, t]) => <span key={e} className="whitespace-nowrap">{e} {t}</span>)}</p>;
+}
+
 export function Messages({ day, held, onClose, start = null }: { day: string; held: Held; onClose: () => void; start?: string | null }) {
   const { tx, lang } = useT();
   const { refs, me } = useTransport();
@@ -89,7 +97,7 @@ export function Messages({ day, held, onClose, start = null }: { day: string; he
     return (
       <Drawer open onClose={onClose} width={500} title={<>{!start && <button type="button" className="btn btn-icon btn-sm -ms-1.5 me-1.5 align-middle" aria-label={tx("Back to the messages", "رجوع إلى الرسائل")} onClick={back}><Ic n="back" size={16} flip /></button>}<bdi>{driver ? one.name : tx("The group list", "قائمة الجروب")}</bdi>
         {one.state !== "new" && <span className="block text-[13.5px] font-normal"><State x={one} /></span>}</>}
-        footer={<div className="flex flex-wrap items-center gap-x-4 gap-y-2">{!driver && <span className="w-full text-[13.5px] text-muted">{bare(one)}</span>}<button className="btn btn-primary" onClick={() => void copy(one)}><Ic n="copy" size={15} />{driver ? tx("Copy the message", "انسخ الرسالة") : tx("Copy the list", "انسخ القائمة")}</button></div>}>
+        footer={<div className="flex flex-wrap items-center gap-x-4 gap-y-2">{!driver && <><Legend /><span className="w-full text-[13.5px] text-muted">{bare(one)}</span></>}<button className="btn btn-primary" onClick={() => void copy(one)}><Ic n="copy" size={15} />{driver ? tx("Copy the message", "انسخ الرسالة") : tx("Copy the list", "انسخ القائمة")}</button></div>}>
         <Bubble text={one.text} />
       </Drawer>);
   }
@@ -99,7 +107,8 @@ export function Messages({ day, held, onClose, start = null }: { day: string; he
         {d.groups.map((g) => (
           <section key={g.site} className="mb-8">
             <h3 className="t-sec">{tx("The group list", "قائمة الجروب")}{d.groups.length > 1 && <span className="text-muted">{sep(lang)}{refs.site.get(g.site)?.name}</span>}</h3>
-            <p className="mt-1 text-[14px] text-muted">{bare(g)}</p>
+            <p className="mb-2 mt-1 text-[14px] text-muted">{bare(g)}</p>
+            <Legend />
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2"><button className={cx("btn", g.state === "copied" ? "btn-line" : "btn-primary")} onClick={() => void copy(g)}><Ic n="copy" size={15} />{tx("Copy the list", "انسخ القائمة")}</button><button className="btn btn-quiet" onClick={() => setAt(g.site)}>{tx("Read it", "اقرأها")}</button><span className="text-[13px]"><State x={g} /></span></div>
           </section>))}
         {changed.length > 0 && <section className="mb-8"><h3 className="t-sec mb-1.5">{tx("Tell them again", "بلّغهم من جديد")}<span className="ms-2 font-normal tnum text-muted">{num(changed.length, lang)}</span></h3><ul>{changed.map(line)}</ul></section>}

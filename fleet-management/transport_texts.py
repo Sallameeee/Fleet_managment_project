@@ -82,6 +82,38 @@ def _mark(x) -> str:
 
 
 # ── the list for the group ──────────────────────────────────────────────────
+CAR_ON_BUS, FAR, TIGHT = "🚗", "✌️", "😡"
+TIGHT_MIN = 5                           # fewer spare minutes than this after his trip before
+
+
+def tight(refs: tc.Refs, cfg: dict, day: date) -> set:
+    """The trips a driver can hardly make after the one before: he may be late on that one by less than TIGHT_MIN and still be in time.
+    The road is the engine's own estimate."""
+    by: dict = {}
+    for add in (0, 1440):
+        for r in tp.get_day(refs.org_id, day + timedelta(days=add // 1440)).rows.values():
+            if rules.live(r) and r.get("driver_id"):
+                by.setdefault(r["driver_id"], []).append((add + r["depart_min"], add, r))
+    out, s = set(), cfg["sheet"]
+    for mine in by.values():
+        mine.sort(key=lambda x: (x[0], x[2]["id"]))
+        for (start, _a, p), (_s, add, r) in zip(mine, mine[1:]):
+            end = start + p["duration_min"]
+            go = rules.drive_min(refs.ends(p).get("last"), refs.ends(r).get("first"), end) or 0
+            latest = add + (r["depart_min"] if r.get("shift_min") is None else r["shift_min"] - s["before_min"] - r["duration_min"] if r["direction"] == "in" else r["shift_min"] + s["leave_within_min"])
+            if latest - (end + cfg["turnaround_min"] + go) < TIGHT_MIN:
+                out.add(r["id"])
+    return out
+
+
+def marks(refs: tc.Refs, cfg: dict, r: dict, hard: set) -> str:
+    """What the company writes after a driver's name."""
+    d = refs.drivers.get(r.get("driver_id"))
+    if not d:
+        return ""
+    return " ".join(m for m, on in ((CAR_ON_BUS, d.get("private_car") and _bus(r, cfg)), (FAR, any((refs.zones.get(z) or {}).get("far") for z in r.get("zone_ids") or [])), (TIGHT, r["id"] in hard)) if on)
+
+
 def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
     """Everything of this site's sheet of `day`, and what a person added for it."""
     rows = []
@@ -91,6 +123,7 @@ def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
     rows = [(add + (r["shift_min"] if r.get("shift_min") is not None else r["depart_min"]), add, r) for add, r in rows if rules.live(r)]
     if not rows:
         return None
+    hard = tight(refs, cfg, day)
     out, late, last = [f"*{msgs.day_ar(day)}*", f"*{refs.sites[site_id]['name']}*"], False, None
     for m, _add, r in sorted(rows, key=lambda x: (x[0] >= 1440, x[2]["direction"] == "out", x[0], *_written(refs, x[2]))):
         if m >= 1440 and not late:
@@ -99,8 +132,8 @@ def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
         if (m, r["direction"]) != last:
             last = (m, r["direction"])
             out += ["", title(r["direction"], m)]
-        who = (refs.drivers.get(r.get("driver_id")) or {}).get("name") or (msgs.HIRED if r.get("outside") else "")
-        out.append(" ".join(x for x in (_zones(refs, r), msgs.BUS if _bus(r, cfg) else "", who) if x))
+        name = (refs.drivers.get(r.get("driver_id")) or {}).get("name") or ""            # a line with a name does not say what he drives
+        out.append(" ".join(x for x in (_zones(refs, r), msgs.BUS if _bus(r, cfg) and not name else "", name or (msgs.HIRED if r.get("outside") else ""), marks(refs, cfg, r, hard)) if x))
     bare = [add for _m, add, r in rows if not r.get("driver_id") and not r.get("outside")]
     text = "\n".join(out)
     return {"site": site_id, "text": text, "mark": _mark(text), "trips": len(rows), "bare": len(bare), "bare_later": sum(a > 0 for a in bare), "outside": sum(bool(r.get("outside")) for _m, _a, r in rows)}
