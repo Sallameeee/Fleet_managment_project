@@ -195,7 +195,7 @@ function Working({ since, waiting, can, busy, onStop }: { since: string; waiting
   return (
     <div className="tr-none py-4" role="status">
       <p className="flex items-center gap-2.5 text-[15px] font-medium text-fg"><span className="dot dot-good live-dot" />{waiting ? tx("Waiting for its turn", "في انتظار الدور") : tx("Filling the drivers' days", "نملأ أيام السائقين")}<bdi className="tnum font-normal text-muted" dir="ltr">{num(Math.floor(t / 60), lang)}:{two(t % 60)}</bdi></p>
-      <p className="mt-1 max-w-[56ch] text-muted">{tx("It takes one to four minutes. You can leave this page and come back.", "يستغرق من دقيقة إلى أربع دقائق. يمكنك ترك الصفحة والعودة إليها.")}</p>
+      <p className="mt-1 max-w-[56ch] text-muted">{tx("It takes one to five minutes. You can leave this page and come back.", "يستغرق من دقيقة إلى خمس دقائق. يمكنك ترك الصفحة والعودة إليها.")}</p>
       {can && <button className="btn btn-line mt-4" disabled={busy} onClick={onStop}>{tx("Stop", "أوقف")}</button>}
     </div>
   );

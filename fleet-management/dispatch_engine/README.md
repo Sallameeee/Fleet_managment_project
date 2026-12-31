@@ -82,6 +82,9 @@ wait for the first. An arrival and then a departure of the same hour is fine. A 
 A driver with `car_only` takes up to `Settings.car_driver_max_riders` people; a bus-size trip costs him `Weights.car_large_trip`, so he
 gets small ones first.
 
+The number of outside vehicles is decided by the hour with the most open trips. So a trip at an hour with many more trips than drivers on
+duty is worth up to `Weights.busiest_hour` more than one in a quiet hour.
+
 Every sentence is a pair of `ar` and `en`. An open trip may carry a `suggestion`: the driver who could take it if some trips start
 up to `slack_min` later. The engine never applies one by itself. A suggestion counts on the ones before it in the list.
 

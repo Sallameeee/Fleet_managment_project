@@ -164,7 +164,7 @@ class DriveTime:
 class Weights:
     """What a plan is judged by, in points. Bigger = matters more."""
     uncovered_trip: float = 1000.0
-    busiest_hour: float = 0.0         # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
+    busiest_hour: float = 250.0       # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
     empty_km: float = 4.0
     waiting_min: float = 1.0
     over_soft_min: float = 14.0       # each minute above the soft length: 70 minutes weigh as much as one trip
@@ -200,7 +200,7 @@ class Settings:
     notice_min: float = 15.0          # replan: nobody is sent to a new trip that starts sooner than this from now
     long_stretch_min: float = 360.0   # without a break: pointed out from here
     drive_factor: float = 1.0         # multiplies every drive time
-    time_limit_s: float = 150.0
+    time_limit_s: float = 240.0
     effort: float = 1.0               # how much searching; the same effort gives the same plan
     weights: Weights = field(default_factory=Weights)
 
