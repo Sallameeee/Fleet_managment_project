@@ -36,9 +36,11 @@ export const after = (counted: string) => counted.replace(/(ت|ق|ط|ص)ان( م
  *  screens and messages say the same. The others keep their words, and English is the same for all.
  *  Its twins on the server are BUS and CAR in transport_msgs.py and the sentences of dispatch_engine/words.py. */
 const FLEET = {
-  lines: { bus: "حافلة", the: "الحافلة", his: "حافلته", none: "بلا حافلة", pick: "اختر حافلة", usual: "الحافلة المعتادة", sleeps: "مبيت الحافلة", car: "سيارة خاصة", drivesCar: "يقود سيارة خاصة",
+  lines: { bus: "حافلة", the: "الحافلة", his: "حافلته", none: "بلا حافلة", pick: "اختر حافلة", usual: "الحافلة المعتادة", sleeps: "مبيت الحافلة", car: "سيارة خاصة", drivesCar: "يقود سيارة خاصة", byCar: "بسيارة خاصة",
+    broke: "تعطلت الحافلة", twice: "الحافلة على رحلة أخرى في الوقت نفسه", off: "الحافلة غير متاحة", expired: "رخصة الحافلة منتهية", small: "رخصته لا تسمح بهذه الحافلة", licence: "رخصته لا تسمح بحافلة", moves: "تنتقل الحافلة مع سائقها", fresh: "حافلة جديدة", waiting: "لم ترسل الحافلات التي على الطريق موقعها بعد.", quiet: "لا توجد حافلات على الطريق الآن. تظهر كل حافلة هنا عند بدء رحلتها.",
     n: ["حافلة واحدة", "حافلتان", "حافلات", "حافلة"], cars: ["سيارة خاصة واحدة", "سيارتان خاصتان", "سيارات خاصة", "سيارة خاصة"] },
-  sheets: { bus: "باص", the: "الباص", his: "باصه", none: "بلا باص", pick: "اختر الباص", usual: "الباص المعتاد", sleeps: "مبيت الباص", car: "ملاكي", drivesCar: "يقود سيارة ملاكي",
+  sheets: { bus: "باص", the: "الباص", his: "باصه", none: "بلا باص", pick: "اختر الباص", usual: "الباص المعتاد", sleeps: "مبيت الباص", car: "ملاكي", drivesCar: "يقود سيارة ملاكي", byCar: "بملاكي",
+    broke: "الباص تعطل", twice: "الباص على رحلة أخرى في الوقت نفسه", off: "الباص غير متاح", expired: "رخصة الباص منتهية", small: "رخصته لا تسمح بهذا الباص", licence: "رخصته لا تسمح بباص", moves: "ينتقل الباص مع سائقه", fresh: "باص جديد", waiting: "لم ترسل الباصات التي على الطريق موقعها بعد.", quiet: "لا توجد باصات على الطريق الآن. يظهر كل باص هنا عند بدء رحلته.",
     n: ["باص واحد", "باصان", "باصات", "باصًا"], cars: ["سيارة ملاكي", "سيارتان ملاكي", "سيارات ملاكي", "سيارة ملاكي"] },
 } satisfies Record<string, Record<string, string | [string, string, string, string]>>;
 export const fleet = (refs: Refs) => (refs.sites.length ? FLEET.sheets : FLEET.lines);
@@ -69,7 +71,7 @@ export function offText(off: Off, tx: Tx, lang: string): string {
 
 /** What is wrong, in one short line. */
 export function issueText(i: Issue, refs: Refs, byId: Map<string, Row>, tx: Tx, lang: string): string {
-  const other = i.other ? byId.get(i.other) : undefined;
+  const other = i.other ? byId.get(i.other) : undefined, W = fleet(refs);
   const on = other ? `${refs.nameOf(other)}، ${clock(other.depart_min, lang)}`.replace("، ", lang === "ar" ? "، " : ", ") : "";
   switch (i.code) {
     case "no_driver": {
@@ -79,15 +81,15 @@ export function issueText(i: Issue, refs: Refs, byId: Map<string, Row>, tx: Tx, 
     }
     case "no_bus": {
       const no = i.usual ? refs.bus.get(i.usual)?.no : "";
-      return !i.why || !no ? tx("No bus", "بلا حافلة") : tx(`Bus ${no}: ${offText(i as unknown as Off, tx, lang)}`, `الحافلة ${no}: ${offText(i as unknown as Off, tx, lang)}`);
+      return !i.why || !no ? tx("No bus", W.none) : tx(`Bus ${no}: ${offText(i as unknown as Off, tx, lang)}`, `${W.the} ${no}: ${offText(i as unknown as Off, tx, lang)}`);
     }
     case "driver_twice": return tx(`The driver is on another trip at the same time: ${on}`, `السائق على رحلة أخرى في الوقت نفسه: ${on}`);
-    case "bus_twice": return tx(`The bus is on another trip at the same time: ${on}`, `الحافلة على رحلة أخرى في الوقت نفسه: ${on}`);
+    case "bus_twice": return tx(`The bus is on another trip at the same time: ${on}`, `${W.twice}: ${on}`);
     case "driver_off": return tx("The driver is off: ", "السائق غير متاح: ") + offText(i as unknown as Off, tx, lang);
-    case "bus_off": return tx("The bus is not available: ", "الحافلة غير متاحة: ") + offText(i as unknown as Off, tx, lang);
+    case "bus_off": return tx("The bus is not available: ", `${W.off}: `) + offText(i as unknown as Off, tx, lang);
     case "driver_licence": return tx("The driver's licence has expired", "رخصة السائق منتهية");
-    case "bus_licence": return tx("The bus licence has expired", "رخصة الحافلة منتهية");
-    case "licence_class": return tx(`The licence does not cover a ${i.seats}-seat bus`, `رخصته لا تسمح بحافلة ${num(i.seats, lang)} مقعدًا`);
+    case "bus_licence": return tx("The bus licence has expired", W.expired);
+    case "licence_class": return tx(`The licence does not cover a ${i.seats}-seat bus`, `${W.licence} ${num(i.seats, lang)} مقعدًا`);
     case "bus_small": return tx(`${i.seats} seats for ${i.expected ?? i.want} people`, `${num(i.seats, lang)} مقعدًا لعدد ${num(i.expected ?? i.want, lang)}`);
     case "driver_tight": case "bus_tight": return tx(`Only ${i.gap} min after the previous trip, needs about ${i.need}`, `${num(i.gap, lang)} دقيقة فقط بعد الرحلة السابقة، ويحتاج نحو ${num(i.need, lang)}`);
     case "driver_long": return tx(`A ${i.hours} h day`, `يوم عمل طوله ${num(i.hours, lang)} ساعة`);

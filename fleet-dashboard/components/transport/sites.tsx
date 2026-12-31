@@ -12,6 +12,7 @@ import { act, type Settings, type SheetRules, type Site, type Zone } from "@/lib
 import type { Fit, MapStop } from "./map";
 import { PlaceSearch } from "./places";
 import { useTransport } from "./store";
+import { fleet } from "./words";
 
 const FleetMap = dynamic(() => import("./map"), { ssr: false });
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
@@ -137,7 +138,7 @@ export function SitesTab({ settings, save, Num }: { settings?: Settings; save: (
       {refs.sites.length > 0 && s && <details className="tr-more mt-10"><summary><span className="t-sec">{tx("How people become trips", "كيف يتحول الموظفون إلى رحلات")}</span><Ic n="chevron" size={16} className="chev" /></summary><div className="in">
         {off && <p className="note mb-2">{tx("Only the owner or a manager can change these.", "يغيّرها صاحب الشركة أو المدير فقط.")}</p>}
         <SettingRow title={tx("Most people in one vehicle", "أقصى عدد في السيارة")}><Num label={ppl} value={s.seats} min={1} max={60} unit={ppl} disabled={off} onSave={put("seats")} /></SettingRow>
-        <SettingRow title={tx("A bus from", "حافلة ابتداءً من")} hint={tx("Fewer than this ride in a private car.", "الأقل من ذلك بسيارة خاصة.")}><Num label={ppl} value={s.bus_from} min={1} max={20} unit={ppl} disabled={off} onSave={put("bus_from")} /></SettingRow>
+        <SettingRow title={tx("A bus from", `${fleet(refs).bus} ابتداءً من`)} hint={tx("Fewer than this ride in a private car.", `الأقل من ذلك ${fleet(refs).byCar}.`)}><Num label={ppl} value={s.bus_from} min={1} max={20} unit={ppl} disabled={off} onSave={put("bus_from")} /></SettingRow>
         <SettingRow title={tx("Arrive before the shift by", "الوصول قبل الوردية بـ")}><Num label={min} value={s.before_min} min={0} max={120} unit={min} disabled={off} onSave={put("before_min")} /></SettingRow>
         <SettingRow title={tx("Leave after the shift within", "التحرك بعد الوردية خلال")}><Num label={min} value={s.leave_within_min} min={0} max={120} unit={min} disabled={off} onSave={put("leave_within_min")} /></SettingRow>
         <SettingRow title={tx("Time at each pickup point", "وقت التوقف عند كل نقطة")} hint={tx("Used to estimate how long a trip takes.", "يُستخدم لتقدير مدة الرحلة.")}><Num label={min} value={s.stop_min} min={0} max={30} unit={min} disabled={off} onSave={put("stop_min")} /></SettingRow>

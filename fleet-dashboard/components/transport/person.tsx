@@ -62,7 +62,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
   const usual = refs.lines.filter((l) => (kind === "driver" ? l.default_driver_id : l.default_vehicle_id) === id);
 
   return (
-    <Drawer open onClose={onClose} width={520} title={<span className="flex items-center gap-3">{d ? <Avatar name={d.name} size={34} /> : null}<span className="min-w-0"><bdi className="block truncate">{d ? d.name : tx(`Bus ${b!.no}`, `الحافلة ${b!.no}`)}</bdi><span className="mt-0.5 block text-[13px] font-normal"><Chip tone={st.tone}>{st.text}</Chip></span></span></span>}>
+    <Drawer open onClose={onClose} width={520} title={<span className="flex items-center gap-3">{d ? <Avatar name={d.name} size={34} /> : null}<span className="min-w-0"><bdi className="block truncate">{d ? d.name : tx(`Bus ${b!.no}`, `${fleet(refs).the} ${b!.no}`)}</bdi><span className="mt-0.5 block text-[13px] font-normal"><Chip tone={st.tone}>{st.text}</Chip></span></span></span>}>
       <div className="flex flex-wrap gap-2">
         {d && telHref(d.phone) && <a className="btn btn-line btn-sm" href={telHref(d.phone)!}><Ic n="phone" size={14} />{tx("Call", "اتصال")}</a>}
         {onMessage && <button className="btn btn-line btn-sm" onClick={onMessage}><Ic n="mail" size={14} />{tx("Message", "رسالة")}</button>}
@@ -88,12 +88,12 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
       <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 text-[14px]">
         {d ? <>
           <Fact k={tx("Mobile", "الموبايل")}>{d.phone ? <bdi dir="ltr" className="tnum">{phoneShow(d.phone)}</bdi> : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("Missing", "غير مسجل")}</span>}</Fact>
-          <Fact k={tx("Usual bus", "الحافلة المعتادة")}>{d.usual_vehicle_id || usual[0]?.default_vehicle_id ? <Plate n={refs.bus.get((d.usual_vehicle_id ?? usual[0]?.default_vehicle_id)!)?.no} /> : "–"}</Fact>
+          <Fact k={tx("Usual bus", fleet(refs).usual)}>{d.usual_vehicle_id || usual[0]?.default_vehicle_id ? <Plate n={refs.bus.get((d.usual_vehicle_id ?? usual[0]?.default_vehicle_id)!)?.no} /> : "–"}</Fact>
           <Fact k={tx("Licence", "الرخصة")}><Exp d={d.licence_expiry} t={d.licence_type ? tx(...LICENCE[d.licence_type]) : null} /></Fact>
           <Fact k={tx("Works as", "جهة العمل")}>{d.employment === "subcontractor" ? d.contractor || tx("Subcontractor", "متعاقد") : tx("Company driver", "سائق الشركة")}</Fact>
           <Fact k={refs.sites.length ? tx("The bus sleeps at", fleet(refs).sleeps) : tx("Lives in", "السكن")}>{d.home_name || "–"}{refs.sites.length > 0 && (d.home_lat == null ? <span className="block text-[13px] text-muted">{tx("Not on the map", "غير محدد على الخريطة")}</span> : d.home_approx ? <span className="block text-[13px] text-muted">{tx("Approximate place", "مكان تقريبي")}</span> : null)}</Fact>
           <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه رمز ولم يدخل بعد") : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("No code yet", "بلا رمز بعد")}</span>}</Fact>
-          {(refs.sites.length > 0 || hoursText(d, tx, lang)) && <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{refs.sites.length ? tx("Shift hours", "ساعات الورديات") : tx("Working hours", "ساعات العمل")}</dt><dd className="mt-0.5 text-fg">{hoursText(d, tx, lang) ?? <span className="text-muted">{tx("Not known yet", "غير معروفة بعد")}</span>}{d.private_car ? `${sep(lang)}${tx("drives a private car", "يقود سيارة خاصة")}` : ""}{d.work_text ? <span className="block text-[13px] text-muted">{d.work_text}</span> : null}</dd></div>}
+          {(refs.sites.length > 0 || hoursText(d, tx, lang)) && <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{refs.sites.length ? tx("Shift hours", "ساعات الورديات") : tx("Working hours", "ساعات العمل")}</dt><dd className="mt-0.5 text-fg">{hoursText(d, tx, lang) ?? <span className="text-muted">{tx("Not known yet", "غير معروفة بعد")}</span>}{d.private_car ? `${sep(lang)}${tx("drives a private car", fleet(refs).drivesCar)}` : ""}{d.work_text ? <span className="block text-[13px] text-muted">{d.work_text}</span> : null}</dd></div>}
         </> : <>
           <Fact k={tx("Plate", "اللوحة")}><bdi>{b!.plate || "–"}</bdi></Fact>
           <Fact k={tx("Seats", "المقاعد")}>{b!.seats ? num(b!.seats, lang) : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("Unknown", "غير معروفة")}</span>}</Fact>
@@ -105,7 +105,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
         {b && b.status !== "removed" && <TrackerFact id={b.id} />}
         <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{usual.length > 1 ? tx("Usual lines", "الخطوط المعتادة") : tx("Usual line", "الخط المعتاد")}</dt><dd className="mt-0.5 text-fg">{usual.length ? usual.map((l) => l.name).join(sep(lang)) : <span className="text-muted">{kind === "driver" ? tx("None", "لا يوجد") : tx("Spare", "احتياطية")}</span>}</dd></div>
       </dl>
-      {shared.length > 0 && <p className="note mt-4"><Ic n="people" size={16} className="mt-0.5" /><span>{d ? tx(`Shares bus ${refs.bus.get(d.usual_vehicle_id!)?.no} with ${shared.map((q) => q.name).join(" and ")}.`, `يتشارك الحافلة ${refs.bus.get(d.usual_vehicle_id!)?.no} مع ${shared.map((q) => q.name).join(" و")}.`) : <>{tx("Shared by:", "يتشاركها:")}{mates.map((q) => <span key={q.id} className="block"><bdi>{q.name}</bdi>{hoursText(q, tx, lang) ? <span className="text-muted">{sep(lang)}{hoursText(q, tx, lang)}</span> : null}</span>)}</>}</span></p>}
+      {shared.length > 0 && <p className="note mt-4"><Ic n="people" size={16} className="mt-0.5" /><span>{d ? tx(`Shares bus ${refs.bus.get(d.usual_vehicle_id!)?.no} with ${shared.map((q) => q.name).join(" and ")}.`, `يتشارك ${fleet(refs).the} ${refs.bus.get(d.usual_vehicle_id!)?.no} مع ${shared.map((q) => q.name).join(" و")}.`) : <>{tx("Shared by:", "يتشاركها:")}{mates.map((q) => <span key={q.id} className="block"><bdi>{q.name}</bdi>{hoursText(q, tx, lang) ? <span className="text-muted">{sep(lang)}{hoursText(q, tx, lang)}</span> : null}</span>)}</>}</span></p>}
       {x.status !== "active" && x.status_note && <p className="mt-3 text-[13px] text-muted">{x.status_note}</p>}
       {d?.notes && <p className="mt-3 text-[13px] text-muted">{d.notes}</p>}
 
@@ -132,7 +132,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
       {pop === "code" && <CodeDialog ids={[id]} onClose={() => { setPop(null); void reload(); }} />}
       {pop === "edit" && (d ? <DriverForm d={d} onClose={() => setPop(null)} /> : <BusForm b={b} onClose={() => setPop(null)} />)}
       {pop === "note" && <PrefDialog driver={id} onClose={() => setPop(null)} />}
-      <Confirm open={pop === "remove"} onClose={() => setPop(null)} title={d ? tx(`Remove ${d.name}?`, `إزالة ${d.name}؟`) : tx(`Remove bus ${b!.no}?`, `إزالة الحافلة ${b!.no}؟`)} action={tx("Remove", "إزالة")} onConfirm={() => { setPop(null); void status("removed", tx("Removed. The history stays.", "تمت الإزالة، والسجل محفوظ.")); }}>
+      <Confirm open={pop === "remove"} onClose={() => setPop(null)} title={d ? tx(`Remove ${d.name}?`, `إزالة ${d.name}؟`) : tx(`Remove bus ${b!.no}?`, `إزالة ${fleet(refs).the} ${b!.no}؟`)} action={tx("Remove", "إزالة")} onConfirm={() => { setPop(null); void status("removed", tx("Removed. The history stays.", "تمت الإزالة، والسجل محفوظ.")); }}>
         {tx("Past trips and reports stay exactly as they are.", "تبقى الرحلات والتقارير السابقة كما هي تمامًا.")}{d ? ` ${tx("Sign-in to the app is stopped.", "ولن يستطيع الدخول إلى التطبيق.")}` : ""}
       </Confirm>
     </Drawer>
@@ -354,7 +354,7 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
         <Field label={tx("Mobile", "الموبايل")} hint={tx("It is what they sign in with.", "يدخل به إلى التطبيق.")}><input className="field tnum" dir="ltr" inputMode="tel" value={v.phone} onChange={set("phone")} placeholder="010" /></Field>
         <Field label={tx("Licence", "نوع الرخصة")}><select className="field" value={v.licence_type} onChange={set("licence_type")}><option value="">–</option>{Object.entries(LICENCE).map(([k, w]) => <option key={k} value={k}>{tx(...w)}</option>)}</select></Field>
         <Field label={tx("Licence expires", "انتهاء الرخصة")}><input type="date" className="field" value={v.licence_expiry} onChange={set("licence_expiry")} /></Field>
-        <Field label={tx("Usual bus", "الحافلة المعتادة")}><select className="field" value={v.usual_vehicle_id} onChange={set("usual_vehicle_id")}><option value="">–</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select></Field>
+        <Field label={tx("Usual bus", fleet(refs).usual)}><select className="field" value={v.usual_vehicle_id} onChange={set("usual_vehicle_id")}><option value="">–</option>{refs.buses.map((b) => <option key={b.id} value={b.id}>{b.no}</option>)}</select></Field>
         <Field label={sheets ? tx("The bus sleeps at", fleet(refs).sleeps) : tx("Lives in", "السكن")} hint={v.home_lat && d?.home_approx && Number(v.home_lat) === d.home_lat ? tx("On the map, but only roughly.", "محدد على الخريطة بشكل تقريبي.") : v.home_lat ? tx("Placed on the map, used to find who is nearest.", "حُدد مكانه على الخريطة، ويُستخدم لمعرفة الأقرب.") : tx("Pick it from the list, so it counts when looking for the nearest.", "اختره من القائمة ليُحسب عند البحث عن الأقرب.")}><PlaceSearch key={round} value={v.home_name} placeholder={tx("Area or street", "المنطقة أو الشارع")} onText={(t) => setV((x) => ({ ...x, home_name: t, home_lat: "", home_lng: "" }))} onPick={(r) => setV((x) => ({ ...x, home_name: r.name, home_lat: String(r.center[1]), home_lng: String(r.center[0]) }))} /></Field>
         {sheets && <>
           <div className="sm:col-span-2"><span className="lbl">{tx("Shift hours", "ساعات الورديات")}</span>
@@ -365,7 +365,7 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
             <p className="mt-1.5 text-[13px] text-muted">{tx("“8 to 8” is from the 8 AM arrival to the 8 PM departure, not from leaving home. “Or” is only for “8 or 9”, and an end before the start is the next morning.", "«٨ إلى ٨» تعني من حضور ٨ ص إلى انصراف ٨ م، وليس من خروجه من البيت. «أو» فقط إذا كان الموعد «٨ أو ٩»، والنهاية قبل البداية تعني صباح اليوم التالي.")}</p></div>
           <Field label={tx("The hours in your words", "الساعات بكلماتك")}><input className="field" value={v.work_text} maxLength={120} onChange={set("work_text")} /></Field>
           <Field label={tx("Other spellings of the name", "كتابات أخرى للاسم")}><input className="field" value={v.name_aliases} onChange={set("name_aliases")} /></Field>
-          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] sm:col-span-2"><Switch checked={car} label={tx("Drives a private car", "يقود سيارة خاصة")} onChange={setCar} />{tx("Drives a private car", "يقود سيارة خاصة")}</label>
+          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] sm:col-span-2"><Switch checked={car} label={tx("Drives a private car", fleet(refs).drivesCar)} onChange={setCar} />{tx("Drives a private car", fleet(refs).drivesCar)}</label>
         </>}
         <Field label={tx("Works as", "جهة العمل")}><select className="field" value={v.employment} onChange={set("employment")}><option value="employee">{tx("Company driver", "سائق الشركة")}</option><option value="subcontractor">{tx("Subcontractor", "متعاقد")}</option></select></Field>
         {v.employment === "subcontractor" && <Field label={tx("Contractor", "اسم المقاول")}><input className="field" value={v.contractor} onChange={set("contractor")} /></Field>}
@@ -398,10 +398,10 @@ export function BusForm({ b, onClose }: { b?: Bus; onClose: () => void }) {
     setBusy(false);
   };
   return (
-    <Dialog open onClose={onClose} title={b ? tx(`Bus ${b.no}`, `الحافلة ${b.no}`) : tx("New bus", "حافلة جديدة")} footer={<div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button>{!b && <button className="btn btn-line" disabled={busy || !v.no.trim()} onClick={() => save(true)}>{tx("Save and add another", "حفظ وإضافة أخرى")}</button>}<button className="btn btn-primary" disabled={busy || !v.no.trim()} onClick={() => save(false)}>{tx("Save", "حفظ")}</button></div>}>
+    <Dialog open onClose={onClose} title={b ? tx(`Bus ${b.no}`, `${fleet(refs).the} ${b.no}`) : tx("New bus", fleet(refs).fresh)} footer={<div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button>{!b && <button className="btn btn-line" disabled={busy || !v.no.trim()} onClick={() => save(true)}>{tx("Save and add another", "حفظ وإضافة أخرى")}</button>}<button className="btn btn-primary" disabled={busy || !v.no.trim()} onClick={() => save(false)}>{tx("Save", "حفظ")}</button></div>}>
       {err && <p className="note note-bad mb-3">{err}</p>}
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(!b); }}>
-        <Field label={tx("Number", "رقم الحافلة")}><input id="bus-no" autoFocus className="field" value={v.no} onChange={set("no")} /></Field>
+        <Field label={tx("Number", `رقم ${fleet(refs).the}`)}><input id="bus-no" autoFocus className="field" value={v.no} onChange={set("no")} /></Field>
         <Field label={tx("Plate", "اللوحة")}><input className="field" value={v.plate} onChange={set("plate")} placeholder="س ص ع 1234" /></Field>
         <Field label={tx("Seats", "عدد المقاعد")}><input className="field" inputMode="numeric" value={v.seats} onChange={(e) => setV((x) => ({ ...x, seats: e.target.value.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/\D/g, "") }))} /></Field>
         <Field label={tx("Model", "الطراز")}><input className="field" value={v.model} onChange={set("model")} /></Field>

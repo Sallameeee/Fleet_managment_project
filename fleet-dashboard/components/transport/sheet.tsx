@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n";
 import { useToast } from "@/lib/toast";
 import { act, api, clock, dayName, shortName, today, type Dir, type Refs } from "@/lib/transport";
 import { useTransport } from "./store";
-import { agree, dirWord, peopleN, rowsN, tripsN } from "./words";
+import { agree, dirWord, fleet, peopleN, rowsN, tripsN } from "./words";
 
 type Tx = (en: string, ar: string) => string;
 export type Ask = {
@@ -222,7 +222,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
 
         {c && !nothing && <details className="tr-more mt-6"><summary><span className="t-sec">{tx("How it was counted", "تفاصيل الأعداد")}</span><Ic n="chevron" size={16} className="chev" /></summary>
           <dl className="in grid gap-y-2 text-[14px]">
-            {([[tx("Arrivals", "رحلات الحضور"), c.arrivals], [tx("Departures on this day", "رحلات الانصراف في اليوم نفسه"), c.departures], [tx("Departures the next morning, in the next day's plan", "رحلات الانصراف صباح اليوم التالي، وتظهر في خطته"), c.next_day], [tx("In a private car", "منها بسيارة خاصة"), c.cars], [tx("People who need no transport", "موظفون لا يحتاجون نقلًا"), c.none], [tx("Rows without an hour", "صفوف بلا موعد"), c.idle], [tx("Rows you skipped", "صفوف تجاهلتها"), c.skipped]] as [string, number][]).filter(([, v], i) => i < 3 || v > 0).map(([k, v]) => <div key={k} className="flex justify-between gap-6"><dt className="text-muted">{k}</dt><dd className="tnum text-fg">{num(v, lang)}</dd></div>)}
+            {([[tx("Arrivals", "رحلات الحضور"), c.arrivals], [tx("Departures on this day", "رحلات الانصراف في اليوم نفسه"), c.departures], [tx("Departures the next morning, in the next day's plan", "رحلات الانصراف صباح اليوم التالي، وتظهر في خطته"), c.next_day], [tx("In a private car", `منها ${fleet(refs).byCar}`), c.cars], [tx("People who need no transport", "موظفون لا يحتاجون نقلًا"), c.none], [tx("Rows without an hour", "صفوف بلا موعد"), c.idle], [tx("Rows you skipped", "صفوف تجاهلتها"), c.skipped]] as [string, number][]).filter(([, v], i) => i < 3 || v > 0).map(([k, v]) => <div key={k} className="flex justify-between gap-6"><dt className="text-muted">{k}</dt><dd className="tnum text-fg">{num(v, lang)}</dd></div>)}
           </dl></details>}
       </>}
     </Dialog>

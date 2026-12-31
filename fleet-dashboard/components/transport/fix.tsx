@@ -211,7 +211,7 @@ export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot }: { at: 
       {fix.can && <button className="btn btn-line" onClick={() => go({ driver: did!, off: "driver_absent" })}>{tx("Excused", "معتذر")}</button>}
       {fix.can && <Menu label={tx("More", "المزيد")} width={220} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[
         { label: tx("Running late", "سيتأخر"), icon: "clock", onClick: () => go({ driver: did!, off: "driver_late" }) },
-        !!bus && { label: tx("The bus broke down", `${fleet(refs).the} تعطل`.replace("الحافلة تعطل", "تعطلت الحافلة")), icon: "bus", onClick: () => go({ driver: did!, off: "bus_broken" }) }]} />}
+        !!bus && { label: tx("The bus broke down", fleet(refs).broke), icon: "bus", onClick: () => go({ driver: did!, off: "bus_broken" }) }]} />}
     </div>;
   }
   return <Drawer open onClose={onClose} width={500} title={title} footer={footer || undefined}>{body}</Drawer>;

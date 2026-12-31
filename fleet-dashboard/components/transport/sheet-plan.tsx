@@ -22,7 +22,7 @@ import { PublishDialog } from "./plan-publish";
 import { DriverMessage, ExtraDialog, HistoryDrawer } from "./plan-tools";
 import { AnswerDialog, UploadDialog, hourText, type Import } from "./sheet";
 import { useGet, useInsights, usePlan, useTransport, type Plan } from "./store";
-import { agree, dirWord, driversN, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
+import { agree, dirWord, driversN, fleet, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** The hour people know a trip by: when their shift begins or ends. A line's trip has only its own time. */
@@ -144,7 +144,7 @@ export function SheetPlan() {
 
         <Tabs className="mb-4" value={dir} onChange={setDir} tabs={(["in", "out"] as Dir[]).map((d) => ({ value: d, label: d === "in" ? tx("Arrivals", "الحضور") : tx("Departures", "الانصراف"), n: d === "in" ? arr : dep }))} />
         <div className="tr-bar !mb-5">
-          <SearchBox value={q} onChange={setQ} placeholder={tx("Zone, driver or bus", "منطقة أو سائق أو حافلة")} className="w-full sm:w-[260px]" />
+          <SearchBox value={q} onChange={setQ} placeholder={tx("Zone, driver or bus", `منطقة أو سائق أو ${fleet(refs).bus}`)} className="w-full sm:w-[260px]" />
           {refs.sites.length > 1 && (refs.sites.length <= 3 ? <Segmented value={site} onChange={setSite} label={tx("Work site", "موقع العمل")} options={[{ value: "", label: tx("All sites", "كل المواقع") }, ...refs.sites.map((s) => ({ value: s.id, label: s.name }))]} />
             : <select className="field !w-[180px]" value={site} onChange={(e) => setSite(e.target.value)} aria-label={tx("Work site", "موقع العمل")}><option value="">{tx("All sites", "كل المواقع")}</option>{refs.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
           <span className="flex-1" />
@@ -206,13 +206,13 @@ function Hour({ h, rs, slot, edit, plan, showSite, open, onOpen, onTrip }: { h: 
 
 function Trip({ r, slot, edit, plan, showSite, onTrip }: { r: Row; slot: Slot; edit: boolean; plan: Plan; showSite: boolean; onTrip: (id: string) => void }) {
   const { tx, lang } = useT();
-  const { refs } = slot, gone = !alive(r), can = edit && !gone;
+  const { refs } = slot, gone = !alive(r), can = edit && !gone, W = fleet(refs);
   const bad = (plan.issues[r.id] ?? []).find((i) => !i.ok && !["no_driver", "no_bus"].includes(i.code));
   const few = refs.raw.settings.sheet?.bus_from ?? 3;
   const sub = [showSite && refs.forOf(r), gone ? tx("cancelled", "ملغاة") : r.direction === "in" || r.depart_min !== r.shift_min ? tx(`leaves ${r.duration_est ? "about " : ""}${clock(r.depart_min, "en")}`, `تتحرك ${r.duration_est ? "نحو " : ""}${clock(r.depart_min, lang)}`) : "", r.note].filter(Boolean).join(sep(lang));
   const d = refs.driver.get(r.driver_id ?? ""), b = refs.bus.get(r.vehicle_id ?? "");
   const driver = d ? <><bdi className="truncate text-fg">{d.name}</bdi>{r.locked && <Ic n="lock" size={12} className="shrink-0 text-faint" />}</> : r.outside ? <span className="text-body">{tx("From outside", "من الخارج")}</span> : <span className="text-muted">{can ? tx("Choose a driver", "اختر سائقًا") : tx("No driver", "بلا سائق")}</span>;
-  const bus = b ? <Plate n={b.no} /> : <span className="text-muted">{can ? tx("Choose a bus", "اختر حافلة") : "–"}</span>;
+  const bus = b ? <Plate n={b.no} /> : <span className="text-muted">{can ? tx("Choose a bus", W.pick) : "–"}</span>;
   return (
     <li className={cx("tr-trip", gone && "opacity-60", plan.fresh.has(r.id) && "is-fresh")}>
       <button type="button" className="z min-w-0 rounded-[5px] text-start" onClick={() => onTrip(r.id)}>
@@ -220,7 +220,7 @@ function Trip({ r, slot, edit, plan, showSite, onTrip }: { r: Row; slot: Slot; e
         {sub && <span className="block truncate text-[13px] text-muted">{sub}</span>}
       </button>
       <span className="n text-[14px] text-body tnum">{r.expected != null ? peopleN(r.expected, lang) : "–"}</span>
-      <span className="k text-[14px] text-muted">{kindOf(r, few) === "car" ? tx("Private car", "سيارة خاصة") : tx("Bus", "حافلة")}</span>
+      <span className="k text-[14px] text-muted">{kindOf(r, few) === "car" ? tx("Private car", W.car) : tx("Bus", W.bus)}</span>
       <span className="d min-w-0 text-[14px]">{can ? <SlotButton {...slot} kind="driver" all={[r]} start={[r]}>{driver}</SlotButton> : driver}
         {bad && <span className={cx("block truncate text-[13px]", issueTone(bad) === "bad" ? "text-bad" : "text-warn")}>{issueText(bad, refs, plan.byId, tx, lang)}</span>}</span>
       <span className="b text-[14px]">{can ? <SlotButton {...slot} kind="bus" all={[r]} start={[r]}>{bus}</SlotButton> : bus}</span>
@@ -231,7 +231,7 @@ function Trip({ r, slot, edit, plan, showSite, onTrip }: { r: Row; slot: Slot; e
 /* ---------------------------------------------------------------- one trip --- */
 function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot: Slot; edit: boolean; onClose: () => void }) {
   const { tx, lang } = useT();
-  const { refs } = slot, gone = !alive(r), can = edit && !gone && !r.trip_id;
+  const { refs } = slot, gone = !alive(r), can = edit && !gone && !r.trip_id, W = fleet(refs);
   const cfg = refs.raw.settings.sheet, n = r.expected ?? 0;
   const [mode, setMode] = useState<null | "split" | "join">(null);
   const [two, setTwo] = useState(Math.floor(n / 2));
@@ -246,9 +246,9 @@ function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot
       {gone && <p className="note mb-4">{tx("Cancelled for this day.", "ملغاة لهذا اليوم.")}{edit && <button className="link ms-2" onClick={() => set({ status: "planned" })}>{tx("Run it again", "أعد تشغيلها")}</button>}</p>}
       <dl className="border-b border-line text-[14px]">
         <Fact k={tx("Driver", "السائق")}>{can ? <SlotButton {...slot} kind="driver" all={[r]} start={[r]}>{r.driver_id ? <bdi>{refs.driver.get(r.driver_id)?.name}</bdi> : r.outside ? tx("From outside", "من الخارج") : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : <bdi>{refs.driver.get(r.driver_id ?? "")?.name ?? (r.outside ? tx("From outside", "من الخارج") : "–")}</bdi>}</Fact>
-        <Fact k={tx("Bus", "الحافلة")}>{can ? <SlotButton {...slot} kind="bus" all={[r]} start={[r]}>{r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : "–"}</Fact>
+        <Fact k={tx("Bus", W.the)}>{can ? <SlotButton {...slot} kind="bus" all={[r]} start={[r]}>{r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : "–"}</Fact>
         <Fact k={tx("People", "عدد الموظفين")}><span className="tnum">{num(r.expected, lang)}</span></Fact>
-        <Fact k={tx("Vehicle", "نوع السيارة")}>{can ? <Segmented value={kind} onChange={(v) => set({ vehicle_kind: v })} options={[{ value: "bus", label: tx("Bus", "حافلة") }, { value: "car", label: tx("Private car", "سيارة خاصة") }]} /> : kind === "car" ? tx("Private car", "سيارة خاصة") : tx("Bus", "حافلة")}</Fact>
+        <Fact k={tx("Vehicle", "نوع السيارة")}>{can ? <Segmented value={kind} onChange={(v) => set({ vehicle_kind: v })} options={[{ value: "bus", label: tx("Bus", W.bus) }, { value: "car", label: tx("Private car", W.car) }]} /> : kind === "car" ? tx("Private car", W.car) : tx("Bus", W.bus)}</Fact>
         <Fact k={tx("Leaves", "التحرك")}>{can ? <input type="time" className="field field-sm !w-[126px]" value={toInput(r.depart_min)} aria-label={tx("Leaves", "التحرك")} onChange={(e) => { const m = fromInput(e.target.value, r.depart_min); if (m !== null && m !== r.depart_min) set({ depart_min: m }); }} /> : clock(r.depart_min, lang)}</Fact>
         <Fact k={tx("Time on the road", "مدة الطريق")}><span className="tnum">{num(r.duration_min, lang)} {tx("min", "دقيقة")}</span>{r.duration_est && <span className="text-muted">{sep(lang)}{tx("an estimate", "تقديرية")}</span>}</Fact>
       </dl>

@@ -20,7 +20,7 @@ import { PersonDrawer } from "@/components/transport/person";
 import { DriverMessage } from "@/components/transport/plan-tools";
 import { SetupGuide, SetupLine, useSetup } from "@/components/transport/setup";
 import { useTransport } from "@/components/transport/store";
-import { agree, DirMark, LineName, linesN, tripsN, untilText } from "@/components/transport/words";
+import { agree, DirMark, fleet, LineName, linesN, tripsN, untilText } from "@/components/transport/words";
 
 type State = "all" | "need" | "running" | "late" | "upcoming" | "done" | "missed";
 const STATES: State[] = ["need", "running", "late", "upcoming", "done", "missed"];
@@ -86,7 +86,7 @@ export default function TodayPage() {
               <FleetMap buses={buses} fit={bounds.fit} onPick={(id) => setPick(id)} lines={road && picked ? [{ id: "r", coords: road.coords, tone: "main", width: 4 }] : []}
                 stops={road && picked ? road.stops.map((x, i) => ({ id: x.id, lat: x.lat, lng: x.lng, label: x.name, tone: i < (ps?.done_n ?? 0) ? "done" : "main" })) : []} />
               {picked && ps && <div className="absolute bottom-3 start-3 z-10 max-w-[calc(100%-24px)]"><BusCard r={picked} s={ps} minute={live!.minute} onClose={() => setPick(null)} onCover={() => openCover(picked, tx("Replace the driver", "استبدال السائق"))} /></div>}
-              {live && !buses.length && <p className="map-card absolute inset-x-3 bottom-3 z-10 px-3.5 py-2.5 text-[13.5px] text-body">{s?.running ? tx("The buses on the road have not sent a position yet.", "لم ترسل الحافلات التي على الطريق موقعها بعد.") : tx("No bus is on the road now. Each one appears here when its trip starts.", "لا توجد حافلات على الطريق الآن. تظهر كل حافلة هنا عند بدء رحلتها.")}</p>}
+              {live && !buses.length && <p className="map-card absolute inset-x-3 bottom-3 z-10 px-3.5 py-2.5 text-[13.5px] text-body">{s?.running ? tx("The buses on the road have not sent a position yet.", fleet(refs).waiting) : tx("No bus is on the road now. Each one appears here when its trip starts.", fleet(refs).quiet)}</p>}
               <Link href="/transport/map" className="map-card absolute start-3 top-3 z-10 px-3 py-1.5 text-[13px] text-body hover:text-fg">{tx("Full map", "الخريطة كاملة")}</Link>
             </section>
           </div>
@@ -197,7 +197,7 @@ function Board({ day, onCover, onMessage, onWho }: { day: LiveDay; onCover: (r: 
   return (
     <section>
       <div className="tr-bar">
-        <SearchBox value={q} onChange={setQ} placeholder={refs.sites.length ? tx("Zone, driver or bus", "منطقة أو سائق أو حافلة") : tx("Line, driver, bus or client", "خط أو سائق أو حافلة أو عميل")} className="w-full sm:w-[300px]" />
+        <SearchBox value={q} onChange={setQ} placeholder={refs.sites.length ? tx("Zone, driver or bus", `منطقة أو سائق أو ${fleet(refs).bus}`) : tx("Line, driver, bus or client", "خط أو سائق أو حافلة أو عميل")} className="w-full sm:w-[300px]" />
         <Filters n={Number(f !== "all") + Number(!!client) + Number(!!site)} onClear={() => { setF("all"); setClient(""); setSite(""); }}>
           <Pick label={tx("State", "الحالة")} value={f === "all" ? "" : f} onChange={(v) => { setF((v || "all") as State); setN(40); }} all={tx("Every state", "كل الحالات")} options={STATES.filter((k) => k !== "all" && (count[k] || f === k)).map((k) => ({ id: k, label: `${label[k]} (${num(count[k], lang)})` }))} />
           <Pick label={tx("Client", "العميل")} value={client} onChange={setClient} all={tx("All clients", "كل العملاء")} options={refs.clients.map((c) => ({ id: c.id, label: c.name }))} />
@@ -206,7 +206,7 @@ function Board({ day, onCover, onMessage, onWho }: { day: LiveDay; onCover: (r: 
         {live?.published_at && live.sum.to_confirm > 0 && <p className="ms-auto text-[13.5px] text-muted">{tx(`${num(live.sum.confirmed, "en")} of ${num(live.sum.to_confirm, "en")} coming trips confirmed`, `أُكدت ${num(live.sum.confirmed, lang)} من ${num(live.sum.to_confirm, lang)} رحلة قادمة`)}</p>}
       </div>
       <div className="tbl-wrap"><table className="tbl">
-        <thead><tr><th>{tx("Departure", "التحرك")}</th><th>{refs.sites.length ? tx("Zone", "المنطقة") : tx("Line", "الخط")}</th><th>{tx("Driver", "السائق")}</th><th>{tx("Bus", "الحافلة")}</th><th>{tx("Stops", "المحطات")}</th><th>{tx("Now", "الآن")}</th><th /></tr></thead>
+        <thead><tr><th>{tx("Departure", "التحرك")}</th><th>{refs.sites.length ? tx("Zone", "المنطقة") : tx("Line", "الخط")}</th><th>{tx("Driver", "السائق")}</th><th>{tx("Bus", fleet(refs).the)}</th><th>{tx("Stops", "المحطات")}</th><th>{tx("Now", "الآن")}</th><th /></tr></thead>
         <tbody>
           {!live || day.loading ? <SkRows rows={9} cols={[70, 190, 150, 44, 120, 120, 20]} /> : list.slice(0, n).map((r) => {
             const s = st[r.id], say = stateText(r, s, refs, live.minute, tx, lang), run = s?.s === "running";
