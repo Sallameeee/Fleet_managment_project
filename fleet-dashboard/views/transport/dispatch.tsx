@@ -11,7 +11,8 @@ import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act, alive, api, ApiError, dayName, today, type Row } from "@/lib/transport";
-import { DayDrawer, Days, Idle, LeftOut, OpenTrips, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
+import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
+import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
 import { PersonDrawer } from "@/components/transport/person";
 import { useGet, usePlan, useTransport } from "@/components/transport/store";
@@ -22,7 +23,7 @@ const on = (h?: Head | null) => !!h?.applied_at && !h.undone_at;
 
 export default function DispatchPage() {
   const { tx, lang } = useT();
-  const { refs, me } = useTransport();
+  const { refs, me, reload } = useTransport();
   const toast = useToast();
   const router = useRouter(), params = useSearchParams();
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day")! : today(1), want = params.get("id");
@@ -32,37 +33,55 @@ export default function DispatchPage() {
   const head = all.find((p) => p.id === want) ?? all.find((p) => p.status !== "cancelled") ?? null;
   const [hot, setHot] = useState(false);
   const one = useGet<Full>(head ? `/dispatch/plans/${head.id}` : null, hot ? 2500 : 0);
-  const x = one.data?.id === head?.id ? one.data : null, p = x?.status === "done" ? x.plan ?? null : null;
+  // once a proposal is in the day, the day itself is shown: corrections, and what others change, are in it
+  const inDay = all.filter(on).sort((a, b) => b.applied_at!.localeCompare(a.applied_at!))[0] ?? null, running = !!head && head.id === inDay?.id;
+  const steps = running ? (list.data?.plans ?? []).filter((c) => c.kind === "change" && on(c) && c.applied_at! > head!.applied_at!).sort((a, b) => a.applied_at!.localeCompare(b.applied_at!)) : [];
+  const now = useGet<Full>(running ? `/dispatch/${day}/live` : null);
+  const stood = running && now.data?.applied?.id === head.id && now.data.plan_date === day ? now.data : null;
+  const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
-  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | { driver: string } | { person: string }>(null);
+  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | At | { person: string }>(null);
   const [busy, setBusy] = useState(false);
   const tabs = useRef<HTMLDivElement>(null);
   const [keep, setKeep] = useState<"given" | "locked">("given");
   const [chosen, setChosen] = useState<string[] | null>(null);                 // the sites of the next proposal, when a person changed them
   const sites = (chosen ?? refs.shared.map((s) => s.id)).filter((i) => refs.site.has(i));
-  const again = useCallback(() => { void list.reload(); void one.reload(); }, [list, one]);
+  const again = useCallback(() => { void list.reload(); void one.reload(); void now.reload(); }, [list, one, now]);
 
   const status = x?.status ?? head?.status;
   useEffect(() => setHot(working(status)), [status]);
   useEffect(() => { if (head && x && head.status !== x.status) void list.reload(); }, [head, x, list]);
   // the day moved under the proposal: ask again whether it still fits
   const rev = plan.meta?.revision, last = useRef<number | undefined>(undefined);
-  useEffect(() => { if (last.current !== undefined && rev !== undefined && last.current !== rev) void one.reload(); last.current = rev; }, [rev, one]);
+  useEffect(() => { if (last.current !== undefined && rev !== undefined && last.current !== rev) { void one.reload(); void now.reload(); } last.current = rev; }, [rev, one, now]);
 
   const rowOf = useCallback((id: string) => plan.byId.get(id), [plan.byId]);
   const live = plan.rows.filter((r) => alive(r) && r.site_id && sites.includes(r.site_id)), given = live.filter((r) => r.driver_id).length, bare = refs.drivers.filter((d) => noHours(refs, d.id)), nowhere = homeless(refs);
   const past = day < today() || x?.usable?.code === "over";
   const pick = (id: string | null) => router.replace(`/transport/plan/drivers?day=${day}${id ? `&id=${id}` : ""}`, { scroll: false });
 
-  const run = async (fn: () => Promise<unknown>, ok?: string, undo?: () => void) => {
+  const run = async (fn: () => Promise<unknown>, ok?: string, undo?: () => void, stay = false) => {
     setBusy(true);
-    try { await fn(); setOpen(null); if (ok) toast.success(ok, undo && { label: tx("Undo", "تراجع"), run: undo }); }
-    catch (e) { toast.error((e as Error).message); if ((e as ApiError).status === 409) setOpen(null); }
-    finally { setBusy(false); again(); void plan.reload(); }
+    const see = async () => { await Promise.all([now.reload(), plan.reload()]); await Promise.all([list.reload(), one.reload()]); };
+    try { await fn(); if (running) await see(); if (!stay) setOpen(null); if (ok) toast.success(ok, undo && { label: tx("Undo", "تراجع"), run: undo }); return true; }
+    catch (e) { toast.error((e as Error).message); if ((e as ApiError).status === 409) setOpen(null); return false; }
+    finally { if (!running) { const seen = see(); if (!stay) await seen; } setBusy(false); }
   };
   const make = () => run(async () => { const r = await api<{ id: string }>(`/dispatch/${day}/plan`, { method: "POST", body: { keep, sites: sites.length === refs.sites.length ? [] : sites } }); setTab("days"); await list.reload(); pick(r.id); });
   const undo = () => run(() => act(`/dispatch/plans/${head!.id}/undo`), tx("The trips are as they were before", "عادت الرحلات كما كانت"));
   const apply = () => run(() => act(`/dispatch/plans/${head!.id}/apply`), tx("The drivers are on their trips", "أُضيف السائقون إلى الرحلات"), () => void undo());
+
+  // corrections: in the proposal while it is one, in the day once it is applied
+  const asks: Ask[][] = running ? steps.map((c) => c.ask ?? []).filter((a) => a.length) : (x?.steps ?? []).map((c) => c.ask);
+  const path = running ? `/dispatch/${day}` : `/dispatch/plans/${head?.id}`;
+  const back = () => run(async () => { if (running) await act(`/dispatch/plans/${steps[steps.length - 1].id}/undo`); else one.put(await api<Full>(`${path}/back`, { method: "POST" })); void reload(); }, tx("Taken back", "تم التراجع"), undefined, true);
+  const undoLast = useRef(back); undoLast.current = back;
+  const say = (changes: Ask[], ok: string) => run(async () => {
+    const r = await api<Full>(`${path}/changes`, { method: "POST", body: { changes } });
+    if (running) await act(`/dispatch/plans/${r.id}/apply`); else one.put(r);
+    void reload();
+  }, ok, () => void undoLast.current(), true);
+  const fix: Fix = { path, can: me.can_edit && !past && (running ? !!stood : !on(x) && x?.usable?.ok !== false), busy, say, look: (changes) => api<Answer>(`${path}/changes`, { method: "POST", body: { changes, look: true } }) };
 
   const date = dayName(day, lang), short = dayName(day, lang, { weekday: "long" });
   const title = tx("Proposed drivers", "التوزيع المقترح");
@@ -76,7 +95,7 @@ export default function DispatchPage() {
   const more = p && me.can_edit && !past && (fits || on(x)) && <Menu label={tx("More", "المزيد")} width={230} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[{ label: tx("Make a new proposal", "جهّز توزيعًا جديدًا"), icon: "refresh", onClick: () => setOpen("new") }]} />;
   const s = x?.summary, waiting = (list.loading && !list.data) || (!!head && !x && !one.error) || plan.loading;   // nothing to say yes to until it is on the screen
 
-  const Choice = () => (<>
+  const choice = <>
     {refs.sites.length > 1 && <fieldset className="mt-4 text-[14px]">
       <legend className="mb-2 text-muted">{tx("Sites", "المواقع")}</legend>
       <div className="flex flex-wrap gap-x-6 gap-y-2.5">{refs.sites.map((s) => { const at = sites.includes(s.id); return (
@@ -87,9 +106,10 @@ export default function DispatchPage() {
       {([["given", tx("Leave them as they are", "اتركها كما هي")], ["locked", tx("Share them out again, except the locked ones", "أعد توزيعها، ما عدا المثبتة")]] as const).map(([v, l]) => (
         <label key={v} className="flex cursor-pointer items-center gap-2.5 text-body"><input type="radio" name="keep" checked={keep === v} onChange={() => setKeep(v)} />{l}</label>))}
     </fieldset>}
-  </>);
+  </>;
   // what the person has to do something about, worst first
   const clash = (p?.warnings ?? []).filter((w) => w.code === "locks_conflict" && w.driver), left = x?.left_out?.length ?? 0;
+  const broken = p ? brokenOf(p, refs, tx, lang).filter((b) => !clash.some((w) => w.driver === b.driver)) : [];
   const toDo = <ul className="mt-6">
     {clash.map((w) => <Todo key={w.driver} red text={tx(`Trips that were already with ${refs.driver.get(w.driver!)?.name ?? "a driver"} clash`, `رحلات كانت مع ${refs.driver.get(w.driver!)?.name ?? "سائق"} من قبل متعارضة`)} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: w.driver! })} />)}
     {left > 0 && <Todo text={tx(`${tripsN(left, "en")} could not be shared out until ${left === 1 ? "it is" : "they are"} changed`, `${tripsN(left, lang)} لم تدخل التوزيع وتحتاج تعديلًا`)} act={tx("See them", "راجعها")} go={() => { setTab("open"); tabs.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }} />}
@@ -107,7 +127,7 @@ export default function DispatchPage() {
         : !head ? !list.error && (
           <Empty className="tr-none" title={past ? tx("No proposal was made for this day", "لم يُجهَّز توزيع لهذا اليوم") : !live.length ? tx("This day has no trips yet", "لا توجد رحلات في هذا اليوم بعد") : given === live.length ? tx("Every trip has a driver", "لكل رحلة سائق") : tx(`${tripsN(live.length - given, "en")} without a driver`, `${tripsN(live.length - given, lang)} بلا سائق`)}
             action={live.length > 0 && me.can_edit && !past && (given < live.length || keep === "locked") ? <button className="btn btn-primary" disabled={busy} onClick={() => void make()}>{tx("Prepare a proposal", "جهّز التوزيع")}</button> : undefined}>
-            {!past && live.length > 0 && <><p>{tx("The system fills each driver's day and shows it to you first. Nothing changes until you apply it, and no driver is told.", "يملأ النظام يوم كل سائق ويعرضه عليك أولًا. لا يتغير شيء حتى تطبّقه، ولا يصل أي إشعار للسائقين.")}</p>{me.can_edit && <><Choice />{toDo}</>}</>}
+            {!past && live.length > 0 && <><p>{tx("The system fills each driver's day and shows it to you first. Nothing changes until you apply it, and no driver is told.", "يملأ النظام يوم كل سائق ويعرضه عليك أولًا. لا يتغير شيء حتى تطبّقه، ولا يصل أي إشعار للسائقين.")}</p>{me.can_edit && <>{choice}{toDo}</>}</>}
           </Empty>)
         : working(status) ? <Working since={head.created_at} waiting={status === "queued"} can={me.can_edit} busy={busy} onStop={() => void run(() => act(`/dispatch/plans/${head.id}/cancel`), tx("Stopped", "تم الإيقاف"))} />
         : status !== "done" ? (
@@ -118,17 +138,19 @@ export default function DispatchPage() {
           {!on(x) && !fits && <div className={cx("note mb-6 items-center", x.usable?.code !== "over" && "note-warn")}><Ic n={x.usable?.code === "over" ? "clock" : "warn"} size={17} /><span>{lang === "ar" ? x.usable?.ar : x.usable?.en}</span></div>}
           {refs.sites.length > 1 && <h2 className="t-sec mb-3">{sitesText(x.sites, refs, lang)}</h2>}
           <StatRow cols={3}>
-            <Stat label={tx("Trips with a driver", "رحلات لها سائق")} value={num(s.covered, lang)} delta={tx(`of ${num(s.trips + left, "en")}, on ${driversN(s.drivers_used, "en")}`, `من ${num(s.trips + left, lang)}، على ${after(driversN(s.drivers_used, lang))}`)} />
-            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang) ? tx(`needs about ${hiredText(s, tx, "en")} from outside`, `تحتاج نحو ${hiredText(s, tx, lang)} من الخارج`) : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
+            <Stat label={tx("Trips with a driver", "رحلات لها سائق")} value={num(s.covered, lang)} delta={tx(`of ${num(s.trips + left + (s.outside ?? 0), "en")}, on ${driversN(s.drivers_used, "en")}`, `من ${num(s.trips + left + (s.outside ?? 0), lang)}، على ${after(driversN(s.drivers_used, lang))}`) + (s.outside ? tx(`, ${num(s.outside, "en")} from outside`, `، و${tripsN(s.outside, lang)} من الخارج`) : "")} />
+            <Stat label={tx("Trips still open", "رحلات بلا سائق")} value={num(s.uncovered + left, lang)} delta={s.uncovered > 0 && hiredText(s, tx, lang, refs) ? tx(`need about ${hiredText(s, tx, "en", refs)} from outside`, `تحتاج نحو ${hiredText(s, tx, lang, refs)} من الخارج`) : tx("nothing to hire", "لا تحتاج سيارات خارجية")} />
             <Stat label={tx("Longest day", "أطول يوم")} value={hoursN(s.longest_day_min, lang)} delta={s.days_over_soft > 0 ? tx(`${driversN(s.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
           </StatRow>
+          <ByHand asks={asks} refs={refs} rowOf={rowOf} busy={busy} onBack={fix.can ? () => void back() : undefined} />
+          {broken.length > 0 && <ul className="mt-6">{broken.map((b) => <Todo key={b.driver} red text={b.text} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: b.driver })} />)}</ul>}
           {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night) && toDo}
 
           <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: peopleOf(p, refs).length }, { value: "open", label: tx("Without a driver", "بلا سائق"), n: s.uncovered + left }]} />
-          {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} />}
+          {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
           <div className="mt-10">
             <Idle p={p} refs={refs} can={me.can_edit} onPerson={(person) => setOpen({ person })} />
-            <LeftOut p={p} refs={refs} rowOf={rowOf} />
+            <LeftOut p={p} by={x.outside ?? []} refs={refs} rowOf={rowOf} />
             <Before list={all} at={head.id} onPick={pick} />
           </div>
         </>}
@@ -138,11 +160,11 @@ export default function DispatchPage() {
       {open === "undo" && <Confirm open danger={false} busy={busy} onClose={() => setOpen(null)} onConfirm={() => void undo()} title={tx("Take the proposal back?", "التراجع عن التطبيق؟")} action={busy ? tx("Working…", "جارٍ التنفيذ…") : tx("Take it back", "تراجع")}>
         <p>{tx("The trips go back to what they were before it. If someone has changed one of them since, nothing is taken back and you are told.", "تعود الرحلات كما كانت قبله. إذا غيّر شخص إحداها بعد التطبيق، فلن يتغير شيء وسنخبرك.")}</p></Confirm>}
       {open === "new" && <Confirm open danger={false} busy={busy} onClose={() => setOpen(null)} onConfirm={() => void make()} title={tx("Make a new proposal?", "تجهيز توزيع جديد؟")} action={tx("Prepare it", "جهّزه")}>
-        <p>{on(x) ? tx("The one that was applied stays in the plan until you apply the new one.", "يبقى التوزيع المطبّق في الخطة إلى أن تطبّق الجديد.") : tx("It starts from the trips as they are now. This one stays in the list below.", "يبدأ من حالة الرحلات الآن، ويبقى هذا التوزيع في القائمة بالأسفل.")}</p><Choice /></Confirm>}
+        <p>{on(x) ? tx("The one that was applied stays in the plan until you apply the new one.", "يبقى التوزيع المطبّق في الخطة إلى أن تطبّق الجديد.") : tx("It starts from the trips as they are now. This one stays in the list below.", "يبدأ من حالة الرحلات الآن، ويبقى هذا التوزيع في القائمة بالأسفل.")}</p>{choice}</Confirm>}
       {open === "hours" && <Dialog open onClose={() => setOpen(null)} title={tx("Drivers without working hours", "سائقون بلا ساعات عمل")}>
         <ul>{bare.map((d) => <li key={d.id} className="border-t border-line first:border-t-0"><button type="button" className="flex min-h-[48px] w-full items-center gap-3 text-start text-[14px] text-fg hover:text-accent" onClick={() => setOpen({ person: d.id })}><bdi className="min-w-0 truncate">{d.name}</bdi><Ic n="next" size={15} flip className="ms-auto shrink-0 text-muted" /></button></li>)}</ul></Dialog>}
       {open === "homes" && <PlaceHomes ids={nowhere.map((d) => d.id)} onClose={(n) => { setOpen(null); if (n) void one.reload(); }} />}
-      {open && typeof open === "object" && "driver" in open && p && <DayDrawer id={open.driver} day={day} p={p} refs={refs} rowOf={rowOf} onClose={() => setOpen(null)} />}
+      {open && typeof open === "object" && !("person" in open) && p && x && <Side at={open} x={x} refs={refs} rowOf={rowOf} day={day} fix={fix} go={setOpen} onClose={() => setOpen(null)} />}
       {open && typeof open === "object" && "person" in open && <PersonDrawer kind="driver" id={open.person} onClose={() => { setOpen(null); void one.reload(); }} />}
     </>
   );
@@ -171,6 +193,7 @@ function Working({ since, waiting, can, busy, onStop }: { since: string; waiting
 /** What saying yes will write, in numbers. */
 function Changes({ ch, left }: { ch: Moved[]; left: number }) {
   const { tx, lang } = useT();
+  const { refs } = useTransport();
   const has = (c: Moved, k: keyof Row) => k in c.set;
   const fresh = ch.filter((c) => !c.was.driver_id && c.set.driver_id).length, moved = ch.filter((c) => c.was.driver_id && has(c, "driver_id") && c.set.driver_id).length, lost = ch.filter((c) => c.was.driver_id && has(c, "driver_id") && !c.set.driver_id).length;
   const time = ch.filter((c) => c.was.driver_id && !has(c, "driver_id") && has(c, "depart_min")).length;
@@ -178,7 +201,7 @@ function Changes({ ch, left }: { ch: Moved[]; left: number }) {
   return (
     <>
       <ul className="text-[14px]">
-        {line(fresh, "Trips that get a driver, a bus and a time to leave", "رحلات تأخذ سائقًا وحافلة وموعد تحرك")}
+        {line(fresh, "Trips that get a driver, a bus and a time to leave", `رحلات تأخذ سائقًا و${fleet(refs).n[3]} وموعد تحرك`)}
         {line(moved, "Trips that move from their driver to another", "رحلات تنتقل من سائقها إلى غيره", "text-warn")}
         {line(lost, "Trips that lose their driver", "رحلات تفقد سائقها", "text-warn")}
         {line(time, "Trips that keep their driver and leave at another time", "رحلات تبقى مع سائقها ويتغير موعدها")}

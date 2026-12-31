@@ -84,9 +84,10 @@ def _starts(b: Board, ids: list) -> list:
     return [b.e[i] if b.lock[i].start_min is None else int(b.lock[i].start_min) for i in ids]
 
 
-def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bool] = False) -> DayPlan:
+def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bool] = False, known: tuple = ()) -> DayPlan:
     """A finished plan in words and numbers, checked by the independent checker.
-    quick: count the outside vehicles with a short search, so that an answer during the day comes in seconds. None: do not count them."""
+    quick: count the outside vehicles with a short search, so that an answer during the day comes in seconds. None: do not count them.
+    known: the outside vehicles of the plan before this one."""
     st, day = b.st, b.day
     duties, warnings = [], []
     for s in b.slots:
@@ -124,7 +125,7 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bo
             continue
         why, reasons, _k = nobody(p, i)
         uncovered.append(Uncovered(b.trips[i].id, why, reasons, suggest(p, i, taken)))
-    ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((10.0, 60) if quick else (45.0, 250)))
+    ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((10.0, 12 if known else 60) if quick else (45.0, 250)), known)
     idle = []
     for d in day.drivers:
         if not any(x.driver == d.id for x in duties):

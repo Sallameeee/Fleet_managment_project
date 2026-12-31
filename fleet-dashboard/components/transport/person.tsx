@@ -25,7 +25,7 @@ const sep = (l: string) => (l === "ar" ? "، " : ", ");
 const shortDay = (d: string, l: string) => dayName(d, l, { weekday: "short", day: "numeric", month: "short" });
 
 export function stateOf(kind: Kind, x: Driver | Bus, refs: ReturnType<typeof useTransport>["refs"], tx: (e: string, a: string) => string, lang: string): { tone: Tone; text: string } {
-  const off = kind === "driver" ? refs.driverOff(x.id, today()) : refs.busOff(x.id, today());
+  const off = kind === "driver" ? refs.driverOff(x.id, today(), Infinity) : refs.busOff(x.id, today(), Infinity);
   if (!off) return { tone: "good", text: kind === "driver" ? tx("Working", "على رأس العمل") : tx("In service", "في الخدمة") };
   return { tone: off.why === "leave" || off.why === "maintenance" ? "warn" : "bad", text: off.why === "left" || off.why === "removed" ? tx("Removed", "تمت إزالته") : offText(off, tx, lang) };
 }
@@ -119,7 +119,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
       <Block title={tx("Coming trips", "الرحلات القادمة")}>
         {!data ? <Sk w="70%" className="my-3" /> : coming.length ? <ul className="divide-y divide-line">{coming.slice(0, 8).map((t) => <TripLine key={t.id} t={t} kind={kind} />)}</ul> : <p className="py-2 text-[13px] text-muted">{tx("Nothing planned.", "لا توجد رحلات مخططة.")}</p>}
       </Block>
-      {next.length > 0 && <Block title={tx("Coming leave", "إجازات قادمة")}><ul className="divide-y divide-line">{next.map((a) => <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-[13.5px]"><span>{a.reason && LEAVE[a.reason] ? tx(...LEAVE[a.reason]) : tx("Leave", "إجازة")}{sep(lang)}{shortDay(a.from_date, lang)}{a.to_date && a.to_date !== a.from_date ? ` – ${shortDay(a.to_date, lang)}` : ""}</span>{me.can_edit && <button className="link-quiet text-[13px]" onClick={() => run(() => act(`/absences/${a.id}`, undefined, "DELETE"), tx("Cancelled", "أُلغيت"))}>{tx("Cancel", "إلغاء")}</button>}</li>)}</ul></Block>}
+      {next.length > 0 && <Block title={tx("Coming leave", "إجازات قادمة")}><ul className="divide-y divide-line">{next.map((a) => <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-[13.5px]"><span>{a.reason && LEAVE[a.reason] ? tx(...LEAVE[a.reason]) : tx("Leave", "إجازة")}{sep(lang)}{shortDay(a.from_date, lang)}{a.from_min != null ? tx(` from ${clock(a.from_min, "en")}`, ` من ${clock(a.from_min, lang)}`) : ""}{a.to_date && a.to_date !== a.from_date ? ` – ${shortDay(a.to_date, lang)}` : ""}</span>{me.can_edit && <button className="link-quiet text-[13px]" onClick={() => run(() => act(`/absences/${a.id}`, undefined, "DELETE"), tx("Cancelled", "أُلغيت"))}>{tx("Cancel", "إلغاء")}</button>}</li>)}</ul></Block>}
       <Block title={tx("Last 60 days", "آخر ٦٠ يومًا")} action={past.length ? <Link className="link text-[13px]" href={`/transport/trips?${kind === "driver" ? "driver" : "bus"}=${id}`}>{tx("All trips", "كل الرحلات")}</Link> : null}>
         {!data ? <Sk w="60%" className="my-3" /> : past.length ? <>
           <p className="mb-1 text-[13.5px]">{tripsN(past.length, lang)}{late ? <span className="text-warn">{sep(lang)}{tx(`${late} late`, `${num(late, lang)} متأخرة`)}</span> : null}{missed ? <span className="text-bad">{sep(lang)}{tx(`${missed} missed`, `${num(missed, lang)} لم تتم`)}</span> : null}</p>

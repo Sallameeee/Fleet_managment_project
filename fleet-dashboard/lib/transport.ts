@@ -6,7 +6,7 @@ import { authFetch } from "@/lib/session";
 import { localeFor, TZ } from "@/lib/time";
 
 /* ---------------------------------------------------------------- types --- */
-export type Off = { why: string; until?: string | null; reason?: string | null; note?: string | null } | null;
+export type Off = { why: string; until?: string | null; from_min?: number | null; reason?: string | null; note?: string | null } | null;
 export type Pt = { name: string; lat: number; lng: number; area?: boolean };   // area: the middle of a zone, not a stop on a street
 export type Client = { id: string; name: string; contact_name?: string | null; contact_phone?: string | null; allow_mixing: boolean; notes?: string | null; active: boolean; archived?: boolean };
 export type Shift = { id: string; name: string; start_min: number | null; end_min: number | null };
@@ -20,7 +20,7 @@ export type Site = { id: string; name: string; words: string[]; lat: number | nu
 export type Zone = { id: string; site_id: string; name: string; aliases: string[]; lat: number | null; lng: number | null; approx: boolean; always_with: string[]; fits_with: string[]; archived_at?: string | null };
 export type SheetRules = { seats: number; bus_from: number; before_min: number; leave_within_min: number; cutoff_min: number; stop_min: number };
 export type Bus = { id: string; no: string; plate: string | null; seats: number | null; model?: string | null; ownership?: string | null; contractor?: string | null; status: "active" | "maintenance" | "out" | "removed"; status_note?: string | null; licence_expiry?: string | null; off: Off };
-export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; reason: string | null; note: string | null };
+export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; from_min?: number | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
 export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; sites?: string[] };
@@ -171,22 +171,23 @@ export class Refs {
   }
   get lines() { return this.raw.lines.filter((l) => l.active); }
   get clients() { return this.raw.clients.filter((c) => c.active && !c.archived); }
-  absence(kind: "driver" | "vehicle", id: string, day: string): Absence | undefined {
-    return this.raw.absences.find((a) => a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day));
+  /** The absence that covers the whole of that day; with a minute, also one that has begun by then. */
+  absence(kind: "driver" | "vehicle", id: string, day: string, minute = 0): Absence | undefined {
+    return this.raw.absences.find((a) => a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day) && (a.from_min == null || a.from_date < day || minute > a.from_min));
   }
-  driverOff(id: string | null | undefined, day: string): Off {
+  driverOff(id: string | null | undefined, day: string, minute?: number): Off {
     const d = id ? this.driver.get(id) : undefined;
     if (!d || d.status === "removed") return { why: "left" };
     if (d.status === "suspended") return { why: "suspended", note: d.status_note };
-    const a = this.absence("driver", d.id, day);
-    return a ? { why: "leave", until: a.to_date, reason: a.reason, note: a.note } : null;
+    const a = this.absence("driver", d.id, day, minute);
+    return a ? { why: "leave", until: a.to_date, from_min: a.from_date === day ? a.from_min : null, reason: a.reason, note: a.note } : null;
   }
-  busOff(id: string | null | undefined, day: string): Off {
+  busOff(id: string | null | undefined, day: string, minute?: number): Off {
     const b = id ? this.bus.get(id) : undefined;
     if (!b || b.status === "removed") return { why: "removed" };
     if (b.status === "maintenance" || b.status === "out") return { why: b.status, note: b.status_note };
-    const a = this.absence("vehicle", b.id, day);
-    return a ? { why: "maintenance", until: a.to_date, note: a.note ?? a.reason } : null;
+    const a = this.absence("vehicle", b.id, day, minute);
+    return a ? { why: "maintenance", until: a.to_date, from_min: a.from_date === day ? a.from_min : null, note: a.note ?? a.reason } : null;
   }
   pref(driver: string | null, line: string | null, client: string | null): Pref | null {
     if (!driver) return null;

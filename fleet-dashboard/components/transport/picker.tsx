@@ -20,10 +20,10 @@ export function driverCands(refs: Refs, rows: Row[], take: Row[], day: string, i
   for (const r of rows) if (alive(r) && r.driver_id && !ids.has(r.id)) by.set(r.driver_id, [...(by.get(r.driver_id) ?? []), r]);
   const turn = refs.raw.settings.turnaround_min;
   const line = take[0]?.line_id ?? null, client = take[0]?.client_id ?? null;
-  const seats = busId ? refs.bus.get(busId)?.seats ?? 0 : 0;
+  const seats = busId ? refs.bus.get(busId)?.seats ?? 0 : 0, till = Math.max(...take.map((t) => t.depart_min + t.duration_min));
   return refs.drivers.map((d) => {
     const mine = by.get(d.id) ?? [];
-    const off = refs.driverOff(d.id, day);
+    const off = refs.driverOff(d.id, day, till);
     const f = fitOf(mine, take, refs, turn);
     const p = refs.pref(d.id, line, client);
     const fam = (line && ins?.fam[line]?.[d.id]) || 0;
@@ -48,7 +48,7 @@ export function busCands(refs: Refs, rows: Row[], take: Row[], day: string, tx: 
   const turn = refs.raw.settings.turnaround_min;
   return refs.buses.map((b) => {
     const mine = by.get(b.id) ?? [];
-    const off = refs.busOff(b.id, day);
+    const off = refs.busOff(b.id, day, Math.max(...take.map((t) => t.depart_min + t.duration_min)));
     const f = fitOf(mine, take, refs, turn);
     const small = b.seats !== null && want > 0 && b.seats < want;
     return {

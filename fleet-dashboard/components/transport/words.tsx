@@ -47,7 +47,7 @@ export const vansN = (n: number, lang: string, refs: Refs) => plural(n, lang, ["
 export const privateN = (n: number, lang: string, refs: Refs) => plural(n, lang, ["car", "cars"], fleet(refs).cars as Four);
 
 export const LEAVE: Record<string, [string, string]> = {
-  annual: ["Annual leave", "إجازة سنوية"], sick: ["Sick leave", "إجازة مرضية"], family: ["Family circumstance", "ظرف عائلي"], no_show: ["Did not come", "لم يحضر"], other: ["Other", "سبب آخر"],
+  annual: ["Annual leave", "إجازة سنوية"], sick: ["Sick leave", "إجازة مرضية"], family: ["Family circumstance", "ظرف عائلي"], no_show: ["Did not come", "لم يحضر"], excused: ["Excused", "معتذر"], other: ["Other", "سبب آخر"],
   service: ["Service", "صيانة دورية"], repair: ["Repair", "إصلاح عطل"], accident: ["Accident", "حادث"],
 };
 export const PROBLEM: Record<string, [string, string]> = {
@@ -57,7 +57,7 @@ export const LICENCE: Record<string, [string, string]> = { first: ["First class"
 
 export function offText(off: Off, tx: Tx, lang: string): string {
   if (!off) return "";
-  const until = off.until ? tx(` until ${dayName(off.until, "en", { day: "numeric", month: "short" })}`, ` حتى ${dayName(off.until, "ar", { day: "numeric", month: "long" })}`) : "";
+  const until = off.from_min != null ? tx(` from ${clock(off.from_min, "en")}`, ` من ${clock(off.from_min, lang)}`) : off.until ? tx(` until ${dayName(off.until, "en", { day: "numeric", month: "short" })}`, ` حتى ${dayName(off.until, "ar", { day: "numeric", month: "long" })}`) : "";
   if (off.why === "leave") return (off.reason && LEAVE[off.reason] ? tx(...LEAVE[off.reason]) : tx("On leave", "في إجازة")) + until;
   if (off.why === "sick") return tx("Ill", "مريض");
   if (off.why === "cannot_come") return tx("Cannot come", "اعتذر عن الحضور");

@@ -73,7 +73,7 @@ class ChangeIn(BaseModel):
 
 class ChangesIn(BaseModel):
     changes: list[ChangeIn] = Field(default_factory=list, max_length=500)     # empty = cover for whoever is written as off
-    look: bool = False                                       # of a proposal: only show what it would do
+    look: bool = False                                       # only show what it would do
 
 
 NEEDS = {"driver_absent": ("driver",), "bus_broken": ("bus",), "driver_late": ("driver", "minutes"), "trip_given": ("trip",), "trip_open": ("trip",), "trip_free": ("trip",)}
@@ -111,7 +111,7 @@ def plan_who(pid: str, trip_id: str, request: Request, user: dict = Depends(tc.c
 @router.post("/{day}/changes")
 def plan_changes(day: str, body: ChangesIn, request: Request, user: dict = Depends(tc.editor)):
     """What to do about it: a proposal with its own id. Applied like any other plan."""
-    return packed(request, td.change(user["org_id"], _day(day), user, _asks(body)))
+    return packed(request, td.change(user["org_id"], _day(day), user, _asks(body), body.look))
 
 
 @router.get("/{day}/candidates/{trip_id}")

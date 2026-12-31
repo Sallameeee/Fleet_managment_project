@@ -228,7 +228,7 @@ def replan(day: Any, plan: Any, change: Any, now_min: Optional[float] = None) ->
             b = Board(kept.day, Travel(kept.day), pins={t: at for _d, _w, ids in read_duties(kept.plan) for t, at in ids})
             new, p = kept.day, _keep(b, {t: (d, w, at) for d, w, ids in read_duties(kept.plan) for t, at in ids}, set(), [])[0]
             stuck = stuck_locks(b)
-    out = describe(b, p, stuck, quick=True)
+    out = describe(b, p, stuck, quick=True, known=_hired(plan))
     return _difference(day, new, was, out, removed, notes, now_min)
 
 
@@ -247,7 +247,14 @@ def look(day: Any, plan: Any) -> DayPlan:
         if not more:                                        # what cannot be true is kept as it is, and the check says so
             break
         raw["locks"] += more
-    return describe(b, p, stuck, quick=True)
+    return describe(b, p, stuck, quick=True, known=_hired(plan))
+
+
+def _hired(plan: Any) -> tuple:
+    """The outside vehicles a plan counts on, when it says."""
+    ext = plan.get("external") if isinstance(plan, dict) else getattr(plan, "external", None)
+    many = (ext or {}).get("vehicles") or []
+    return tuple([t["trip"] for t in (v["trips"] if isinstance(v, dict) else v.trips)] for v in many)
 
 
 def _in_time(b: Board, plan: DayPlan, driver: str) -> bool:

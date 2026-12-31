@@ -79,7 +79,8 @@ export function SheetPlan() {
     const swapped = (rs?: Row[]) => (rs ? tx(`Swapped with ${L().refs.nameOf(rs[0])}`, `تم التبديل مع ${L().refs.nameOf(rs[0])}`) : undefined);
     const put = (x: { changes: Change[]; swapped?: Row[] }) => void L().plan.change(x.changes, { scope: "day", source: x.swapped ? "swap" : "manual", say: swapped(x.swapped) });
     return {
-      driver: (take, id) => put(giveDriver(L().refs, L().plan.rows, take, id, L().plan.day, L().withBus)),
+      // a driver chosen here is a person's decision: it is fixed, and a new proposal does not touch it
+      driver: (take, id) => { const x = giveDriver(L().refs, L().plan.rows, take, id, L().plan.day, L().withBus), mine = new Set(take.map((r) => r.id)); put({ ...x, changes: x.changes.map((c) => ("id" in c && mine.has(c.id!) ? { ...c, set: { ...c.set, locked: !!id } } : c)) }); },
       bus: (take, id) => put(giveBus(L().plan.rows, take, id)),
       time: no, accept: no, note: no, drop: no, history: no, lock: no, cancel: no, restore: no,
       person: (kind, id) => setOpen({ person: [kind, id] }),
@@ -198,7 +199,7 @@ function Trip({ r, slot, edit, plan, showSite, onTrip }: { r: Row; slot: Slot; e
   const few = refs.raw.settings.sheet?.bus_from ?? 3;
   const sub = [showSite && refs.forOf(r), gone ? tx("cancelled", "ملغاة") : r.direction === "in" || r.depart_min !== r.shift_min ? tx(`leaves ${r.duration_est ? "about " : ""}${clock(r.depart_min, "en")}`, `تتحرك ${r.duration_est ? "نحو " : ""}${clock(r.depart_min, lang)}`) : "", r.note].filter(Boolean).join(sep(lang));
   const d = refs.driver.get(r.driver_id ?? ""), b = refs.bus.get(r.vehicle_id ?? "");
-  const driver = d ? <bdi className="truncate text-fg">{d.name}</bdi> : <span className="text-muted">{can ? tx("Choose a driver", "اختر سائقًا") : tx("No driver", "بلا سائق")}</span>;
+  const driver = d ? <><bdi className="truncate text-fg">{d.name}</bdi>{r.locked && <Ic n="lock" size={12} className="shrink-0 text-faint" />}</> : r.outside ? <span className="text-body">{tx("From outside", "من الخارج")}</span> : <span className="text-muted">{can ? tx("Choose a driver", "اختر سائقًا") : tx("No driver", "بلا سائق")}</span>;
   const bus = b ? <Plate n={b.no} /> : <span className="text-muted">{can ? tx("Choose a bus", "اختر حافلة") : "–"}</span>;
   return (
     <li className={cx("tr-trip", gone && "opacity-60", plan.fresh.has(r.id) && "is-fresh")}>
@@ -232,7 +233,7 @@ function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot
     <Drawer open onClose={onClose} width={440} title={<><span className="block">{refs.nameOf(r)}</span><span className="block text-[13.5px] font-normal text-muted">{refs.forOf(r)}{refs.forOf(r) ? sep(lang) : ""}{r.direction === "in" ? tx("arrival", "حضور") : tx("departure", "انصراف")} {hourText(hourOf(r), tx, lang)}</span></>}>
       {gone && <p className="note mb-4">{tx("Cancelled for this day.", "ملغاة لهذا اليوم.")}{edit && <button className="link ms-2" onClick={() => set({ status: "planned" })}>{tx("Run it again", "أعد تشغيلها")}</button>}</p>}
       <dl className="border-b border-line text-[14px]">
-        <Fact k={tx("Driver", "السائق")}>{can ? <SlotButton {...slot} kind="driver" all={[r]} start={[r]}>{r.driver_id ? <bdi>{refs.driver.get(r.driver_id)?.name}</bdi> : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : <bdi>{refs.driver.get(r.driver_id ?? "")?.name ?? "–"}</bdi>}</Fact>
+        <Fact k={tx("Driver", "السائق")}>{can ? <SlotButton {...slot} kind="driver" all={[r]} start={[r]}>{r.driver_id ? <bdi>{refs.driver.get(r.driver_id)?.name}</bdi> : r.outside ? tx("From outside", "من الخارج") : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : <bdi>{refs.driver.get(r.driver_id ?? "")?.name ?? (r.outside ? tx("From outside", "من الخارج") : "–")}</bdi>}</Fact>
         <Fact k={tx("Bus", "الحافلة")}>{can ? <SlotButton {...slot} kind="bus" all={[r]} start={[r]}>{r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : <span className="text-accent">{tx("Choose", "اختر")}</span>}</SlotButton> : r.vehicle_id ? <Plate n={refs.bus.get(r.vehicle_id)?.no} /> : "–"}</Fact>
         <Fact k={tx("People", "عدد الموظفين")}><span className="tnum">{num(r.expected, lang)}</span></Fact>
         <Fact k={tx("Vehicle", "نوع السيارة")}>{can ? <Segmented value={kind} onChange={(v) => set({ vehicle_kind: v })} options={[{ value: "bus", label: tx("Bus", "حافلة") }, { value: "car", label: tx("Private car", "سيارة خاصة") }]} /> : kind === "car" ? tx("Private car", "سيارة خاصة") : tx("Bus", "حافلة")}</Fact>
@@ -245,6 +246,7 @@ function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot
 
       {can && !!r.site_id && <section className="mt-6">
         {mode === null && <div className="flex flex-wrap gap-2">
+          <button className="btn btn-line" onClick={() => set(r.outside ? { outside: false } : { outside: true, driver_id: null, vehicle_id: null })}>{r.outside ? tx("Not from outside after all", "لم تعد من الخارج") : tx("Covered from outside", "تغطيها سيارة من الخارج")}</button>
           {n >= 2 && <button className="btn btn-line" onClick={() => setMode("split")}>{tx("Divide into two vehicles", "قسّمها على سيارتين")}</button>}
           {mates.length > 0 && <button className="btn btn-line" onClick={() => setMode("join")}>{tx("Join with another trip", "ادمجها مع رحلة أخرى")}</button>}
           <button className="btn btn-quiet !text-bad" onClick={() => { set({ status: "cancelled" }, tx("Cancelled for this day. Undo brings it back.", "أُلغيت لهذا اليوم. يمكنك التراجع.")); onClose(); }}>{tx("Cancel the trip", "ألغِ الرحلة")}</button>
