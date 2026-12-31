@@ -1,18 +1,22 @@
 """TRANSPORT MODULE — the company's vehicles from its own iTrack account. READ ONLY.
 
-iTrack does not send positions, it has to be asked. One background thread of the
-deployed server asks every POLL_S seconds and hands each vehicle's newest place to
-the live map (transport_engine.place_gps). Nothing else is fed: not the running
-trip, not its stops, not the drivers' rating.
+iTrack does not send positions, it has to be asked. One background thread asks every
+POLL_S seconds and hands each vehicle's newest place to the live map
+(transport_engine.place_gps). Nothing else is fed: not the running trip, not its
+stops, not the drivers' rating.
+
+The company may have several accounts. Each signs in, waits and fails on its own.
 
 Safety
   * Only the three paths in PATHS can be called. iTrack also has paths that send
     commands to a vehicle (even stop its engine): none of them is ever called.
-  * The account comes from ITRACK_ACCOUNT and ITRACK_PASSWORD on the server only.
-    They, the token and the addresses that carry them are never logged, stored or
-    returned. That is why this file uses urllib and not httpx, which logs addresses.
-  * A new sign-in cancels the previous one, so exactly one process may hold it: the
+  * The accounts come from ITRACK_ACCOUNT and ITRACK_PASSWORD (and the same names
+    ending in _1 … _9) on the server only. They, the tokens and the addresses that
+    carry them are never logged, stored or returned. That is why this file uses
+    urllib and not httpx, which logs addresses.
+  * A new sign-in cancels the previous one, so exactly one process may hold them: the
     row 'itrack_owner' of notify_keys says who, and is renewed every half minute.
+    A computer takes part only with ITRACK_LOCAL=1, and gives way to the hosted server.
   * A failure here is kept here: it is remembered, shown in the settings in plain
     words, and tried again later and later.
 
@@ -23,6 +27,7 @@ place of a vehicle, one row each).
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import logging
@@ -43,7 +48,8 @@ from database import supabase
 
 log = logging.getLogger("transport_itrack")
 
-HOST = "api.itrack.top"
+# the same official API at three addresses; the first one that answers is used. Plain http only when no encrypted address does.
+BASES = ("https://api.itrack.top", "https://www.itrack.top", "http://api.itrack.top")
 LOGIN, TRACK, LIST = "/api/authorization", "/api/track", "/api/device/list"
 PATHS = frozenset((LOGIN, TRACK, LIST))
 POLL_S = 15
@@ -63,7 +69,9 @@ ONE_DEVICE_CODES = (10013, 20046)  # one device of the request is not ours any m
 
 
 class ITrackError(Exception):
-    """`code` is iTrack's own number, or None when no answer came."""
+    """`code` is iTrack's own number, or None when no answer came. `at_login`: the account itself was refused, not one question."""
+
+    at_login = False
 
     def __init__(self, code: Optional[int], kind: str = "answer"):
         super().__init__(f"{kind} {code}")
@@ -83,10 +91,10 @@ def signature(password: str, at: int) -> str:
     return hashlib.md5((hashlib.md5(password.encode()).hexdigest() + str(at)).encode()).hexdigest()
 
 
-def _ask(scheme: str, path: str, params: dict) -> dict:
+def _ask(base: str, path: str, params: dict) -> dict:
     if path not in PATHS:
         raise ValueError("This iTrack path is not allowed.")
-    url = f"{scheme}://{HOST}{path}?{urllib.parse.urlencode(params, safe=',')}"
+    url = f"{base}{path}?{urllib.parse.urlencode(params, safe=',')}"
     try:
         with _open(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=TIMEOUT_S) as r:
             body = json.loads(r.read(8_000_000).decode("utf-8", "replace"))
@@ -100,14 +108,35 @@ def _ask(scheme: str, path: str, params: dict) -> dict:
     return body
 
 
+class Account:
+    """One sign-in at iTrack. `n` is its place in the list: the only thing about it that is ever shown."""
+
+    def __init__(self, n: int, name: str, password: str):
+        self.n, self._name, self._password = n, name, password
+        self.base: Optional[str] = None
+        self.token: Optional[str] = None
+        self.token_until = 0.0
+        self.login_at = -1e9
+        self.listed: dict = {}     # device number -> {name, plate}
+        self.list_ok: Optional[bool] = None
+        self.list_code: Optional[int] = None
+        self.list_next = -1e9
+        self.refused: dict = {}    # device number -> (when, code)
+        self.fails = 0
+        self.problem: Optional[str] = "starting"
+        self.code: Optional[int] = None
+        self.ok_at: Optional[datetime] = None
+        self.next_at = -1e9
+
+    def __repr__(self) -> str:
+        return f"<iTrack account {self.n}>"
+
+
 class State:
     """What this process knows. Only the owner's is filled."""
 
     def __init__(self) -> None:
-        self.scheme: Optional[str] = None
-        self.token: Optional[str] = None
-        self.token_until = 0.0
-        self.login_at = -1e9
+        self.accounts: list = []
         self.lease_until = 0.0
         self.org: Optional[str] = None
         self.feed: Optional[str] = None
@@ -115,28 +144,37 @@ class State:
         self.rows: dict = {}       # device number -> tr_devices id
         self.links_at = -1e9
         self.links_ver = 0         # goes up when a person changes a link
-        self.listed: dict = {}     # device number -> {name, plate}
-        self.list_ok: Optional[bool] = None
-        self.list_code: Optional[int] = None
-        self.list_next = -1e9
         self.dev: dict = {}        # device number -> the last thing iTrack said about it
-        self.refused: dict = {}    # device number -> (when, code)
         self.fails = 0
-        self.problem: Optional[str] = "starting"
-        self.code: Optional[int] = None
-        self.ok_at: Optional[datetime] = None
+        self.problem: Optional[str] = "starting"     # what stops every account; each has its own besides
         self.saved_at = -1e9
         self.said = ""
 
+    @property
+    def listed(self) -> dict:
+        return {k: d for a in reversed(self.accounts) for k, d in a.listed.items()}
 
+
+def _yes(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+HOSTED = bool(os.getenv("RAILWAY_ENVIRONMENT_NAME") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_GIT_COMMIT_SHA"))
+LOCAL = "local-"                   # how a computer signs the owner row, so that the hosted server may take it over
 S = State()
-ME = uuid.uuid4().hex[:12]
+ME = ("" if HOSTED else LOCAL) + uuid.uuid4().hex[:12]
 _wake = threading.Event()
 _started = False
 
 
-def ready() -> bool:
-    return bool((os.getenv("ITRACK_ACCOUNT") or "").strip() and os.getenv("ITRACK_PASSWORD"))
+def accounts() -> list:
+    out, seen = [], set()
+    for end in ("", *(f"_{i}" for i in range(1, 10))):
+        name, password = (os.getenv("ITRACK_ACCOUNT" + end) or "").strip(), os.getenv("ITRACK_PASSWORD" + end) or ""
+        if name and password and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(Account(len(out) + 1, name, password))
+    return out
 
 
 def _own() -> bool:
@@ -154,7 +192,7 @@ def _own() -> bool:
     else:
         old = got[0]["value"]
         who, _, until = old.partition("|")
-        if who != ME and until.isdigit() and int(until) > now:
+        if who != ME and until.isdigit() and int(until) > now and not (HOSTED and who.startswith(LOCAL)):
             return _lost()
         if not supabase.table("notify_keys").update({"value": mine}).eq("name", LEASE).eq("value", old).execute().data:
             return _lost()
@@ -163,44 +201,57 @@ def _own() -> bool:
 
 
 def _lost() -> bool:
-    S.lease_until, S.token = 0.0, None
+    S.lease_until = 0.0
+    for a in S.accounts:
+        a.token = None
     return False
 
 
-def _login() -> None:
-    if time.monotonic() - S.login_at < 60:
-        raise ITrackError(S.code, "shared")          # signed in a moment ago and already refused: somebody else uses the account
+def _let_go() -> None:
+    """A local server that is closed properly frees the sign-in at once; else it frees itself within a minute."""
+    try:
+        if S.lease_until > time.time():
+            supabase.table("notify_keys").delete().eq("name", LEASE).like("value", f"{ME}|%").execute()
+    except Exception:
+        pass
+
+
+def _login(a: Account) -> None:
+    if time.monotonic() - a.login_at < 60:
+        raise ITrackError(a.code, "shared")          # signed in a moment ago and already refused: somebody else uses the account
     at = int(time.time())
-    q = {"time": at, "account": os.environ["ITRACK_ACCOUNT"].strip(), "signature": signature(os.environ["ITRACK_PASSWORD"], at)}
+    q = {"time": at, "account": a._name, "signature": signature(a._password, at)}
     body = None
-    for scheme in ("https", "http"):
+    for base in BASES:
         try:
-            body = _ask(scheme, LOGIN, q)
+            body = _ask(base, LOGIN, q)
         except ITrackError as exc:
-            if scheme == "https" and exc.kind != "answer":
+            if base != BASES[-1] and exc.kind != "answer":
                 continue
+            exc.at_login = True
             raise
-        S.scheme = scheme
+        a.base = base
         break
     rec = body.get("record") or {}
     if not rec.get("access_token"):
         raise ITrackError(None, "network")
-    S.token, S.login_at = str(rec["access_token"]), time.monotonic()
-    S.token_until = time.monotonic() + min(5400.0, 0.75 * float(rec.get("expires_in") or 7200))
+    a.token, a.login_at = str(rec["access_token"]), time.monotonic()
+    a.token_until = time.monotonic() + min(5400.0, 0.75 * float(rec.get("expires_in") or 7200))
 
 
-def _call(path: str, **params) -> Any:
+def _call(a: Account, path: str, **params) -> Any:
     for last in (False, True):
         if not _own():
             raise ITrackError(None, "not_owner")
-        if not S.token or time.monotonic() >= S.token_until:
-            _login()
+        if not a.token or time.monotonic() >= a.token_until:
+            _login(a)
         try:
-            return _ask(S.scheme or "http", path, {"access_token": S.token, **params}).get("record")
+            return _ask(a.base or BASES[-1], path, {"access_token": a.token, **params}).get("record")
         except ITrackError as exc:
             if exc.code not in TOKEN_CODES or exc.kind != "answer":
                 raise
-            S.token, S.code = None, exc.code
+            a.token, a.code = None, exc.code
+            S.lease_until = 0.0                       # perhaps another server took over: ask the row before signing in again
             if last:
                 raise
 
@@ -260,38 +311,48 @@ def _num(v: Any) -> Optional[float]:
         return None
 
 
-def _read_list() -> None:
+def _read_list(a: Account) -> None:
     try:
-        got = _call(LIST)
+        got = _call(a, LIST)
     except ITrackError as exc:
-        if exc.kind in ("not_owner", "shared") or exc.kind == "answer" and exc.code in (20001, *TOKEN_CODES):
+        if exc.at_login or exc.kind in ("not_owner", "shared") or exc.kind == "answer" and exc.code in TOKEN_CODES:
             raise
         # the list is only a help for linking: without it the positions still come
         soon = exc.kind != "answer" or exc.code == 10009
-        S.list_ok, S.list_code, S.list_next = False, exc.code, time.monotonic() + (600 if soon else LIST_AGAIN_S)
+        a.list_ok, a.list_code, a.list_next = False, exc.code, time.monotonic() + (600 if soon else LIST_AGAIN_S)
         return
     out = {}
     for r in got if isinstance(got, list) else []:
         ref = str((r or {}).get("imei") or "").strip()
         if ref:
             out[ref] = {"name": tc.clean(r.get("devicename"))[:80] or None, "plate": tc.clean(r.get("platenumber"))[:40] or None}
-    S.listed, S.list_ok, S.list_code, S.list_next = out, True, None, time.monotonic() + LIST_EVERY_S
+    a.listed, a.list_ok, a.list_code, a.list_next = out, True, None, time.monotonic() + LIST_EVERY_S
 
 
-def _track(refs: list) -> list:
+def _track(a: Account, refs: list) -> list:
     """The newest record of each device. One bad number refuses the whole request, so it is found by halves and left out."""
     try:
-        got = _call(TRACK, imeis=",".join(refs))
+        got = _call(a, TRACK, imeis=",".join(refs))
         return got if isinstance(got, list) else []
     except ITrackError as exc:
         if exc.kind != "answer" or exc.code not in ONE_DEVICE_CODES:
             raise
         if len(refs) == 1:
-            S.refused[refs[0]] = (time.monotonic(), exc.code)
+            a.refused[refs[0]] = (time.monotonic(), exc.code)
             return []
     time.sleep(1)
     half = len(refs) // 2
-    return _track(refs[:half]) + _track(refs[half:])
+    return _track(a, refs[:half]) + _track(a, refs[half:])
+
+
+def _owners(ref: str) -> list:
+    """The accounts that may know a device: those that list it, else all of them."""
+    return [a for a in S.accounts if ref in a.listed] or S.accounts
+
+
+def refused(ref: str) -> bool:
+    of = [a for a in _owners(ref) if a.ok_at]
+    return bool(of) and all(ref in a.refused for a in of)
 
 
 def _take(rec: dict, now: datetime) -> None:
@@ -342,30 +403,66 @@ def _save_seen(now: datetime) -> None:
         supabase.table("tr_devices").upsert(part).execute()
 
 
-def _round() -> float:
-    """Ask once. Returns the seconds to wait before the next time."""
-    stop = _load()
-    if stop:
-        return _trouble(stop, None, 60)
-    if not _own():
-        return _trouble("waiting", None, LEASE_S / 2)
-    eng.load_org(S.org)
-    if time.monotonic() >= S.list_next:
-        _read_list()
+def _poll(a: Account) -> float:
+    """Ask one account once. Returns the seconds to wait before the next time."""
+    if time.monotonic() >= a.list_next:
+        _read_list(a)
     again = time.monotonic() - 6 * 3600
-    S.refused = {k: v for k, v in S.refused.items() if v[0] > again}
-    want = [x for x in dict.fromkeys([*S.links, *S.listed]) if x not in S.refused]
+    a.refused = {k: v for k, v in a.refused.items() if v[0] > again}
+    want = [x for x in dict.fromkeys([*S.links, *a.listed]) if x not in a.refused and a in _owners(x)]
     now = tc.now_utc()
-    if not want and (not S.token or time.monotonic() >= S.token_until):
-        _login()                                      # nothing to ask about yet, but the settings must say if the account works
+    if not want and (not a.token or time.monotonic() >= a.token_until):
+        _login(a)                                     # nothing to ask about yet, but the settings must say if the account works
     for part in tc.chunks(want, BATCH):
-        for rec in _track(part):
+        for rec in _track(a, part):
             _take(rec, now)
-    S.ok_at, S.problem, S.code, S.fails = now, None, None, 0
+    a.ok_at, a.problem, a.code, a.fails = now, None, None, 0
+    return POLL_S
+
+
+def _failed(a: Account, exc: ITrackError) -> float:
+    a.fails += 1
+    grow = 2 ** min(a.fails - 1, 6)
+    a.code = exc.code
+    if exc.kind == "not_owner":
+        a.problem, wait = "waiting", LEASE_S / 2
+    elif exc.kind == "shared" or exc.kind == "answer" and exc.code in TOKEN_CODES:
+        a.problem, wait = "shared", 120
+    elif exc.kind in ("network", "http"):
+        a.problem, wait = "network", min(300, POLL_S * grow)
+    elif exc.code == 10009:
+        a.problem, wait = "busy", min(600, 30 * grow)
+    elif exc.code == 20001:
+        a.problem, wait = "password", 900             # asking again with a wrong password could lock the account
+    elif exc.code == 10007:                           # at sign-in: the password is right, but the provider has not opened "Open API" for this account
+        a.problem, wait = "permission", 900
+    else:
+        a.problem, wait = "other", min(600, 60 * grow)
+    return wait
+
+
+def _round() -> float:
+    """One turn over all the accounts. Returns the seconds to wait before the next one."""
+    S.problem = _load() or (None if _own() else "waiting")
+    if S.problem:
+        _say(S.problem)
+        return 60 if S.problem != "waiting" else LEASE_S / 2
+    eng.load_org(S.org)
+    for a in S.accounts:
+        if time.monotonic() < a.next_at:
+            continue
+        try:
+            wait = _poll(a)
+        except ITrackError as exc:
+            wait = _failed(a, exc)
+        a.next_at = time.monotonic() + wait
+    now, S.fails = tc.now_utc(), 0
+    eng.flush_gps()
     _save_seen(now)
     fresh = sum(1 for r in S.links if (S.dev.get(r) or {}).get("at") and (now - S.dev[r]["at"]).total_seconds() < FRESH_S)
-    _say(f"connected over {S.scheme}; list {'ok' if S.list_ok else f'refused ({S.list_code})'}; {len(S.listed)} devices in the account, {len(S.links)} linked, {len(S.refused)} refused", f"; {fresh} fresh")
-    return POLL_S
+    _say("; ".join(f"account {a.n}: " + (f"{a.problem} (code {a.code}{', refused at sign-in' if not a.ok_at and not a.base and a.problem != 'waiting' else ''})" if a.problem else f"signed in at {a.base}, list {'ok' if a.list_ok else f'refused ({a.list_code})'}, "
+                   f"{len(a.listed)} devices, {len(a.refused)} refused") for a in S.accounts) + f"; {len(S.links)} linked", f", {fresh} fresh")
+    return max(1.0, min([POLL_S] + [a.next_at - time.monotonic() for a in S.accounts]))
 
 
 def _say(what: str, more: str = "") -> None:
@@ -375,57 +472,35 @@ def _say(what: str, more: str = "") -> None:
         log.warning("itrack: %s%s", what, more)
 
 
-def _trouble(problem: str, code: Optional[int], wait: float) -> float:
-    S.problem, S.code = problem, code
-    _say(f"{problem}{f' (code {code})' if code is not None else ''}")
-    return wait
-
-
-def _failed(exc: ITrackError) -> float:
-    S.fails += 1
-    grow = 2 ** min(S.fails - 1, 6)
-    if exc.kind == "not_owner":
-        return _trouble("waiting", None, LEASE_S / 2)
-    if exc.kind == "shared" or exc.code in TOKEN_CODES:
-        return _trouble("shared", exc.code, 120)
-    if exc.kind in ("network", "http"):
-        return _trouble("network", exc.code, min(300, POLL_S * grow))
-    if exc.code == 10009:
-        return _trouble("busy", exc.code, min(600, 30 * grow))
-    if exc.code == 20001:
-        return _trouble("password", exc.code, 900)    # asking again with a wrong password could lock the account
-    if exc.code == 10007:
-        return _trouble("permission", exc.code, 900)
-    return _trouble("other", exc.code, min(600, 60 * grow))
-
-
 def _loop() -> None:
     while True:
         try:
             wait = _round()
-        except ITrackError as exc:
-            wait = _failed(exc)
         except Exception as exc:                      # ours, not iTrack's (the database, a bug): never the rest of the server's problem
             S.fails += 1
-            wait = _trouble("internal", None, min(300, 30 * S.fails))
+            S.problem, wait = "internal", min(300, 30 * S.fails)
             log.warning("itrack round: %s", type(exc).__name__)
-        hurry = _wake.wait(wait) if S.problem is None else (time.sleep(wait) or False)
-        _wake.clear()
-        if hurry:
+        if _wake.wait(wait):                          # somebody changed a link: show it now, but do not hurry an account that is waiting
+            _wake.clear()
             time.sleep(2)
+            for a in S.accounts:
+                if a.problem is None:
+                    a.next_at = -1e9
 
 
 def start_worker() -> None:
-    """Only on the deployed server: a laptop shares the database and would sign the server out."""
+    """On the hosted server, or on a computer that asks for it with ITRACK_LOCAL=1 (one at a time: see _own)."""
     global _started
-    deployed = os.getenv("RAILWAY_ENVIRONMENT_NAME") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_GIT_COMMIT_SHA")
-    if _started or not deployed or not tc.enabled() or os.getenv("ITRACK", "1").strip().lower() in ("0", "false", "off", "no"):
+    if _started or not (HOSTED or _yes("ITRACK_LOCAL")) or not tc.enabled() or os.getenv("ITRACK", "1").strip().lower() in ("0", "false", "off", "no"):
         return
-    if not ready():
+    S.accounts = accounts()
+    if not S.accounts:
         S.problem = "missing"
         log.warning("itrack: ITRACK_ACCOUNT / ITRACK_PASSWORD are not set")
         return
     _started = True
+    if not HOSTED:
+        atexit.register(_let_go)
     threading.Thread(target=_loop, name="transport-itrack", daemon=True).start()
 
 
@@ -439,7 +514,7 @@ def state_of(at: Optional[datetime], kmh: Optional[float], now: datetime, dev: O
     # a parked vehicle's device often stops measuring its place but still reports: the place stands while the engine is off
     d = dev or {}
     heard = d.get("heard")
-    if d.get("status") not in (1, 3, 4) and d.get("acc") != 1 and heard and (now - heard).total_seconds() <= SIGNAL_S:
+    if d.get("status") not in (1, 3, 4, 5) and d.get("acc") != 1 and heard and (now - heard).total_seconds() <= SIGNAL_S:
         return "stopped"
     return "offline"
 
@@ -503,15 +578,20 @@ def state(org_id: str) -> dict:
     links = {k: r["vehicle_id"] for k, r in _linked(org_id).items() if r["vehicle_id"] in refs.vehicles}
     eng.load_org(org_id)
     of = {v: k for k, v in links.items()}
-    wants = suggestions(refs, S.listed, links)
+    listed = S.listed
+    wants = suggestions(refs, listed, links)
     cars = []
     for v in sorted(refs.vehicles.values(), key=lambda v: (len(str(v["no"])), str(v["no"]))):
         ref = of.get(v["id"])
         if v.get("status") == "removed" and not ref:
             continue
-        cars.append({"id": v["id"], "device": ref, "seen": on_map(v["id"], now) if ref else None, "refused": bool(ref and ref in S.refused), "suggest": wants.get(v["id"])})
-    return {"on": True, "problem": S.problem, "code": S.code, "ok_at": S.ok_at.isoformat() if S.ok_at else None, "list": bool(S.list_ok), "vehicles": cars,
-            "devices": [{"device": k, "name": d["name"], "plate": d["plate"], "vehicle_id": links.get(k)} for k, d in sorted(S.listed.items(), key=lambda x: (x[1]["plate"] or x[1]["name"] or x[0]))]}
+        cars.append({"id": v["id"], "device": ref, "seen": on_map(v["id"], now) if ref else None, "refused": bool(ref and refused(ref)), "suggest": wants.get(v["id"])})
+    down = [a for a in S.accounts if a.problem]
+    all_down = down[0] if down and len(down) == len(S.accounts) else None
+    seen = max((a.ok_at for a in S.accounts if a.ok_at), default=None)
+    return {"on": True, "problem": S.problem or (all_down.problem if all_down else None), "code": None if S.problem or not all_down else all_down.code, "ok_at": seen.isoformat() if seen else None,
+            "accounts": [{"n": a.n, "problem": a.problem, "code": a.code, "devices": len(a.listed)} for a in S.accounts], "list": any(a.list_ok for a in S.accounts), "vehicles": cars,
+            "devices": [{"device": k, "name": d["name"], "plate": d["plate"], "vehicle_id": links.get(k)} for k, d in sorted(listed.items(), key=lambda x: (x[1]["plate"] or x[1]["name"] or x[0]))]}
 
 
 def link(org_id: str, vehicle_id: str, device: str) -> None:
@@ -522,7 +602,8 @@ def link(org_id: str, vehicle_id: str, device: str) -> None:
     if vehicle_id not in refs.vehicles:
         raise tc.bad("هذه السيارة غير موجودة.", "This vehicle was not found.", 404)
     ref = re.sub(r"[\s\-]", "", tc.en_digits(tc.clean(device)))
-    if ref not in S.listed and not re.fullmatch(r"\d{15}", ref):
+    listed = S.listed
+    if ref not in listed and not re.fullmatch(r"\d{15}", ref):
         raise tc.bad("رقم الجهاز مكوّن من ١٥ رقمًا. تجده على الجهاز أو في حساب التتبع.", "A device number has 15 digits. It is written on the device and in the tracking account.")
     had = tc.rows(supabase.table("tr_devices").select("vehicle_id").eq("org_id", org_id).eq("device_ref", ref).limit(1))
     on = refs.vehicles.get(had[0]["vehicle_id"]) if had and had[0].get("vehicle_id") else None
@@ -530,9 +611,10 @@ def link(org_id: str, vehicle_id: str, device: str) -> None:
         raise tc.bad(f"هذا الجهاز مربوط بالسيارة {on['no']}. ألغِ ربطه هناك أولًا.", f"This device is linked to vehicle {on['no']}. Remove it there first.", 409)
     feed = _connection(org_id)
     supabase.table("tr_devices").update({"vehicle_id": None}).eq("org_id", org_id).eq("vehicle_id", vehicle_id).neq("device_ref", ref).execute()
-    d = S.listed.get(ref) or {}
+    d = listed.get(ref) or {}
     supabase.table("tr_devices").upsert({"org_id": org_id, "device_ref": ref, "vehicle_id": vehicle_id, "feed_id": feed, "label": d.get("plate") or d.get("name")}, on_conflict="org_id,device_ref").execute()
-    S.refused.pop(ref, None)
+    for a in S.accounts:
+        a.refused.pop(ref, None)
     _changed(dev, org_id, vehicle_id)
 
 

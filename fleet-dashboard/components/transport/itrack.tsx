@@ -17,7 +17,7 @@ import { busesN } from "./words";
 type Seen = Pick<GpsBus, "state" | "at" | "kmh">;
 type Car = { id: string; device: string | null; seen: Seen | null; refused: boolean; suggest: { device: string; why: "plate" | "number" } | null };
 type Device = { device: string; name: string | null; plate: string | null; vehicle_id: string | null };
-export type Itrack = { on: boolean; problem: string | null; code: number | null; ok_at: string | null; list: boolean; vehicles: Car[]; devices: Device[] };
+export type Itrack = { on: boolean; problem: string | null; code: number | null; ok_at: string | null; accounts?: { n: number; problem: string | null; code: number | null; devices: number }[]; list: boolean; vehicles: Car[]; devices: Device[] };
 type Tx = (en: string, ar: string) => string;
 
 /** Why no positions arrive, in words the office can act on. */
@@ -94,7 +94,7 @@ export function ItrackPanel({ d, reload }: { d: Itrack; reload: () => Promise<vo
   const { busy, link } = useLink(reload);
   const [q, setQ] = useState("");
   const linked = d.vehicles.filter((c) => c.device).length, found = d.vehicles.filter((c) => c.suggest);
-  const bad = d.problem ? trouble(d.problem, tx) : null, calm = d.problem === "starting" || d.problem === "waiting" || d.problem === "missing";
+  const bad = d.problem ? trouble(d.problem, tx) : null, down = (d.accounts ?? []).filter((a) => a.problem), calm = d.problem === "starting" || d.problem === "waiting" || d.problem === "missing";
   const list = d.vehicles.filter((c) => !fold(q) || fold(`${refs.bus.get(c.id)?.no ?? ""} ${refs.bus.get(c.id)?.plate ?? ""} ${c.device ?? ""}`).includes(fold(q)));
   return (
     <div className="mb-10">
@@ -103,6 +103,9 @@ export function ItrackPanel({ d, reload }: { d: Itrack; reload: () => Promise<vo
         <p className="mt-0.5 text-[13.5px] text-body">{bad ? bad[1] : linked ? tx(`${busesN(linked, "en")} of ${num(d.vehicles.length, "en")} on the live map.`, `${busesN(linked, lang)} من ${num(d.vehicles.length, lang)} على الخريطة المباشرة.`) : tx("Link each bus to its device below and it appears on the live map.", "اربط كل حافلة بجهازها بالأسفل فتظهر على الخريطة المباشرة.")}</p>
         {bad && (d.code != null || d.ok_at) && <p className="mt-0.5 text-[13px] text-muted">{d.ok_at ? tx(`Last answer ${fmtDateTime(d.ok_at, "en")}. `, `آخر رد ${fmtDateTime(d.ok_at, lang)}. `) : ""}{d.code != null ? tx(`Number for the system's team: ${d.code}`, `رقم يفيد فريق النظام: ${num(d.code, lang).replace(/[٬,]/g, "")}`) : ""}</p>}
       </div></div>
+      {!bad && down.map((a) => { const [head, more] = trouble(a.problem!, tx); return (
+        <div key={a.n} className="note note-warn -mt-3 mb-6"><Dot tone="warn" /><div><p className="font-medium text-fg">{tx(`Account ${a.n}: ${head}`, `الحساب ${num(a.n, lang)}: ${head}`)}</p><p className="mt-0.5 text-[13.5px] text-body">{more}{a.code != null ? ` (${a.code})` : ""}</p></div></div>
+      ); })}
       <Section title={tx("Buses and their devices", "الحافلات وأجهزتها")} action={me.can_edit && found.length > 1 ? <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void link(found.map((c) => ({ vehicle_id: c.id, device: c.suggest!.device })))}>{tx(`I checked them, link the ${found.length}`, `راجعتها، اربط الـ${num(found.length, lang)}`)}</button> : null}>
         {found.length > 0 && <p className="mb-2 text-[13.5px] text-body">{tx("We found a likely device for some buses. Check each one, then confirm.", "وجدنا جهازًا محتملًا لبعض الحافلات. راجع كل واحد ثم أكّد.")}</p>}
         {d.vehicles.length > 12 && <SearchBox value={q} onChange={setQ} placeholder={tx("Bus or device", "حافلة أو جهاز")} className="mb-2 w-full sm:w-[260px]" />}

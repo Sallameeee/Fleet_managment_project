@@ -271,9 +271,10 @@ def _start_transport() -> None:
     live = os.getenv("RAILWAY_ENVIRONMENT_NAME") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("TRANSPORT_WORKERS") == "1"
     if transport_core.enabled() and live:
         import transport_engine
-        import transport_itrack
         import transport_sim
 
         transport_engine.start_worker()
         transport_sim.start_worker()
-        transport_itrack.start_worker()  # the vehicles of the company's iTrack account; refuses to start anywhere but Railway
+    import transport_itrack
+
+    transport_itrack.start_worker()  # the company's iTrack accounts: on the hosted server, or here with ITRACK_LOCAL=1

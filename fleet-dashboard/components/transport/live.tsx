@@ -115,6 +115,7 @@ export function BusCard({ r, s, onClose, onCover, minute }: { r: Row; s: LiveSta
   );
 }
 
+const WAYS: [string, string][] = [["North", "شمال"], ["North-east", "شمال شرق"], ["East", "شرق"], ["South-east", "جنوب شرق"], ["South", "جنوب"], ["South-west", "جنوب غرب"], ["West", "غرب"], ["North-west", "شمال غرب"]];
 /** The card of a bus that is not on a trip: where its tracking device saw it, and who has it today. */
 export function GpsCard({ g, onClose }: { g: GpsBus; onClose: () => void }) {
   const { tx, lang } = useT();
@@ -132,6 +133,7 @@ export function GpsCard({ g, onClose }: { g: GpsBus; onClose: () => void }) {
       <dl className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact k={tx("Speed", "السرعة")}><span className="tnum">{g.kmh != null ? `${num(g.kmh, lang)} ${tx("km/h", "كم/س")}` : "–"}</span></Fact>
         <Fact k={tx("Last position", "آخر موقع")}><span className="tnum">{g.at ? fmtDateTime(g.at, lang) : "–"}</span></Fact>
+        {g.heading != null && <Fact k={tx("Heading", "الاتجاه")}>{tx(...WAYS[Math.round(g.heading / 45) % 8])}</Fact>}
       </dl>
       <p className="mt-3 text-[13px] text-muted">{g.state === "offline" ? tx("The device is not answering. This is the last place it was seen.", "الجهاز لا يستجيب. هذا آخر مكان ظهرت فيه.") : tx("From the bus device. Not on a trip now.", "من جهاز الحافلة. ليست في رحلة الآن.")}</p>
       {telHref(d?.phone) && <div className="mt-3 border-t border-line pt-3"><a className="btn btn-line btn-sm" href={telHref(d?.phone)!}>{tx("Call the driver", "اتصل بالسائق")}</a></div>}

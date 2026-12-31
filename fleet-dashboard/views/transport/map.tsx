@@ -47,8 +47,9 @@ export default function MapPage() {
   useEffect(() => {
     if (fit || buses.length < (gps.length ? 1 : 3)) return;
     const xs = buses.map((b) => b.lng).sort((a, b) => a - b), ys = buses.map((b) => b.lat).sort((a, b) => a - b), v = (a: number[], p: number) => a[a.length < 6 ? (p < 0.5 ? 0 : a.length - 1) : Math.floor((a.length - 1) * p)];
-    setFit({ key: "all", pts: [[v(xs, 0.02), v(ys, 0.02)], [v(xs, 0.98), v(ys, 0.98)]], pad: 70 });
-  }, [buses, fit, gps.length]);
+    const wide = window.innerWidth >= 1024;              // the list covers one side of the map: keep the buses out from under it
+    setFit({ key: "all", pts: [[v(xs, 0.02), v(ys, 0.02)], [v(xs, 0.98), v(ys, 0.98)]], pad: wide ? { top: 70, bottom: 60, left: lang === "ar" ? 70 : 350, right: lang === "ar" ? 350 : 70 } : 70 });
+  }, [buses, fit, gps.length, lang]);
   const go = (id: string) => { setPick(id); const x = live?.states[id]; if (x?.lat != null) setFit({ key: `b${id}`, pts: [[x.lng! - 0.03, x.lat - 0.02], [x.lng! + 0.03, x.lat + 0.02]], max: 13.2 }); };
   const goGps = (g: GpsBus) => { setPick(`v:${g.v}`); if (g.lat != null) setFit({ key: `v${g.v}`, pts: [[g.lng! - 0.02, g.lat - 0.014], [g.lng! + 0.02, g.lat + 0.014]], max: 14 }); };
   const pickedGps = pick?.startsWith("v:") ? gps.find((g) => `v:${g.v}` === pick) : undefined, count = running.length + gps.length;

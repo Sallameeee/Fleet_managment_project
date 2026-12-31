@@ -912,6 +912,22 @@ def flush_visits() -> None:
             _visits[:0] = [r for r in rows if r["trip_id"] not in gone]
 
 
+def _row(v: str, p: dict, trip_id: Optional[str]) -> dict:
+    return {"vehicle_id": v, "org_id": p["org"], "lat": p["lat"], "lng": p["lng"], "speed": p["speed"], "heading": p["heading"], "source": p["source"],
+            "recorded_at": p["at"].isoformat(), "still_since": p["still_since"].isoformat() if p["still_since"] else None, "trip_id": trip_id}
+
+
+def flush_gps() -> None:
+    """A local server reads the tracking account without running this engine: it saves those places itself, and nothing of the trips."""
+    if _started:
+        return
+    with _lock:
+        ch = [(v, dict(_pos[v])) for v in _changed if v in _pos and _pos[v]["source"] == "itrack"]
+        _changed.difference_update(v for v, _ in ch)
+    if ch:
+        tc.rpc("tr_engine_flush", {"p": {"positions": [_row(v, p, None) for v, p in ch], "trips": []}})
+
+
 def flush() -> None:
     now = time.monotonic()
     flush_visits()
@@ -920,8 +936,7 @@ def flush() -> None:
         _changed.clear()
         lives = list(_live.values())
     run = {x.vehicle_id: x.id for x in lives if not x.ended}
-    pos = [{"vehicle_id": v, "org_id": p["org"], "lat": p["lat"], "lng": p["lng"], "speed": p["speed"], "heading": p["heading"], "source": p["source"],
-            "recorded_at": p["at"].isoformat(), "still_since": p["still_since"].isoformat() if p["still_since"] else None, "trip_id": run.get(v)} for v, p in ch]
+    pos = [_row(v, p, run.get(v)) for v, p in ch]
     trips = [x for x in lives if x.dirty and now - x.saved_trip > 30]
     if pos or trips:
         tc.rpc("tr_engine_flush", {"p": {"positions": pos, "trips": [{"id": x.id, "progress_state": x.state, "last_fix_at": x.last.isoformat() if x.last else None} for x in trips]}})
