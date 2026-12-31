@@ -484,6 +484,14 @@ html.v3.tr body:has(.sheet[role="dialog"]) .pointer-events-none.fixed.bottom-6 {
 .tr-more[open] > summary .chev { transform: rotate(180deg); }
 .tr-more > summary:hover .t-sec { color: rgb(var(--accent)); }
 .tr-more > .in { padding: 4px 0 26px; }
+/* who works on a day: a press takes him off it, or brings him back */
+.tr-who { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 5px 12px; border: 1px solid rgb(var(--line)); border-radius: 18px; font-size: 14px; color: rgb(var(--fg)); transition: background .12s, color .12s; }
+.tr-who svg { color: rgb(var(--accent)); }
+.tr-who:hover:not(:disabled) { background: rgb(var(--hover)); }
+.tr-who.is-off { border-style: dashed; color: rgb(var(--muted)); }
+.tr-who.is-off bdi { text-decoration: line-through; text-decoration-color: rgb(var(--faint)); }
+.tr-who.is-off svg { color: rgb(var(--muted)); }
+.tr-who:disabled { opacity: .7; cursor: default; }
 /* an empty page: the tabs already drew the line above it */
 .tr-none.border-y { border-width: 0; padding-block: 14px 40px; }
 /* on a phone the words come first and the buttons go under them */

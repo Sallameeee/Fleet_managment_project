@@ -199,7 +199,17 @@ def _kept(b: Board, i: int) -> dict:
 
 
 def reason(b: Board, p: Plan, s, n: int, left: float, go: float, wait: float) -> dict:
-    """One short sentence: why this trip goes to this driver here."""
+    """Why this trip goes to this driver here, and whether he knows the area."""
+    out, i = _reason(b, p, s, n, left, go, wait), p.chain[s.i][n]
+    best = max((b.been[s.driver.id, z] for z in b.trips[i].zones if (s.driver.id, z) in b.been), key=lambda a: (a.set == "own", a.trips), default=None)
+    if best is None or best.set == "never" or best.set != "own" and not best.trips:
+        return out
+    say = words.pair("هذه منطقته.", "It is this driver's own area.") if best.set == "own" else \
+        words.pair("يعرف المنطقة، راحها {n}.", "Knows the area: has been there {n}.", n=words.times(best.trips))
+    return {k: f"{out[k]} {say[k]}" for k in out}
+
+
+def _reason(b: Board, p: Plan, s, n: int, left: float, go: float, wait: float) -> dict:
     c = p.chain[s.i]
     i = c[n]
     if i in b.lock:

@@ -11,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act, alive, api, ApiError, dayName, workday, type Row } from "@/lib/transport";
+import { AtWork } from "@/components/transport/at-work";
 import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
 import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
@@ -43,7 +44,7 @@ export default function DispatchPage() {
   const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out, minute: stood.minute } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
   const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | "texts" | At | { person: string }>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [saving, setSaving] = useState(false);          // saving: who works that day is being written
   const tabs = useRef<HTMLDivElement>(null);
   const [keep, setKeep] = useState<"given" | "locked">("given");
   const [chosen, setChosen] = useState<string[] | null>(null);                 // the sites of the next proposal, when a person changed them
@@ -102,6 +103,7 @@ export default function DispatchPage() {
   const s = x?.summary, waiting = (list.loading && !list.data) || (!!head && !x && !one.error) || plan.loading;   // nothing to say yes to until it is on the screen
 
   const choice = <>
+    <AtWork day={day} can={me.can_edit} onSaving={setSaving} />
     {refs.sites.length > 1 && <fieldset className="mt-4 text-[14px]">
       <legend className="mb-2 text-muted">{tx("Sites", "المواقع")}</legend>
       <div className="flex flex-wrap gap-x-6 gap-y-2.5">{refs.sites.map((s) => { const at = sites.includes(s.id); return (
@@ -121,6 +123,7 @@ export default function DispatchPage() {
     {left > 0 && <Todo text={tx(`${tripsN(left, "en")} could not be shared out until ${left === 1 ? "it is" : "they are"} changed`, `${tripsN(left, lang)} لم تدخل التوزيع وتحتاج تعديلًا`)} act={tx("See them", "راجعها")} go={() => { setTab("open"); tabs.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }} />}
     {bare.length > 0 && <Todo text={tx(`${driversN(bare.length, "en")} without written working hours, so no trips were added for them`, `${driversN(bare.length, lang)} بلا ساعات عمل مكتوبة، لذلك لا يضيف لهم التوزيع رحلات`)} act={me.can_edit ? tx("Write the hours", "اكتب الساعات") : undefined} go={() => setOpen("hours")} />}
     {nowhere.length > 0 && <Todo text={tx(`${driversN(nowhere.length, "en")} with no overnight place, so their day cannot start near it`, `${driversN(nowhere.length, lang)} لم يُحدد ${fleet(refs).sleeps} لهم، لذلك لا يبدأ يومهم بالقرب منه`)} act={me.can_edit ? tx("Place them", "حدده") : undefined} go={() => setOpen("homes")} />}
+    {!!s?.night_from_list && <Todo text={tx(`Where ${driversN(s.night_from_list, "en")} ended last night, and when, is taken from the company's list`, `أخذنا نهاية الليلة السابقة من قائمة الشركة (${driversN(s.night_from_list, lang)})`)} />}
     {!!s?.first_night && <Todo text={tx(`No plan for the night before, so ${driversN(s.first_night, "en")} on the night shift ${s.first_night === 1 ? "is" : "are"} taken to end the night at the site`, `لا توجد خطة لليلة السابقة، لذلك حسبنا أن ${driversN(s.first_night, lang)} من الوردية الليلية ${s.first_night === 1 ? "ينهي ليلته" : "ينهون ليلتهم"} عند الموقع`)} go={() => undefined} />}
   </ul>;
 
@@ -132,7 +135,7 @@ export default function DispatchPage() {
       {waiting ? <div className="space-y-5 pt-1"><Sk w={320} h={22} />{[1, 2, 3, 4, 5].map((i) => <Sk key={i} w={`${94 - i * 4}%`} h={40} />)}</div>
         : !head ? !list.error && (
           <Empty className="tr-none" title={past ? tx("No proposal was made for this day", "لم يُجهَّز توزيع لهذا اليوم") : !live.length ? tx("This day has no trips yet", "لا توجد رحلات في هذا اليوم بعد") : given === live.length ? tx("Every trip has a driver", "لكل رحلة سائق") : tx(`${tripsN(live.length - given, "en")} without a driver`, `${tripsN(live.length - given, lang)} بلا سائق`)}
-            action={live.length > 0 && me.can_edit && !past && (given < live.length || keep === "locked") ? <button className="btn btn-primary" disabled={busy} onClick={() => void make()}>{tx("Prepare a proposal", "جهّز التوزيع")}</button> : undefined}>
+            action={live.length > 0 && me.can_edit && !past && (given < live.length || keep === "locked") ? <button className="btn btn-primary" disabled={busy || saving} onClick={() => void make()}>{tx("Prepare a proposal", "جهّز التوزيع")}</button> : undefined}>
             {!past && live.length > 0 && <><p>{tx("The system fills each driver's day and shows it to you first. Nothing changes until you apply it, and no driver is told.", "يملأ النظام يوم كل سائق ويعرضه عليك أولًا. لا يتغير شيء حتى تطبّقه، ولا يصل أي إشعار للسائقين.")}</p>{me.can_edit && <>{choice}{toDo}</>}</>}
           </Empty>)
         : working(status) ? <Working since={head.created_at} waiting={status === "queued"} can={me.can_edit} busy={busy} onStop={() => void run(() => act(`/dispatch/plans/${head.id}/cancel`), tx("Stopped", "تم الإيقاف"))} />
@@ -151,7 +154,7 @@ export default function DispatchPage() {
           <ByHand asks={asks} refs={refs} rowOf={rowOf} busy={busy} onBack={fix.can ? () => void back() : undefined} />
           {old.size > 0 && <ul className="mt-6"><Todo text={tx(`${old.size === 1 ? "One driver has" : `${num(old.size, "en")} drivers have`} an old message: their trips changed after it was copied`, `${driversN(old.size, lang)} ${old.size === 1 ? "رسالته اتغيرت" : "رسايلهم اتغيرت"} بعد نسخها`)} act={tx("Open the messages", "افتح الرسائل")} go={() => setOpen("texts")} /></ul>}
           {broken.length > 0 && <ul className="mt-6">{broken.map((b) => <Todo key={b.driver} red text={b.text} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: b.driver })} />)}</ul>}
-          {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night) && toDo}
+          {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night || !!s.night_from_list) && toDo}
 
           <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: peopleOf(p, refs).length }, { value: "open", label: tx("Without a driver", "بلا سائق"), n: s.uncovered + left }]} />
           {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} old={old} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
@@ -166,7 +169,7 @@ export default function DispatchPage() {
       {open === "apply" && x && <Confirm open danger={false} busy={busy} onClose={() => setOpen(null)} onConfirm={() => void apply()} title={tx(`Apply it to ${short}?`, `تطبيق التوزيع على ${short}؟`)} action={busy ? tx("Applying…", "جارٍ التطبيق…") : tx("Apply", "طبّق")}><Changes ch={x.changes ?? []} left={(s?.uncovered ?? 0) + left} /></Confirm>}
       {open === "undo" && <Confirm open danger={false} busy={busy} onClose={() => setOpen(null)} onConfirm={() => void undo()} title={tx("Take the proposal back?", "التراجع عن التطبيق؟")} action={busy ? tx("Working…", "جارٍ التنفيذ…") : tx("Take it back", "تراجع")}>
         <p>{tx("The trips go back to what they were before it. If someone has changed one of them since, nothing is taken back and you are told.", "تعود الرحلات كما كانت قبله. إذا غيّر شخص إحداها بعد التطبيق، فلن يتغير شيء وسنخبرك.")}</p></Confirm>}
-      {open === "new" && <Confirm open danger={false} busy={busy} onClose={() => setOpen(null)} onConfirm={() => void make()} title={tx("Make a new proposal?", "تجهيز توزيع جديد؟")} action={tx("Prepare it", "جهّزه")}>
+      {open === "new" && <Confirm open danger={false} busy={busy || saving} onClose={() => setOpen(null)} onConfirm={() => void make()} title={tx("Make a new proposal?", "تجهيز توزيع جديد؟")} action={tx("Prepare it", "جهّزه")}>
         <p>{on(x) ? tx("The one that was applied stays in the plan until you apply the new one.", "يبقى التوزيع المطبّق في الخطة إلى أن تطبّق الجديد.") : tx("It starts from the trips as they are now. This one stays in the list below.", "يبدأ من حالة الرحلات الآن، ويبقى هذا التوزيع في القائمة بالأسفل.")}</p>{choice}</Confirm>}
       {open === "hours" && <Dialog open onClose={() => setOpen(null)} title={tx("Drivers without working hours", "سائقون بلا ساعات عمل")}>
         <ul>{bare.map((d) => <li key={d.id} className="border-t border-line first:border-t-0"><button type="button" className="flex min-h-[48px] w-full items-center gap-3 text-start text-[14px] text-fg hover:text-accent" onClick={() => setOpen({ person: d.id })}><bdi className="min-w-0 truncate">{d.name}</bdi><Ic n="next" size={15} flip className="ms-auto shrink-0 text-muted" /></button></li>)}</ul></Dialog>}
@@ -179,8 +182,8 @@ export default function DispatchPage() {
 }
 
 /** A thing to do before saying yes: what it is, and the way to it. */
-function Todo({ text, act: label, go, red }: { text: string; act?: string; go: () => void; red?: boolean }) {
-  return <li className={cx("tr-todo", red && "is-red")}><span className="min-w-0 flex-1 text-[14px] text-fg">{text}</span>{label && <button type="button" className="btn btn-line btn-sm" onClick={go}>{label}</button>}</li>;
+function Todo({ text, act: label, go, red }: { text: string; act?: string; go?: () => void; red?: boolean }) {
+  return <li className={cx("tr-todo", red && "is-red")}><span className="min-w-0 flex-1 text-[14px] text-fg">{text}</span>{label && go && <button type="button" className="btn btn-line btn-sm" onClick={go}>{label}</button>}</li>;
 }
 
 /** How long it has been working. It says what is known and draws no made-up progress. */

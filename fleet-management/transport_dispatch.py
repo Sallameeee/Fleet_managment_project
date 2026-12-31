@@ -35,6 +35,7 @@ from typing import Callable, Optional
 
 import dispatch_engine as de
 import transport_core as tc
+import transport_learn as learn
 import transport_plan as tp
 import transport_rules as rules
 import transport_sheet as sheet
@@ -73,6 +74,7 @@ def clock(org_id: str, day: date) -> tuple:
 def engine_settings(cfg: dict) -> dict:
     s, x = cfg["sheet"], cfg["dispatch"]
     return {"arrive_before_min": s["before_min"], "leave_after_max": s["leave_within_min"], "vehicle_max_riders": s["seats"], "car_max_riders": max(0, s["bus_from"] - 1),
+            "car_driver_max_riders": x["car_riders"],
             "turnaround_min": cfg["turnaround_min"], "margin_min": x["margin_min"], "handover_min": x["handover_min"], "rest_min": cfg["rest_hours"] * 60,
             "soft_length_min": min(x["soft_hours"], x["hard_hours"]) * 60, "hard_length_min": x["hard_hours"] * 60, "drive_factor": x["drive_pct"] / 100}
 
@@ -138,6 +140,27 @@ def _windows(refs: tc.Refs, d: dict, day: date, before: list, cut: int, turn: fl
     return wins
 
 
+def _night_before(refs: tc.Refs, day: date, d, cfg: dict) -> tuple:
+    """(rows, from_list): who drove what on the day before. A site whose day was not given to drivers in the system is read from the
+    company's own list of that day, when there is one: its trips with the driver the company named. Nothing is written into that day."""
+    rows = [r for r in d.rows.values() if rules.live(r)]
+    given = [r for r in rows if r.get("driver_id")]
+    here, out, used = {r.get("site_id") for r in given}, [], set()
+    for x in learn.of_day(refs.org_id, day):
+        if x["driver_id"] not in refs.drivers or x["site_id"] in here or x["shift_min"] >= 1440 + cfg["sheet"]["cutoff_min"]:
+            continue
+        zs = set(x["zone_ids"])
+        same = [r for r in rows if r["id"] not in used and r.get("site_id") == x["site_id"] and r["direction"] == x["direction"] and r.get("shift_min") == x["shift_min"] and zs & set(r.get("zone_ids") or [])]
+        r = max(same, key=lambda r: (len(zs & set(r["zone_ids"])) / len(zs | set(r["zone_ids"])), r["id"]), default=None)
+        if r:
+            used.add(r["id"])
+        else:
+            start, dur = sheet.measure(refs, x["site_id"], x["zone_ids"], x["direction"], x["shift_min"], len(zs), cfg["sheet"])
+            r = {"id": f"list:{x['id']}", "site_id": x["site_id"], "zone_ids": x["zone_ids"], "direction": x["direction"], "shift_min": x["shift_min"], "depart_min": start, "duration_min": dur, "status": "planned"}
+        out.append({**r, "driver_id": x["driver_id"]})
+    return given + out, bool(out)
+
+
 def _window_of(d: dict, minute: float) -> int:
     """Which of a driver's windows a shift belongs to."""
     edge = lambda x, i: x[i] if isinstance(x, (list, tuple)) else x                      # noqa: E731    a pair ("8 or 9") or one number
@@ -161,9 +184,9 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
            'as_is'   for a question about the day as it stands: what each driver has is in `plan`
            'change'  the same, and a driver or bus that is off but still has trips is kept in, with the news in `auto`"""
     refs, d = tc.refs(org_id, fresh=fresh), tp.get_day(org_id, day, fresh=fresh)
-    before = [r for r in tp.get_day(org_id, day - timedelta(days=1), fresh=fresh).rows.values() if rules.live(r) and r.get("driver_id")]
     after = [r for r in tp.get_day(org_id, day + timedelta(days=1), fresh=fresh).rows.values() if rules.live(r) and r.get("driver_id")]
     cfg = tc.settings(org_id)
+    before, listed = _night_before(refs, day - timedelta(days=1), tp.get_day(org_id, day - timedelta(days=1), fresh=fresh), cfg)
     cut, turn = cfg["sheet"]["cutoff_min"], float(cfg["turnaround_min"])
     hand = cfg["dispatch"]["handover_min"]
     wrote = _wrote(org_id, day) if mode == "plan" else {}
@@ -303,6 +326,8 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
     at = {t["site"] for t in trips}
     inp = {"sites": [x for k, x in places_of.items() if k in at], "zones": [x for k, x in zones.items() if k in used], "buses": list(buses.values()), "drivers": list(drivers.values()),
            "trips": trips, "locks": locks, "settings": s, "label": day.isoformat()}
+    if mode != "plan":                                       # a new plan gets them from lately(), with who did what the last time
+        inp["areas"] = [a for a in learn.habits(refs, day) if a["driver"] in drivers]
     if mode == "plan" and now is not None:
         _in_time(inp, was, left_out, now + NOTICE_MIN)
     if mode != "plan":
@@ -310,7 +335,7 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
     plan = {"duties": [{"driver": k[0], "window": k[1], "trips": [{"trip": i, "start_min": m} for m, i in sorted(v)]} for k, v in sorted(duties.items())]}
     first = [i for i, x in drivers.items() if base and not before and any(w.get("running") for w in x["windows"]) and not x["absent"]]
     return {"input": json.loads(json.dumps(inp)), "was": was, "left_out": left_out, "plan": plan, "auto": auto, "sites": sorted(here) if here else None,
-            "seen": {"others": len(seen), "first_night": len(first)}}
+            "seen": {"others": len(seen), "first_night": len(first), "night_from_list": len({r["driver_id"] for r in before}) if listed else 0}}
 
 
 def _place(p: Optional[dict]) -> Optional[tuple]:
@@ -357,21 +382,21 @@ def _wrote(org_id: str, day: date) -> dict:
 
 
 def lately(org_id: str, day: date, inp: dict) -> dict:
-    """{yesterday, history}: who did these trips the last time, and how much each driver has worked."""
-    got = tc.all_rows(lambda: supabase.table("tr_trips").select("plan_date, driver_id, site_id, zone_ids, direction, shift_min").eq("org_id", org_id)
-                      .gte("plan_date", (day - timedelta(days=LATELY)).isoformat()).lt("plan_date", day.isoformat()).eq("status", "planned")
-                      .not_.is_("driver_id", "null").not_.is_("site_id", "null").order("plan_date").order("id"))
-    got = [r for r in got if r["zone_ids"] and r["shift_min"] is not None]
-    last = max((r["plan_date"] for r in got), default=None)
-    far = {z["id"] for z in tc.refs(org_id).zones.values() if z.get("far")}
+    """{yesterday, history, areas}: who did these trips the last time, how much each driver has worked, and where each of them usually drives.
+    From the company's own lists and from the days of this system (transport_learn.past)."""
+    refs, first = tc.refs(org_id), (day - timedelta(days=LATELY)).isoformat()
+    got = [r for r in learn.past(org_id, day) if r["day"] >= first]
+    last = max((r["day"] for r in got), default=None)
+    far = {z["id"] for z in refs.zones.values() if z.get("far")}
     points: dict = {}
     days: dict = {}
     for r in got:
         points[r["driver_id"]] = points.get(r["driver_id"], 0) + (2 if far & set(r["zone_ids"]) else 1)
-        days.setdefault(r["driver_id"], set()).add(r["plan_date"])
+        days.setdefault(r["driver_id"], set()).add(r["day"])
     known = {d["id"] for d in inp["drivers"]}
-    return {"yesterday": [{"site": r["site_id"], "direction": r["direction"], "zones": r["zone_ids"], "shift_min": r["shift_min"], "driver": r["driver_id"]} for r in got if r["plan_date"] == last],
-            "history": [{"driver": k, "points": v, "days": len(days[k])} for k, v in sorted(points.items()) if k in known]}
+    return {"yesterday": [{"site": r["site_id"], "direction": r["direction"], "zones": r["zone_ids"], "shift_min": r["shift_min"], "driver": r["driver_id"]} for r in got if r["day"] == last],
+            "history": [{"driver": k, "points": v, "days": len(days[k])} for k, v in sorted(points.items()) if k in known],
+            "areas": [a for a in learn.habits(refs, day) if a["driver"] in known]}
 
 
 # ── the engine, in a process of its own ─────────────────────────────────────
@@ -490,7 +515,7 @@ def _work(job_id: str) -> None:
 
 def _summary(plan: dict, ch: list, left_out: list, seen: Optional[dict]) -> dict:
     """The plan's numbers. A trip whose driver the engine cannot see (he has no bus here) is still one of the day's covered trips."""
-    n, seen = plan["summary"], {k: (seen or {}).get(k) or 0 for k in ("others", "first_night")}
+    n, seen = plan["summary"], {k: (seen or {}).get(k) or 0 for k in ("others", "first_night", "night_from_list")}
     return {**n, **seen, "trips": n["trips"] + seen["others"], "covered": n["covered"] + seen["others"], "plan": plan["status"], "at_least": plan["external"].get("at_least"), "left_out": len(left_out), "changes": len(ch),
             "warnings": len(plan["warnings"]), "locked_notes": sum(n["locked"] and n["code"] != "long_day" for n in plan["check"]["notes"]),    # a person's own choice that is late or outside the hours
             "seconds": (plan.get("solver") or {}).get("seconds")}

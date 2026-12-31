@@ -14,7 +14,8 @@ export type Line = { id: string; client_id: string | null; shift_id: string | nu
 export type Run = { id: string; line_id: string; direction: Dir; route_id: string | null; depart_min: number; duration_min: number; first: Pt | null; last: Pt | null; stops_n: number };
 export type Dir = "in" | "out";
 export type Driver = { id: string; name: string; phone: string | null; phone_norm?: string | null; status: "active" | "suspended" | "removed"; status_note?: string | null; employment: "employee" | "subcontractor" | null; contractor?: string | null; licence_type?: string | null; licence_expiry?: string | null; usual_vehicle_id?: string | null; home_name?: string | null; home_lat?: number | null; home_lng?: number | null; home_approx?: boolean | null; notes?: string | null; has_code?: boolean; code_set_at?: string | null; last_login_at?: string | null; app_seen_at?: string | null; off: Off;
-  work_start_min?: number | null; work_start_max?: number | null; work_end_min?: number | null; work_end_max?: number | null; work_text?: string | null; name_aliases?: string[] | null; private_car?: boolean };
+  work_start_min?: number | null; work_start_max?: number | null; work_end_min?: number | null; work_end_max?: number | null; work_text?: string | null; name_aliases?: string[] | null; private_car?: boolean;
+  areas?: Record<string, "own" | "never"> | null; hours_guess?: boolean | null };
 /** A work site that sends a daily sheet, and the zones its people come from. */
 export type Site = { id: string; name: string; words: string[]; lat: number | null; lng: number | null; address?: string | null; archived_at?: string | null };
 export type Zone = { id: string; site_id: string; name: string; aliases: string[]; lat: number | null; lng: number | null; approx: boolean; always_with: string[]; fits_with: string[]; archived_at?: string | null };
@@ -23,7 +24,7 @@ export type Bus = { id: string; no: string; plate: string | null; seats: number 
 export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; from_min?: number | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
-export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; sites?: string[] };
+export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; car_riders?: number; sites?: string[] };
 export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: DispatchRules };
 export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 

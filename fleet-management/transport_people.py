@@ -176,7 +176,7 @@ def code_message(refs: tc.Refs, d: dict, code: str) -> str:
 # ── drivers ─────────────────────────────────────────────────────────────────
 INFO = ("employment", "contractor", "licence_type", "licence_expiry", "usual_vehicle_id", "home_name", "home_lat", "home_lng", "notes",
         "work_start_min", "work_start_max", "work_end_min", "work_end_max", "work_text", "name_aliases", "private_car",
-        "home_approx")
+        "home_approx", "areas", "hours_guess")
 
 
 def _info(body: dict, refs: tc.Refs) -> dict:
@@ -207,6 +207,11 @@ def _info(body: dict, refs: tc.Refs) -> dict:
                 f[a], f[b] = (min(lo, hi), max(lo, hi)) if lo is not None else (None, None)
         if f.get("work_start_min") is not None and f.get("work_end_max") is not None and f["work_end_max"] <= f["work_start_min"]:
             raise tc.bad("نهاية العمل يجب أن تكون بعد بدايته.", "The end must come after the start.")
+        f["hours_guess"] = False                         # a person has written them
+    if "hours_guess" in f:
+        f["hours_guess"] = bool(f["hours_guess"])
+    if "areas" in f:                                     # {zone: "own" (his area) | "never" (does not go there)}
+        f["areas"] = {z: v for z, v in (f["areas"] or {}).items() if z in refs.zones and v in ("own", "never")}
     if "work_text" in f:
         f["work_text"] = tc.clean(f["work_text"])[:120] or None
     if "name_aliases" in f:

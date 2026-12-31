@@ -56,6 +56,9 @@ def explain(p: Plan, k: int, i: int) -> Optional[dict]:
         return {**words.cannot(code, **facts.get(code, dict)()), "late": None}
     if p.best_place(k, i):
         return None
+    twin = next((q for q in p.chain[k] if b.twin[i] >> q & 1), None)
+    if twin is not None:
+        return {**words.cannot(f"same_hour_{t.direction}", t=words.clock(t.shift_min)), "code": "same_hour", "late": None}
     late, chain, x = squeeze(p, k, i)
     worst = max(late.values(), default=0)
     if worst:
@@ -108,7 +111,7 @@ def nobody(p: Plan, i: int) -> tuple:
     b, st = p.b, p.b.st
     found: dict = {}                                 # driver -> his best answer
     rank = {None: 0, "costly": 0, "late": 1, "next_late": 1, "not_free_yet": 1, "too_long": 2, "short_rest": 2, "bus_shared": 2,
-            "busy": 3, "away": 4, "needs_bus": 5, "seats": 5, "before_hours": 6, "after_hours": 6}
+            "busy": 3, "same_hour": 3, "away": 4, "not_his_area": 5, "needs_bus": 5, "seats": 5, "before_hours": 6, "after_hours": 6}
     for s in b.slots:
         e = explain(p, s.i, i)
         if e is None:
@@ -137,7 +140,7 @@ def nobody(p: Plan, i: int) -> tuple:
     if e["code"] in ("needs_bus", "seats"):
         return words.pair("السائق المتاح في هذا الوقت معه سيارة، وفي الرحلة {r} ركاب.", "Only a car is free then, and this trip has {r} riders.",
                           r=b.trips[i].riders), reasons, None
-    hard = e["code"] == "busy"
+    hard = e["code"] in ("busy", "same_hour")
     head_ar = "كل السائقين العاملين في هذا الوقت ({n}) في رحلات أخرى." if hard else "لا يلحق بها أحد من السائقين العاملين في هذا الوقت ({n})."
     head_en = "All drivers working then ({n}) are on other trips." if hard else "None of the drivers working then ({n}) can make it."
     if e["code"] == "costly":

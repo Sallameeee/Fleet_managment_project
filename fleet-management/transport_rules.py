@@ -146,6 +146,8 @@ def check(rows: list, *, day: date, drivers: dict, vehicles: dict, lines: dict, 
                         out[a["id"]].append({"code": twice, "sev": STOP, "other": b["id"]})
                         out[b["id"]].append({"code": twice, "sev": STOP, "other": a["id"]})
                         hit = True
+                    elif key == "driver_id" and a.get("site_id") and a.get("shift_min") is not None and (a["site_id"], a["direction"], a["shift_min"]) == (b.get("site_id"), b["direction"], b.get("shift_min")):
+                        out[b["id"]].append({"code": "driver_same_hour", "sev": WARN, "other": a["id"]})          # the second group would wait for the first
                 if hit or i + 1 >= len(rs):
                     continue
                 b = rs[i + 1]

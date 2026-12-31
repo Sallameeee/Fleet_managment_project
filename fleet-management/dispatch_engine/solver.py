@@ -112,7 +112,7 @@ def solve(b: Board) -> Solved:
     p, late = rebuild(p, work(b, REBUILDS), lambda: left() <= 0)
     for i in b.order(p.open()):                            # nothing that is worth taking stays behind
         got = min(((*g, s.i) for s in b.slots for g in [p.best_place(s.i, i)] if g), key=lambda g: (g[0], g[2]), default=None)
-        if got and got[0] < st.weights.uncovered_trip:
+        if got and got[0] - b.strange[got[2]][i] < b.worth[i]:      # never left open only because nobody there knows it
             p.put(got[2], got[1])
     stages["rebuild"] = len(p.where) - len(p.open())
     cut = cut or late
@@ -137,7 +137,7 @@ def routing(b: Board, start: Plan, seconds: float) -> tuple:
         row, go, K, T = cost[i], move[i], b.K[i], b.T[i]
         for j in range(n):
             go[j] = T[j]
-            if b.e[i] + T[j] <= b.l[j]:                    # waiting that no choice of start times can avoid
+            if b.can_follow[i] >> j & 1:                   # waiting that no choice of start times can avoid
                 row[j] = round(SCALE * (w.empty_km * K[j] + w.waiting_min * max(0, b.e[j] - b.l[i] - T[j])))
             else:
                 row[j] = BIG
@@ -163,7 +163,7 @@ def routing(b: Board, start: Plan, seconds: float) -> tuple:
         if i in slot_of:
             R.VehicleVar(idx).SetValues([slot_of[i]])
         else:
-            R.AddDisjunction([idx], round(SCALE * w.uncovered_trip))
+            R.AddDisjunction([idx], round(SCALE * b.worth[i]))
             if len(ok) < S:
                 R.VehicleVar(idx).SetValues([-1, *ok])
     for s in b.slots:
@@ -245,7 +245,7 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
     then every open trip is offered again, each time in another order. A slightly worse plan is accepted at
     first and hardly ever at the end."""
     b, rnd = p.b, random.Random(seed)
-    worth, S, pts = b.st.weights.uncovered_trip, len(b.slots), b.points
+    worth, S, pts = b.worth, len(b.slots), b.points
     who = [[k for k in range(S) if b.may[k][i]] for i in range(b.n)]
     mid = [(b.e[i] + b.l[i]) / 2 for i in range(b.n)]
     near = [sorted(range(b.n), key=lambda j: (abs(mid[j] - mid[i]) + 3 * min(b.K[i][j], b.K[j][i]), j))[:80] for i in range(b.n)]
@@ -309,7 +309,7 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
                 if got is None or rnd.random() < 0.01:     # now and then look past the obvious choice
                     continue
                 cost = got[0] + p.unfair(name[k], pts[i]) - p.unfair(name[k])
-                if cost < worth and (pick is None or cost < pick[0]):
+                if cost < worth[i] and (pick is None or cost < pick[0]):
                     pick = (cost, k, got[1])
             if pick:
                 old.setdefault(pick[1], p.chain[pick[1]])

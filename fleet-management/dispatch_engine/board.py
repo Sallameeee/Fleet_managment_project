@@ -17,6 +17,7 @@ from .model import IN, DayInput, Driver, Window
 from .travel import Travel, known, trip_times
 
 EPS = 1e-6
+NEAR_KM = 10.0                        # areas this far apart are neighbours, twice as far they are hardly
 UNKNOWN_HOME_KM = 10.0                # a neutral distance: an unknown home neither helps nor hurts
 
 
@@ -102,8 +103,17 @@ class Board:
         self.busy = [up(x) for x in self.dur]
         self.trip_km = [sum(tr.km(a, b) for a, b in zip(p, p[1:])) for p in self.places]
         self.small = [t.riders <= st.car_max_riders for t in self.trips]
+        self.car_top = max(st.car_max_riders, st.car_driver_max_riders)
+        hour: dict = {}                              # one person cannot take two groups of the same shift hour
+        for i, t in enumerate(self.trips):
+            hour.setdefault((t.site, t.direction, t.shift_min), []).append(i)
+        self.twin = [0] * n
+        for ids in hour.values():
+            for i in ids:
+                self.twin[i] = sum(1 << j for j in ids if j != i and not (i in self.lock and j in self.lock))    # a person gave him both: it is said, not undone
         self.points = [2 if any(zone[z].far for z in t.zones) else 1 for t in self.trips]
 
+        self.never = {(a.driver, a.zone) for a in day.areas if a.set == "never"}
         self.starts = sorted(set(self.o))
         self.T, self.K, self.D = [[]] * n, [], [[]] * n      # from trip to trip: whole minutes, empty km, empty minutes
         for i in range(n):
@@ -114,6 +124,7 @@ class Board:
         self.link()
         self._slots()
         self._yesterday()
+        self._worth()
 
     def allow(self, i: int, e: int, l: int) -> None:
         """Trip i may start from e to l. The roads after it are taken at their slowest within that time."""
@@ -128,9 +139,9 @@ class Board:
         n = self.n
         self.can_follow, self.can_precede = [0] * n, [0] * n
         for i in range(n):
-            e, row, l, bit, m = self.e[i], self.T[i], self.l, 1 << i, 0
+            e, row, l, bit, m, twin = self.e[i], self.T[i], self.l, 1 << i, 0, self.twin[i]
             for j in range(n):
-                if e + row[j] <= l[j] and i != j:
+                if e + row[j] <= l[j] and i != j and not twin >> j & 1:
                     m |= 1 << j
                     self.can_precede[j] |= bit
             self.can_follow[i] = m
@@ -234,8 +245,10 @@ class Board:
         t, st, w = self.trips[i], self.st, s.window
         if s.driver.only_given:
             return "only_given"
-        if s.driver.car_only and not self.small[i]:
+        if s.driver.car_only and t.riders > self.car_top:
             return "needs_bus"
+        if any((s.driver.id, z) in self.never for z in t.zones):
+            return "not_his_area"
         bus = self.bus.get(s.bus) if s.bus else None
         if bus and bus.seats is not None and t.riders > bus.seats:
             return "seats"
@@ -254,6 +267,23 @@ class Board:
         t, w = self.trips[i], s.window
         return t.shift_min < w.from_shift[1] or t.shift_min > self.last_shift(w, t.direction, wide=False)
 
+    def _worth(self) -> None:
+        """What leaving each trip open costs. The number of outside vehicles is decided by the hour with the most open trips,
+        so a trip there is worth a little more than one in a quiet hour."""
+        w = self.st.weights
+        self.worth = [w.uncovered_trip] * self.n
+        if not w.busiest_hour or not self.n:
+            return
+        at = [((self.e[i] + self.l[i]) / 2, (self.e[i] + self.l[i]) / 2 + self.dur[i]) for i in range(self.n)]
+        duty = [(s.window.from_shift[0] - 60, s.window.to_shift[1] + 60) for s in self.slots]
+
+        def crowd(m: float) -> int:
+            return sum(a <= m < b for a, b in at) - sum(a <= m <= b for a, b in duty)
+        load = [crowd((a + b) / 2) for a, b in at]
+        top = max(load)
+        if top > 0:
+            self.worth = [w.uncovered_trip + w.busiest_hour * max(0.0, 2 * x / top - 1) for x in load]
+
     def _yesterday(self) -> None:
         w = self.st.weights
         was: dict = {}
@@ -261,9 +291,44 @@ class Board:
             was.setdefault((p.site, p.direction, frozenset(p.zones), p.shift_min), set()).add(p.driver)
         here = {s.driver.id for s in self.slots}
         self.was = [was.get((t.site, t.direction, frozenset(t.zones), t.shift_min), set()) & here for t in self.trips]
-        self.extra = [[(w.outside_preferred_hours if self.edge_hours(s, i) else 0.0)
-                       + (w.changed_from_yesterday if self.was[i] and s.driver.id not in self.was[i] else 0.0)
+        self._areas()
+        # another driver than yesterday, and an area that is not his, are often one and the same thing: the larger of the two counts, not both
+        self.strange = [[0.0 if s.driver.id in self.was[i] else max(w.unfamiliar_area * self.miss[s.driver.id][i], w.changed_from_yesterday if self.was[i] else 0.0)
+                         for i in range(self.n)] for s in self.slots]
+        self.extra = [[self.strange[s.i][i] + (w.outside_preferred_hours if self.edge_hours(s, i) else 0.0)
+                       + (w.car_large_trip if s.driver.car_only and not self.small[i] else 0.0)
                        for i in range(self.n)] for s in self.slots]
+
+    def _areas(self) -> None:
+        """How strange each trip is to each driver, 0 to 1: how far its zone is from the ones he drives in, times how clear his habit is.
+        Somebody who always drives in one area counts fully, somebody who drives everywhere hardly, somebody we know nothing about not at all."""
+        of: dict = {}
+        for a in self.day.areas:
+            of.setdefault(a.driver, []).append(a)
+        self.been = {(a.driver, a.zone): a for a in self.day.areas}
+        zones = {z.id for z in self.day.zones}
+        near: dict = {}
+
+        def close(a: str, b: str) -> float:
+            if (a, b) not in near:
+                near[a, b] = 1.0 if a == b else math.exp(-self.tr.km(a, b) / NEAR_KM)
+            return near[a, b]
+        self.miss = {}
+        for d in {s.driver.id for s in self.slots}:
+            mine = of.get(d, [])
+            own = [a.zone for a in mine if a.set == "own"]
+            share = {a.zone: a.share * (0.2 if own else 1.0) for a in mine if a.set != "never" and a.share}
+            for z in own:
+                share[z] = share.get(z, 0.0) + 0.8 / len(own)
+            times = sum(a.trips for a in mine)
+            clear = sum(x * x for x in share.values()) ** 0.5 * (1.0 if own else times / (times + 3.0))
+            share = {z: x for z, x in share.items() if z in zones}       # a zone that no trip of this day needs has no place here
+            if not share:
+                self.miss[d] = [0.0] * self.n
+                continue
+            fit = {z: sum(x * close(z, y) for y, x in share.items()) for z in {*share, *(z for t in self.trips for z in t.zones)}}
+            top = max(fit[z] for z in share)
+            self.miss[d] = [clear * (1.0 - min(1.0, max(fit[z] for z in t.zones) / top)) for t in self.trips]
 
     # ── the times of one duty ───────────────────────────────────────────────
     def run(self, s: Slot, chain: list, floor: float = -math.inf) -> Optional[Run]:
@@ -271,7 +336,11 @@ class Board:
         possible, then every trip leaves as early as it can, which leaves the most room for a delay."""
         if not chain:
             return None
-        e, l, T, reach = self.e, self.l, self.T, self.sd[s.i]
+        e, l, T, reach, seen = self.e, self.l, self.T, self.sd[s.i], 0
+        for c in chain:
+            if self.twin[c] & seen:
+                return None
+            seen |= 1 << c
 
         def drive(t: float) -> Optional[list]:
             starts, last = [], None
@@ -423,7 +492,7 @@ class Plan:
         return [i for i in range(self.b.n) if self.where[i] is None]
 
     def total(self) -> float:
-        return sum(self.cost) + sum(self.unfair(d) for d in self.pts) + self.b.st.weights.uncovered_trip * len(self.open())
+        return sum(self.cost) + sum(self.unfair(d) for d in self.pts) + sum(self.b.worth[i] for i in self.open())
 
     def copy(self) -> "Plan":
         p = Plan.__new__(Plan)

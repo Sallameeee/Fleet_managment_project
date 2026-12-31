@@ -141,6 +141,16 @@ class History:
 
 
 @dataclass(frozen=True)
+class Area:
+    """How well a driver knows a zone, from the days before."""
+    driver: str
+    zone: str
+    trips: int = 0                    # how often he has been there
+    share: float = 0.0                # this part of all his trips, newer days counting a little more
+    set: str = ""                     # what a person wrote: "own" = it is his, "never" = he does not go there
+
+
+@dataclass(frozen=True)
 class DriveTime:
     """One row of the travel table. Places are site ids, zone ids or "home:<driver id>"."""
     from_: str
@@ -154,6 +164,7 @@ class DriveTime:
 class Weights:
     """What a plan is judged by, in points. Bigger = matters more."""
     uncovered_trip: float = 1000.0
+    busiest_hour: float = 0.0         # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
     empty_km: float = 4.0
     waiting_min: float = 1.0
     over_soft_min: float = 14.0       # each minute above the soft length: 70 minutes weigh as much as one trip
@@ -161,6 +172,8 @@ class Weights:
     changed_from_yesterday: float = 150.0
     outside_preferred_hours: float = 80.0   # "8 or 9": a trip of the 8 o'clock shift
     unfair_trip: float = 25.0         # each trip above a driver's fair share
+    unfamiliar_area: float = 450.0    # a trip as far as can be from the areas of a driver who always drives in the same one
+    car_large_trip: float = 60.0      # a car driver with more riders than car_max_riders
 
 
 @dataclass(frozen=True)
@@ -176,7 +189,8 @@ class Settings:
     hard_length_min: Optional[float] = 960.0
     rest_min: float = 480.0
     slack_min: float = 10.0           # how much a trip may be moved when a person agrees
-    car_max_riders: int = 2
+    car_max_riders: int = 2           # up to here a trip is one for a car
+    car_driver_max_riders: int = 0    # a driver of our own with a car takes up to this many (0 = car_max_riders)
     vehicle_max_riders: int = 9
     arrival_after_end_min: float = 60.0     # an arrival this long after a day driver's end still belongs to him
     board_min: float = 4.0            # per rider, arrival
@@ -201,6 +215,7 @@ class DayInput:
     locks: tuple = ()
     yesterday: tuple = ()
     history: tuple = ()
+    areas: tuple = ()
     travel: tuple = ()
     settings: Settings = field(default_factory=Settings)
     label: str = ""
@@ -460,6 +475,14 @@ def _read_day(obj: Any) -> DayInput:
         if h.driver and h.driver not in driver_of:
             r.bad(f"{w}.driver", f"there is no driver '{h.driver}'")
         hist.append(h)
+    areas = []
+    for i, v in enumerate(r.rows(top.get("areas"), "areas")):
+        w = f"areas[{i}]"
+        d = r.obj(v, w, _names(Area))
+        a = Area(r.text(d, "driver", w, True), r.text(d, "zone", w, True), r.num(d, "trips", w, low=0, whole=True) or 0, r.num(d, "share", w, low=0, high=1) or 0.0, r.text(d, "set", w))
+        if a.set not in ("", "own", "never"):
+            r.bad(f"{w}.set", f"must be 'own' or 'never', got '{a.set}'")
+        areas.append(a)                                     # a zone or a driver that is not in this day does no harm
     places = set(site_of) | set(zone_of) | {f"home:{d}" for d in driver_of}
     pairs: set = set()
     for i, v in enumerate(r.rows(top.get("travel"), "travel")):
@@ -486,7 +509,7 @@ def _read_day(obj: Any) -> DayInput:
     if r.errors:
         raise InputError(r.errors)
     return DayInput(tuple(sites), tuple(zones), tuple(drivers), tuple(buses), tuple(trips), tuple(locks), tuple(past), tuple(hist),
-                    tuple(travel), st, r.text(top, "label", "input"))
+                    tuple(areas), tuple(travel), st, r.text(top, "label", "input"))
 
 
 def _read_driver(r: _Reader, v: Any, w: str) -> Driver:

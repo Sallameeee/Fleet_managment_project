@@ -51,6 +51,7 @@ next day's input.
 | `trips` | id, site, direction, zones, shift_min, riders, and optionally duration_min, earliest_start + latest_start, name, `other` (another site's trip that has a driver: it keeps him and his bus busy and is not counted) |
 | `locks` | trip, driver (null = given to someone outside), start_min, `open` (nobody gets it, it waits), `hand` (a person decided it: a rule it breaks is named, not hidden) |
 | `yesterday` | site, direction, zones, shift_min, driver |
+| `areas` | driver, zone, `trips` (how often he was there), `share` (this part of all his trips, newer days counting a little more), `set` = `own` (a person says it is his) or `never` (he gets no trip there) |
 | `history` | driver, points, days |
 | `travel` | from, to, minutes, km, by_time = [[from, to, minutes], …]; places are site ids, zone ids and `home:<driver id>` |
 | `settings` | see `Settings` and `Weights` in `model.py` |
@@ -70,6 +71,16 @@ Changes that `replan` takes: `driver_absent` (`from_min`, `to_min`), `bus_broken
 `trip_given` (`driver`, null = outside; `keep` = he runs late instead of others taking what clashes), `trip_open` (nobody) and
 `trip_free` (the engine chooses again). A driver given a trip he cannot do by the rules keeps it: the plan says what breaks.
 The outside vehicles are counted on from those of the plan before, so a correction takes seconds.
+
+A driver's own areas are a preference: the clearer his habit, the more a trip far from his areas costs (`Weights.unfamiliar_area`), the
+less the farther it is, and always less than an open trip. "The same driver as yesterday for the same trip" is counted inside it, so one
+habit is not paid for twice. With nothing known about a driver it is zero. Only `never` is a rule.
+
+One driver never gets two arrivals of the same shift start, or two departures of the same shift end, at one site: the second group would
+wait for the first. An arrival and then a departure of the same hour is fine. A person may still give him such a pair by hand, and is told.
+
+A driver with `car_only` takes up to `Settings.car_driver_max_riders` people; a bus-size trip costs him `Weights.car_large_trip`, so he
+gets small ones first.
 
 Every sentence is a pair of `ar` and `en`. An open trip may carry a `suggestion`: the driver who could take it if some trips start
 up to `slack_min` later. The engine never applies one by itself. A suggestion counts on the ones before it in the list.

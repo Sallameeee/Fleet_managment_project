@@ -48,6 +48,11 @@ def pair(ar: str, en: str, **kw) -> dict:
             "en": en.format(**{k: v[1] if isinstance(v, tuple) else v for k, v in kw.items()})}
 
 
+def times(n: int) -> tuple:
+    return ("مرة واحدة" if n == 1 else "مرتين" if n == 2 else f"{ar_num(n)} مرات" if n % 100 in range(3, 11) else f"{ar_num(n)} مرة",
+            "once" if n == 1 else "twice" if n == 2 else f"{n} times")
+
+
 # why a driver cannot take a trip
 CANNOT = {
     "absent": ("غائب", "is absent"),
@@ -61,6 +66,9 @@ CANNOT = {
     "before_hours": ("يبدأ عمله من وردية {t}", "starts with the {t} shift"),
     "after_hours": ("ينتهي عمله مع وردية {t}", "ends with the {t} shift"),
     "locked": ("الرحلة مثبتة لسائق آخر", "cannot take a trip that is locked to another driver"),
+    "not_his_area": ("مكتوب في صفحته أنه لا يذهب إلى هذه المنطقة", "does not go to this area, as written on the driver's page"),
+    "same_hour_in": ("معه مجموعة أخرى في حضور {t}", "already has another group of the {t} arrivals"),
+    "same_hour_out": ("معه مجموعة أخرى في انصراف {t}", "already has another group of the {t} departures"),
     "busy": ("معه رحلة أخرى من {a} إلى {b}", "has another trip from {a} to {b}"),
     "late": ("يصل متأخرًا {late}: ينهي رحلته السابقة {end}، {go}", "would be {late} late: the previous trip ends at {end}, {go}"),
     "next_late": ("يتأخر {late} عن رحلته التالية ({t})", "would be {late} late for the next trip ({t})"),

@@ -17,7 +17,7 @@ from __future__ import annotations
 from math import hypot
 
 DEFAULTS = {"arrive_before_min": 30, "arrive_early_max": 20, "leave_after_max": 30, "turnaround_min": 3, "margin_min": 0, "handover_min": 15,
-            "handover_far_km": 5, "soft_length_min": 840, "hard_length_min": 960, "rest_min": 480, "car_max_riders": 2, "vehicle_max_riders": 9,
+            "handover_far_km": 5, "soft_length_min": 840, "hard_length_min": 960, "rest_min": 480, "car_max_riders": 2, "car_driver_max_riders": 0, "vehicle_max_riders": 9,
             "arrival_after_end_min": 60, "board_min": 4, "drop_min": 3, "board_max_riders": 4, "drive_factor": 1.0}
 TOL = 0.02                              # rounding of decimals, in minutes
 
@@ -38,6 +38,8 @@ TEXT = {
     "after_hours": ("الرحلة بعد ساعات السائق", "the trip is after the driver's hours"),
     "only_given": ("ساعات السائق غير مكتوبة، ولم يختره أحد لهذه الرحلة", "the driver has no hours written and nobody chose him for this trip"),
     "wrong_window": ("الرحلة في فترة عمل غير موجودة", "the trip is in a working period that does not exist"),
+    "same_hour": ("مجموعتان في الساعة نفسها من الموقع نفسه مع سائق واحد", "two groups of the same hour and the same site with one driver"),
+    "not_his_area": ("مكتوب في صفحة السائق أنه لا يذهب إلى هذه المنطقة", "it is written on the driver's page that he does not go to this area"),
     "two_places": ("السائق في مكانين في وقت واحد", "the driver is in two places at once"),
     "cannot_reach": ("السائق لا يلحق بداية الرحلة", "the driver cannot reach the start in time"),
     "not_free_yet": ("السائق لم ينته بعد من عمله السابق", "the driver is not free yet from the work before this plan"),
@@ -51,7 +53,7 @@ TEXT = {
     "long_day": ("يوم العمل أطول من المدة المفضلة", "the duty is longer than preferred"),
     "handover_far": ("مكان تسليم الباص بعيد عن بداية السائق التالي", "the bus is handed over far from where the next driver starts"),
 }
-A_PERSON_MAY = {"start_window", "before_hours", "after_hours"}       # a locked trip may break these
+A_PERSON_MAY = {"start_window", "before_hours", "after_hours", "same_hour", "not_his_area"}       # a locked trip may break these
 
 
 def _speed(minute: float) -> float:
@@ -141,6 +143,7 @@ def check(day: dict, plan: dict) -> dict:
     outside = {t for t, k in locks.items() if not k.get("driver")} - waits
     other = {i for i, t in trips.items() if t.get("other")}       # not this plan's trips: they only keep their driver busy
     reserved = {i for i, t in trips.items() if any(zones[z].get("reserved") for z in t["zones"])}
+    never = {(a["driver"], a["zone"]) for a in day.get("areas") or [] if a.get("set") == "never"}
     problems: list = []
     notes: list = []
 
@@ -185,7 +188,9 @@ def check(day: dict, plan: dict) -> dict:
                 say("no_vehicle", driver=did, ids=[tid])
             if duty.get("bus") != d.get("bus"):
                 say("wrong_bus", driver=did, bus=duty.get("bus"), ids=[tid], own=d.get("bus"))
-            if d.get("car_only") and t["riders"] > s["car_max_riders"]:
+            if any((did, z) in never for z in t["zones"]):
+                say("not_his_area", driver=did, ids=[tid])
+            if d.get("car_only") and t["riders"] > max(s["car_max_riders"], s["car_driver_max_riders"]):
                 say("needs_bus", driver=did, ids=[tid], riders=t["riders"])
             seats = min([s["vehicle_max_riders"], *([bus["seats"]] if bus and bus.get("seats") is not None else [])])
             if t["riders"] > seats:
@@ -219,6 +224,16 @@ def check(day: dict, plan: dict) -> dict:
         for k, v in real.items():
             if k in n and n[k] != v:
                 say("wrong_count", what=k, written=n[k], real=v)
+
+    # nobody has two groups of one hour: the same site, the same way, the same shift hour
+    group: dict = {}
+    for (did, _w), rows in work.items():
+        for _start, tid in rows:
+            t = trips[tid]
+            group.setdefault((did, t["site"], t["direction"], t["shift_min"]), []).append(tid)
+    for (did, _site, way, shift), ids in group.items():
+        if len(ids) > 1:
+            say("same_hour", driver=did, ids=ids, shift=shift, direction=way)
 
     # each duty: hours, order, reach, length
     spans: dict = {}

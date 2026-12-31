@@ -84,6 +84,7 @@ export function issueText(i: Issue, refs: Refs, byId: Map<string, Row>, tx: Tx, 
       return !i.why || !no ? tx("No bus", W.none) : tx(`Bus ${no}: ${offText(i as unknown as Off, tx, lang)}`, `${W.the} ${no}: ${offText(i as unknown as Off, tx, lang)}`);
     }
     case "driver_twice": return tx(`The driver is on another trip at the same time: ${on}`, `السائق على رحلة أخرى في الوقت نفسه: ${on}`);
+    case "driver_same_hour": return tx(`The driver has another group at the same hour: ${on}`, `مع السائق مجموعة أخرى في الساعة نفسها: ${on}`);
     case "bus_twice": return tx(`The bus is on another trip at the same time: ${on}`, `${W.twice}: ${on}`);
     case "driver_off": return tx("The driver is off: ", "السائق غير متاح: ") + offText(i as unknown as Off, tx, lang);
     case "bus_off": return tx("The bus is not available: ", `${W.off}: `) + offText(i as unknown as Off, tx, lang);

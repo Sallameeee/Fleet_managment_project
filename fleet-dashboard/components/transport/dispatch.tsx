@@ -24,7 +24,7 @@ export type Proposal = {
   external: { buses: number; cars: number; vehicles: { kind: "bus" | "car"; start_min: number; end_min: number; trips: { trip: string; start_min: number; end_min: number }[] }[] };
   check: { ok: boolean; problems: (Note & { facts?: Record<string, number> })[]; notes: (Note & { locked: boolean; facts: Record<string, number> })[] };
 };
-export type Sum = { others?: number; first_night?: number; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
+export type Sum = { others?: number; first_night?: number; night_from_list?: number; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
 export type Head = {
   ask?: Ask[] | null;  id: string; plan_date: string; kind: "day" | "change" | "live"; status: "queued" | "running" | "done" | "failed" | "cancelled"; keep: "given" | "locked"; sites?: string[] | null; summary: Sum | null; error: Said | null;
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;

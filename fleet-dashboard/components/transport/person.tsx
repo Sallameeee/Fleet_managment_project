@@ -16,7 +16,7 @@ import { TrackerFact } from "./itrack";
 import { DriverRating } from "./rating";
 import { paceOfTrip, paceText } from "./pace";
 import { useGet, useTransport } from "./store";
-import { DirMark, LEAVE, LICENCE, fleet, hoursText, linesN, offText, tripsN } from "./words";
+import { DirMark, LEAVE, LICENCE, agree, fleet, hoursText, linesN, offText, tripsN } from "./words";
 
 type Kind = "driver" | "vehicle";
 type Past = Row & { plan_date: string; facts: { delay_s?: number | null; start_delay_s?: number | null } | null };
@@ -93,7 +93,8 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
           <Fact k={tx("Works as", "جهة العمل")}>{d.employment === "subcontractor" ? d.contractor || tx("Subcontractor", "متعاقد") : tx("Company driver", "سائق الشركة")}</Fact>
           <Fact k={refs.sites.length ? tx("The bus sleeps at", fleet(refs).sleeps) : tx("Lives in", "السكن")}>{d.home_name || "–"}{refs.sites.length > 0 && (d.home_lat == null ? <span className="block text-[13px] text-muted">{tx("Not on the map", "غير محدد على الخريطة")}</span> : d.home_approx ? <span className="block text-[13px] text-muted">{tx("Approximate place", "مكان تقريبي")}</span> : null)}</Fact>
           <Fact k={tx("Driver app", "تطبيق السائق")}>{d.app_seen_at ? fmtDateTime(d.app_seen_at, lang) : d.last_login_at ? fmtDateTime(d.last_login_at, lang) : d.has_code ? tx("Has a code, not signed in", "لديه رمز ولم يدخل بعد") : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("No code yet", "بلا رمز بعد")}</span>}</Fact>
-          {(refs.sites.length > 0 || hoursText(d, tx, lang)) && <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{refs.sites.length ? tx("Shift hours", "ساعات الورديات") : tx("Working hours", "ساعات العمل")}</dt><dd className="mt-0.5 text-fg">{hoursText(d, tx, lang) ?? <span className="text-muted">{tx("Not known yet", "غير معروفة بعد")}</span>}{d.private_car ? `${sep(lang)}${tx("drives a private car", fleet(refs).drivesCar)}` : ""}{d.work_text ? <span className="block text-[13px] text-muted">{d.work_text}</span> : null}</dd></div>}
+          {(refs.sites.length > 0 || hoursText(d, tx, lang)) && <div className="col-span-2 min-w-0"><dt className="text-[13px] text-muted">{refs.sites.length ? tx("Shift hours", "ساعات الورديات") : tx("Working hours", "ساعات العمل")}</dt><dd className="mt-0.5 text-fg">{hoursText(d, tx, lang) ?? <span className="text-muted">{tx("Not known yet", "غير معروفة بعد")}</span>}{d.private_car ? `${sep(lang)}${tx("drives a private car", fleet(refs).drivesCar)}` : ""}{d.work_text ? <span className="block text-[13px] text-muted">{d.work_text}</span> : null}
+            {d.hours_guess && <span className="block text-[13px] text-warn">{tx("From the lists, not confirmed by the company", "من القوائم، ولم تؤكدها الشركة")}{me.can_edit && !gone && <button type="button" className="link ms-2.5" onClick={() => run(() => act(`/drivers/${id}`, { hours_guess: false }, "PATCH"), tx("The hours are confirmed", "تأكدت الساعات"))}>{tx("They are right", "هي صحيحة")}</button>}</span>}</dd></div>}
         </> : <>
           <Fact k={tx("Plate", "اللوحة")}><bdi>{b!.plate || "–"}</bdi></Fact>
           <Fact k={tx("Seats", "المقاعد")}>{b!.seats ? num(b!.seats, lang) : <span className={refs.sites.length ? "text-muted" : "text-warn"}>{tx("Unknown", "غير معروفة")}</span>}</Fact>
@@ -109,6 +110,7 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
       {x.status !== "active" && x.status_note && <p className="mt-3 text-[13px] text-muted">{x.status_note}</p>}
       {d?.notes && <p className="mt-3 text-[13px] text-muted">{d.notes}</p>}
 
+      {d && refs.sites.length > 0 && <Areas d={d} can={me.can_edit && !gone} />}
       {d && (
         <Block title={tx("Preferences and notes", "تفضيلات وملاحظات")} action={me.can_edit && !gone ? <button className="link text-[13px]" onClick={() => setPop("note")}>{tx("Add", "إضافة")}</button> : null}>
           {prefs.length ? <ul className="divide-y divide-line">{prefs.map((p) => <PrefRow key={p.id} p={p} />)}</ul> : <p className="py-2 text-[13px] text-muted">{tx("Say where the driver is preferred or not allowed, and the plan reminds you.", "سجّل أين يُفضَّل أو يُمنع، وستذكّرك الخطة.")}</p>}
@@ -136,6 +138,43 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
         {tx("Past trips and reports stay exactly as they are.", "تبقى الرحلات والتقارير السابقة كما هي تمامًا.")}{d ? ` ${tx("Sign-in to the app is stopped.", "ولن يستطيع الدخول إلى التطبيق.")}` : ""}
       </Confirm>
     </Drawer>
+  );
+}
+
+/** Where he usually goes, learned from the days before, and the last word: a person's. */
+function Areas({ d, can }: { d: Driver; can: boolean }) {
+  const { tx, lang } = useT();
+  const { refs, reload } = useTransport();
+  const toast = useToast();
+  const known = useGet<{ days: number; areas: { zone: string; trips: number; share: number }[] }>(`/learned/driver/${d.id}`);
+  const [mine, setMine] = useState<Record<string, "own" | "never">>(d.areas ?? {});
+  const [full, setFull] = useState(false);
+  const put = async (zone: string, v: string) => {
+    const was = mine, now = { ...mine }; if (v) now[zone] = v as "own" | "never"; else delete now[zone];
+    setMine(now);
+    try { await act(`/drivers/${d.id}`, { areas: now }, "PATCH"); await reload(); } catch (e) { setMine(was); toast.error((e as Error).message); }
+  };
+  const seen = known.data?.areas ?? [], ids = [...new Set([...Object.keys(mine), ...seen.map((a) => a.zone)])].filter((z) => refs.zone.has(z));
+  const n = (z: string) => seen.find((a) => a.zone === z)?.trips ?? 0, rank = (z: string) => (mine[z] === "own" ? 2 : mine[z] === "never" ? 0 : 1);
+  ids.sort((a, b) => rank(b) - rank(a) || n(b) - n(a));
+  const times = (k: number) => (lang === "ar" ? (k === 1 ? "راحها مرة واحدة" : k === 2 ? "راحها مرتين" : `راحها ${num(k, lang)} ${agree(k, "", "", "مرات", "مرة")}`) : `been there ${k === 1 ? "once" : `${k} times`}`);
+  const show = full ? ids : ids.slice(0, 6), others = (refs.raw.zones ?? []).filter((z) => !z.archived_at && !ids.includes(z.id));
+  return (
+    <Block title={tx("Areas", "مناطقه")} action={known.data?.days ? <span className="text-[13px] text-muted">{tx(`from ${known.data.days} ${known.data.days === 1 ? "day" : "days"}`, `من ${known.data.days === 1 ? "يوم واحد" : known.data.days === 2 ? "يومين" : `${num(known.data.days, lang)} ${agree(known.data.days, "", "", "أيام", "يومًا")}`}`)}</span> : null}>
+      {!known.data && !known.error ? <Sk w="60%" className="my-3" /> : !ids.length ? <p className="py-2 text-[13px] text-muted">{tx("Nothing is known yet.", "لا نعرف شيئًا بعد.")}</p>
+        : <ul className="divide-y divide-line">{show.map((z) => <li key={z} className="flex items-center gap-3 py-2 text-[13.5px]">
+          <span className={cx("min-w-0 flex-1 truncate", mine[z] === "never" ? "text-muted line-through decoration-faint" : "text-fg")}>{refs.zone.get(z)!.name}{refs.sites.length > 1 && refs.shared.length !== 1 && <span className="text-muted">{sep(lang)}{refs.site.get(refs.zone.get(z)!.site_id)?.name}</span>}</span>
+          <span className="shrink-0 text-[13px] text-muted">{n(z) ? times(n(z)) : ""}</span>
+          {can ? <select className="field field-sm !w-[142px] shrink-0" value={mine[z] ?? ""} aria-label={refs.zone.get(z)!.name} onChange={(e) => void put(z, e.target.value)}>
+            <option value="">{tx("As he usually does", "حسب المعتاد")}</option><option value="own">{tx("His area", "منطقته")}</option><option value="never">{tx("Does not go there", "لا يذهب إليها")}</option></select>
+            : mine[z] ? <span className="shrink-0">{mine[z] === "own" ? tx("His area", "منطقته") : tx("Does not go there", "لا يذهب إليها")}</span> : null}
+        </li>)}</ul>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
+        {ids.length > 6 && <button type="button" className="link text-[13px]" onClick={() => setFull(!full)}>{full ? tx("Show fewer", "أقل") : tx("Show all", "اعرض الكل")}</button>}
+        {can && others.length > 0 && <select className="field field-sm !w-[170px]" value="" aria-label={tx("Add an area", "أضف منطقة")} onChange={(e) => e.target.value && void put(e.target.value, "own")}><option value="">{tx("Add an area", "أضف منطقة")}</option>
+          {refs.sites.map((s) => { const zs = others.filter((z) => z.site_id === s.id); return zs.length ? <optgroup key={s.id} label={s.name}>{zs.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</optgroup> : null; })}</select>}
+      </div>
+    </Block>
   );
 }
 
@@ -312,6 +351,16 @@ export function CodeDialog({ ids, onClose, given }: { ids: string[]; onClose: ()
 }
 
 /* --------------------------------------------------------------- forms --- */
+/** An hour. An empty one opens at a full hour that makes sense, not at the minute of now. */
+function Clock({ value, first, label, maybe = false, onChange }: { value: string; first: string; label: string; maybe?: boolean; onChange: (v: string) => void }) {
+  const { tx } = useT();
+  return (
+    <span className="relative block">
+      <input type="time" className={cx("field field-sm", maybe && value && "!pe-8")} aria-label={label} value={value} onMouseDown={() => { if (!value) onChange(first); }} onChange={(e) => onChange(e.target.value)} />
+      {maybe && value && <button type="button" className="absolute inset-y-0 end-1.5 flex items-center px-1 text-muted hover:text-fg" aria-label={tx("Clear", "امسح")} onClick={() => onChange("")}><Ic n="close" size={13} /></button>}
+    </span>
+  );
+}
 export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () => void; onSaved?: (id: string) => void }) {
   const { tx } = useT();
   const { refs, reload } = useTransport();
@@ -359,9 +408,10 @@ export function DriverForm({ d, onClose, onSaved }: { d?: Driver; onClose: () =>
         {sheets && <>
           <div className="sm:col-span-2"><span className="lbl">{tx("Shift hours", "ساعات الورديات")}</span>
             <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-x-2.5 gap-y-2 text-[14px] text-muted sm:max-w-[420px]">
-              <span>{tx("From", "من")}</span><input type="time" className="field field-sm" aria-label={tx("Starts at", "يبدأ")} value={h.a} onChange={(e) => setH({ ...h, a: e.target.value })} /><span>{tx("or", "أو")}</span><input type="time" className="field field-sm" aria-label={tx("Or starts at", "أو يبدأ")} value={h.b} onChange={(e) => setH({ ...h, b: e.target.value })} />
-              <span>{tx("To", "إلى")}</span><input type="time" className="field field-sm" aria-label={tx("Ends at", "ينتهي")} value={h.c} onChange={(e) => setH({ ...h, c: e.target.value })} /><span>{tx("or", "أو")}</span><input type="time" className="field field-sm" aria-label={tx("Or ends at", "أو ينتهي")} value={h.d} onChange={(e) => setH({ ...h, d: e.target.value })} />
+              <span>{tx("From", "من")}</span><Clock label={tx("Starts at", "يبدأ")} first="09:00" value={h.a} onChange={(a) => setH((x) => ({ ...x, a }))} /><span>{tx("or", "أو")}</span><Clock maybe label={tx("Or starts at", "أو يبدأ")} first={h.a || "09:00"} value={h.b} onChange={(b) => setH((x) => ({ ...x, b }))} />
+              <span>{tx("To", "إلى")}</span><Clock label={tx("Ends at", "ينتهي")} first="21:00" value={h.c} onChange={(c) => setH((x) => ({ ...x, c }))} /><span>{tx("or", "أو")}</span><Clock maybe label={tx("Or ends at", "أو ينتهي")} first={h.c || "21:00"} value={h.d} onChange={(d) => setH((x) => ({ ...x, d }))} />
             </div>
+            {d?.hours_guess && <p className="mt-1.5 text-[13px] text-warn">{tx("These hours come from the lists, the company has not confirmed them. Saving confirms them.", "هذه الساعات مأخوذة من القوائم ولم تؤكدها الشركة. الحفظ يعني أنك راجعتها.")}</p>}
             <p className="mt-1.5 text-[13px] text-muted">{tx("“8 to 8” is from the 8 AM arrival to the 8 PM departure, not from leaving home. “Or” is only for “8 or 9”, and an end before the start is the next morning.", "«٨ إلى ٨» تعني من حضور ٨ ص إلى انصراف ٨ م، وليس من خروجه من البيت. «أو» فقط إذا كان الموعد «٨ أو ٩»، والنهاية قبل البداية تعني صباح اليوم التالي.")}</p></div>
           <Field label={tx("The hours in your words", "الساعات بكلماتك")}><input className="field" value={v.work_text} maxLength={120} onChange={set("work_text")} /></Field>
           <Field label={tx("Other spellings of the name", "كتابات أخرى للاسم")}><input className="field" value={v.name_aliases} onChange={set("name_aliases")} /></Field>
