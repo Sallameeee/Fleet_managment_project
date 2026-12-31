@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 import transport_core as tc
 import transport_dispatch as td
+import transport_texts as texts
 from routers.transport import _day, packed
 from routers.transport_day import _uuid
 
@@ -36,6 +37,23 @@ def plans_of_day(day: str, request: Request, user: dict = Depends(tc.caller)):
 def day_live(day: str, request: Request, user: dict = Depends(tc.caller)):
     """The day as it stands now, in the shape of a plan."""
     return packed(request, td.live(user["org_id"], _day(day)))
+
+
+@router.get("/{day}/messages")
+def day_messages(day: str, request: Request, user: dict = Depends(tc.caller)):
+    """The list for the group and each driver's message, ready to paste, and which of them are old. Nothing is sent."""
+    return packed(request, texts.of_day(user["org_id"], _day(day)))
+
+
+class CopiedIn(BaseModel):
+    what: Literal["group", "driver"]
+    key: str = Field(max_length=60)                          # the site, or the driver
+    mark: str = Field(max_length=40)
+
+
+@router.post("/{day}/messages/copied")
+def day_copied(day: str, body: CopiedIn, user: dict = Depends(tc.editor)):
+    return texts.copied(user["org_id"], _day(day), user, body.what, body.key, body.mark)
 
 
 @router.get("/plans/{pid}")

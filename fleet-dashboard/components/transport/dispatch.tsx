@@ -81,7 +81,7 @@ function flag(d: Person, p: Proposal, refs: Refs, tx: (e: string, a: string) => 
       : has("handover_far") ? { text: tx("The bus is handed over far away", `مكان تسليم ${fleet(refs).the} بعيد`) } : null;
 }
 
-export function Days({ p, refs, rowOf, onOpen }: { p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; onOpen: (driver: string) => void }) {
+export function Days({ p, refs, rowOf, old, onOpen }: { p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; old?: Set<string>; onOpen: (driver: string) => void }) {
   const { tx, lang } = useT();
   const [q, setQ] = useState("");
   const all = useMemo(() => peopleOf(p, refs), [p, refs]);
@@ -109,6 +109,7 @@ export function Days({ p, refs, rowOf, onOpen }: { p: Proposal; refs: Refs; rowO
                 <span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{d.name}</bdi><Plate n={refs.bus.get(d.bus ?? "")?.no} /></span>
                 <span className="block truncate text-[13px] text-muted">{d.duties.length > 1 ? tx(`Two shifts, ${tripsN(d.n, "en")}`, `ورديتان، ${tripsN(d.n, lang)}`) : <>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>}</span>
                 {fl && <span className={cx("block truncate text-[13px]", fl.bad ? "text-bad" : "text-warn")}>{fl.text}</span>}
+                {old?.has(d.id) && <span className="block truncate text-[13px] text-warn">{tx("The message has changed", "رسالته اتغيرت")}</span>}
               </span>
               <span className="strip" aria-hidden>
                 {ticks.map((m) => <i key={m} className="tick" style={{ insetInlineStart: at(m) }} />)}

@@ -470,6 +470,11 @@ html.v3.tr .seg button { height: 30px; }
 /* a row of a list that is not a table */
 .tr-item { display: flex; align-items: center; gap: 16px; min-height: 54px; padding-block: 9px; border-top: 1px solid rgb(var(--line)); }
 .tr-item:last-child { border-bottom: 1px solid rgb(var(--line)); }
+/* a notice does not sit on the buttons at the foot of an open panel */
+html.v3.tr body:has(.sheet[role="dialog"]) .pointer-events-none.fixed.bottom-6 { bottom: 84px; }
+/* a message as it will be pasted */
+.tr-said { font-size: 14.5px; line-height: 1.75; color: rgb(var(--fg)); overflow-wrap: anywhere; }
+.tr-said b { font-weight: 600; }
 /* something kept out of the way until it is asked for */
 .tr-more { border-top: 1px solid rgb(var(--line)); }
 .tr-more:last-of-type { border-bottom: 1px solid rgb(var(--line)); }

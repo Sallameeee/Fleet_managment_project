@@ -14,6 +14,7 @@ import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, today, toInput, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import type { Head } from "./dispatch";
+import { Messages, type Texts } from "./messages";
 import { PersonDrawer } from "./person";
 import { giveBus, giveDriver, useWithBus } from "./picker";
 import { groupsOf, SlotButton, unsentRow, type PlanActions } from "./plan-row";
@@ -21,7 +22,7 @@ import { PublishDialog } from "./plan-publish";
 import { DriverMessage, ExtraDialog, HistoryDrawer } from "./plan-tools";
 import { AnswerDialog, UploadDialog, hourText, type Import } from "./sheet";
 import { useGet, useInsights, usePlan, useTransport, type Plan } from "./store";
-import { agree, dirWord, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
+import { agree, dirWord, driversN, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** The hour people know a trip by: when their shift begins or ends. A line's trip has only its own time. */
@@ -71,6 +72,10 @@ export function SheetPlan() {
   const asks = (sheets.data?.sheets ?? []).filter((s) => s.open?.length && (!atSite || s.site_id === atSite));
   const askN = asks.reduce((n, s) => n + s.counts.ask_rows, 0);
   const lineRows = plan.rows.filter((r) => r.run_id);
+
+  const texts = useGet<Texts>(plan.rows.some((r) => alive(r) && r.driver_id) || open === "copy" ? `/dispatch/${day}/messages` : null), old = texts.data?.drivers.filter((d) => d.state === "changed").length ?? 0;
+  const rev = plan.meta?.revision, seenRev = useRef<number | undefined>(undefined), again = texts.reload;
+  useEffect(() => { if (seenRev.current !== undefined && rev !== undefined && seenRev.current !== rev) void again(); seenRev.current = rev; }, [rev, again]);
 
   const live = useRef({ plan, withBus, refs });
   live.current = { plan, withBus, refs };
@@ -122,6 +127,13 @@ export function SheetPlan() {
         </div>
       )}
 
+      {old > 0 && open !== "copy" && (
+        <div className="note note-warn mb-6 items-center"><Ic n="warn" size={17} />
+          <span className="min-w-0 flex-1">{tx(`${old === 1 ? "One driver has" : `${num(old, "en")} drivers have`} an old message: their trips changed after it was copied`, `${driversN(old, lang)} ${old === 1 ? "رسالته اتغيرت" : "رسايلهم اتغيرت"} بعد نسخها`)}</span>
+          <button className="btn btn-line btn-sm" onClick={() => setOpen("copy")}>{tx("Open the messages", "افتح الرسائل")}</button>
+        </div>
+      )}
+
       {plan.loading ? <div className="space-y-5 pt-1"><Sk w={320} h={22} />{[1, 2, 3, 4, 5, 6].map((i) => <Sk key={i} w={`${92 - i * 5}%`} h={16} />)}</div>
         : none ? <Empty className="tr-none" title={past ? tx("There was no plan on this day", "لم تكن هناك خطة في هذا اليوم") : tx("No sheet for this day yet", "لم يُرفع شيت لهذا اليوم بعد")} action={<>{upload}{add}</>}>{past ? null : tx("Upload the Excel sheet you get from the site. Its people become the day's trips.", "ارفع شيت Excel الذي يصلك من الموقع، فيتحول الموظفون إلى رحلات اليوم.")}</Empty> : <>
         <div className="mb-6">
@@ -137,7 +149,7 @@ export function SheetPlan() {
             : <select className="field !w-[180px]" value={site} onChange={(e) => setSite(e.target.value)} aria-label={tx("Work site", "موقع العمل")}><option value="">{tx("All sites", "كل المواقع")}</option>{refs.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
           <span className="flex-1" />
           {edit && plan.canUndo && <button className="btn btn-quiet" onClick={() => void plan.undo()} title={tx("Undo (Ctrl Z)", "تراجع (Ctrl Z)")}>{tx("Undo", "تراجع")}</button>}
-          <button className="btn btn-line" onClick={() => setOpen("copy")}><Ic n="copy" size={15} />{tx("Copy the list", "انسخ القائمة")}</button>
+          <button className="btn btn-line" onClick={() => setOpen("copy")}><Ic n="mail" size={15} />{tx("Messages", "الرسائل")}</button>
           <Menu label={tx("More tools", "أدوات أخرى")} width={250} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[
             edit && { label: tx("Add a trip", "إضافة رحلة"), icon: "plus", onClick: () => setOpen("add") },
             edit && refs.lines.length > 0 && { label: tx("Extra trip on a line", "رحلة إضافية على خط"), icon: "route", onClick: () => setOpen("line") },
@@ -161,7 +173,7 @@ export function SheetPlan() {
       {open === "upload" && <UploadDialog onClose={() => setOpen(null)} onSaved={(d) => { if (d === day) fresh(); else go(d); }} />}
       {open === "add" && <AddDialog plan={plan} start={{ site, dir }} onClose={() => setOpen(null)} />}
       {open === "line" && <ExtraDialog plan={plan} onClose={() => setOpen(null)} />}
-      {open === "copy" && <CopyList rows={plan.rows} day={day} site={site} onClose={() => setOpen(null)} />}
+      {open === "copy" && <Messages day={day} held={texts} onClose={() => setOpen(null)} />}
       {open === "history" && <HistoryDrawer day={day} plan={plan} onClose={() => setOpen(null)} />}
       {open === "publish" && <PublishDialog plan={plan} groups={groupsOf(lineRows, refs, plan.issues, fold)} open only={lineRows.filter(unsentRow).map((r) => r.id)} onClose={() => setOpen(null)} onDone={() => toast.success(tx("Published", "تم النشر"))} />}
       {trip && <TripDrawer key={trip.id} r={trip} {...{ plan, slot, edit }} onClose={() => setOpen(null)} />}
@@ -305,50 +317,6 @@ function AddDialog({ plan, start, onClose }: { plan: Plan; start: { site: string
         <Field label={tx("People", "عدد الموظفين")}><input className="field" inputMode="numeric" value={n} onChange={(e) => setN(e.target.value.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/\D/g, "").slice(0, 3))} /></Field>
         <Field label={dir === "in" ? tx("The shift starts at", "بداية الوردية") : tx("The shift ends at", "نهاية الوردية")} hint={m !== null && m < (refs.raw.settings.sheet?.cutoff_min ?? 180) ? tx(`After midnight, on the night of ${dayName(plan.day, "en", { day: "numeric", month: "long" })}`, `بعد منتصف ليل ${dayName(plan.day, lang, { day: "numeric", month: "long" })}`) : undefined}><input type="time" className="field" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
       </div>
-    </Dialog>
-  );
-}
-
-/* ---------------------------------------------------- the list they send --- */
-const AR = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
-/** "٩ صباحاً", "٥:٣٠ مساءً": the way the company writes an hour. */
-export function sayHour(min: number): string {
-  const m = ((min % 1440) + 1440) % 1440, h = Math.floor(m / 60), x = m % 60, t = `${AR(h % 12 || 12)}${x ? `:${AR(x).padStart(2, "٠")}` : ""}`;
-  return `${t} ${h === 0 ? "بعد منتصف الليل" : h < 12 ? "صباحاً" : h === 12 ? "ظهراً" : "مساءً"}`;
-}
-const FACE = ["🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"], HALF = ["🕧", "🕜", "🕝", "🕞", "🕟", "🕠", "🕡", "🕢", "🕣", "🕤", "🕥", "🕦"];
-export function listText(rows: Row[], refs: Refs, day: string, siteName: string): string {
-  const on = rows.filter(alive), few = refs.raw.settings.sheet?.bus_from ?? 3, out = [`*${dayName(day, "ar")}*`, `*${siteName}*`];
-  for (const d of ["in", "out"] as Dir[]) {
-    const by = new Map<number, Row[]>();
-    for (const r of on) if (r.direction === d) by.set(hourOf(r), [...(by.get(hourOf(r)) ?? []), r]);
-    for (const [h, rs] of [...by].sort((a, b) => a[0] - b[0])) {
-      const m = ((h % 1440) + 1440) % 1440;
-      out.push("", `*${(m % 60 >= 30 ? HALF : FACE)[Math.floor(m / 60) % 12]} ${d === "in" ? "حضور" : "انصراف"} ${sayHour(h)}*`);
-      const name = (r: Row) => (r.zone_ids?.length ? r.zone_ids.map((z) => refs.zone.get(z)?.name).filter(Boolean).join(" + ") : refs.nameOf(r));
-      for (const r of rs.sort((a, b) => name(a).localeCompare(name(b), "ar"))) out.push([name(r), kindOf(r, few) === "bus" ? "باص" : "", refs.driver.get(r.driver_id ?? "")?.name ?? ""].filter(Boolean).join(" "));
-    }
-  }
-  return out.join("\n");
-}
-
-function CopyList({ rows, day, site, onClose }: { rows: Row[]; day: string; site: string; onClose: () => void }) {
-  const { tx, lang } = useT();
-  const { refs } = useTransport();
-  const toast = useToast();
-  const [at, setAt] = useState(site || refs.sites.find((s) => rows.some((r) => r.site_id === s.id))?.id || refs.sites[0]?.id || "");
-  const mine = useMemo(() => rows.filter((r) => r.site_id === at), [rows, at]);
-  const text = useMemo(() => listText(mine, refs, day, refs.site.get(at)?.name ?? ""), [mine, refs, day, at]);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); } catch { box.current?.select(); document.execCommand("copy"); }
-    toast.success(tx("Copied. Paste it in WhatsApp.", "نُسخت. الصقها في واتساب."));
-    onClose();
-  };
-  return (
-    <Dialog open onClose={onClose} title={tx("Copy the list", "انسخ القائمة")} footer={<div className="flex items-center justify-between gap-3"><span className="text-[13px] text-muted">{tripsN(mine.filter(alive).length, lang)}</span><button className="btn btn-primary" disabled={!mine.length} onClick={() => void copy()}><Ic n="copy" size={15} />{tx("Copy", "انسخ")}</button></div>}>
-      {refs.sites.length > 1 && <div className="mb-3">{refs.sites.length <= 3 ? <Segmented value={at} onChange={setAt} options={refs.sites.map((s) => ({ value: s.id, label: s.name }))} /> : <select className="field" value={at} onChange={(e) => setAt(e.target.value)}>{refs.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}</div>}
-      {mine.length ? <textarea ref={box} readOnly dir="rtl" className="field h-[46vh] min-h-[220px] text-[14px] leading-[1.75]" value={text} aria-label={tx("The list", "القائمة")} /> : <p className="py-8 text-muted">{tx("This site has no trips on this day.", "لا توجد رحلات لهذا الموقع في هذا اليوم.")}</p>}
     </Dialog>
   );
 }

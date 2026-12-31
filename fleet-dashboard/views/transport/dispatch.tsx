@@ -14,6 +14,7 @@ import { act, alive, api, ApiError, dayName, today, type Row } from "@/lib/trans
 import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
 import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
+import { Messages, useCopy, type Texts } from "@/components/transport/messages";
 import { PersonDrawer } from "@/components/transport/person";
 import { useGet, usePlan, useTransport } from "@/components/transport/store";
 import { after, driversN, fleet, tripsN } from "@/components/transport/words";
@@ -37,10 +38,11 @@ export default function DispatchPage() {
   const inDay = all.filter(on).sort((a, b) => b.applied_at!.localeCompare(a.applied_at!))[0] ?? null, running = !!head && head.id === inDay?.id;
   const steps = running ? (list.data?.plans ?? []).filter((c) => c.kind === "change" && on(c) && c.applied_at! > head!.applied_at!).sort((a, b) => a.applied_at!.localeCompare(b.applied_at!)) : [];
   const now = useGet<Full>(running ? `/dispatch/${day}/live` : null);
+  const texts = useGet<Texts>(running ? `/dispatch/${day}/messages` : null), copy = useCopy(day, texts), old = new Set(running ? texts.data?.drivers.filter((d) => d.state === "changed").map((d) => d.driver) : []);
   const stood = running && now.data?.applied?.id === head.id && now.data.plan_date === day ? now.data : null;
   const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
-  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | At | { person: string }>(null);
+  const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | "texts" | At | { person: string }>(null);
   const [busy, setBusy] = useState(false);
   const tabs = useRef<HTMLDivElement>(null);
   const [keep, setKeep] = useState<"given" | "locked">("given");
@@ -53,7 +55,7 @@ export default function DispatchPage() {
   useEffect(() => { if (head && x && head.status !== x.status) void list.reload(); }, [head, x, list]);
   // the day moved under the proposal: ask again whether it still fits
   const rev = plan.meta?.revision, last = useRef<number | undefined>(undefined);
-  useEffect(() => { if (last.current !== undefined && rev !== undefined && last.current !== rev) { void one.reload(); void now.reload(); } last.current = rev; }, [rev, one, now]);
+  useEffect(() => { if (last.current !== undefined && rev !== undefined && last.current !== rev) { void one.reload(); void now.reload(); void texts.reload(); } last.current = rev; }, [rev, one, now, texts]);
 
   const rowOf = useCallback((id: string) => plan.byId.get(id), [plan.byId]);
   const live = plan.rows.filter((r) => alive(r) && r.site_id && sites.includes(r.site_id)), given = live.filter((r) => r.driver_id).length, bare = refs.drivers.filter((d) => noHours(refs, d.id)), nowhere = homeless(refs);
@@ -62,7 +64,7 @@ export default function DispatchPage() {
 
   const run = async (fn: () => Promise<unknown>, ok?: string, undo?: () => void, stay = false) => {
     setBusy(true);
-    const see = async () => { await Promise.all([now.reload(), plan.reload()]); await Promise.all([list.reload(), one.reload()]); };
+    const see = async () => { await Promise.all([now.reload(), plan.reload()]); void texts.reload(); await Promise.all([list.reload(), one.reload()]); };
     try { await fn(); if (running) await see(); if (!stay) setOpen(null); if (ok) toast.success(ok, undo && { label: tx("Undo", "تراجع"), run: undo }); return true; }
     catch (e) { toast.error((e as Error).message); if ((e as ApiError).status === 409) setOpen(null); return false; }
     finally { if (!running) { const seen = see(); if (!stay) await seen; } setBusy(false); }
@@ -89,10 +91,14 @@ export default function DispatchPage() {
 
   const fits = x?.usable?.ok !== false;
   const filled = !p || !x || !me.can_edit ? null
-    : on(x) ? <><button className="btn btn-line" disabled={busy} onClick={() => setOpen("undo")}>{tx("Take it back", "تراجع عن التطبيق")}</button><button className="btn btn-primary" onClick={() => router.push(`/transport/plan?day=${day}`)}>{tx("Open the plan", "افتح الخطة")}</button></>
+    : running ? <button className="btn btn-primary" onClick={() => setOpen("texts")}>{tx("Messages", "الرسائل")}</button> : on(x) ? null
       : fits ? <button className="btn btn-primary" disabled={busy || !x.changes?.length} onClick={() => setOpen("apply")}>{tx("Apply it", "طبّق التوزيع")}</button>
         : !past ? <button className="btn btn-primary" disabled={busy} onClick={() => setOpen("new")}>{tx("Make a new one", "جهّز توزيعًا جديدًا")}</button> : null;
-  const more = p && me.can_edit && !past && (fits || on(x)) && <Menu label={tx("More", "المزيد")} width={230} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[{ label: tx("Make a new proposal", "جهّز توزيعًا جديدًا"), icon: "refresh", onClick: () => setOpen("new") }]} />;
+  const more = p && me.can_edit && !past && (fits || on(x)) && <Menu label={tx("More", "المزيد")} width={230} button={<>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></>} items={[
+    running && { label: tx("Open the plan", "افتح الخطة"), icon: "schedule", onClick: () => router.push(`/transport/plan?day=${day}`) },
+    { label: tx("Make a new proposal", "جهّز توزيعًا جديدًا"), icon: "refresh", onClick: () => setOpen("new") },
+    on(x) && { label: tx("Take it back", "تراجع عن التطبيق"), icon: "undo", onClick: () => setOpen("undo") },
+  ]} />;
   const s = x?.summary, waiting = (list.loading && !list.data) || (!!head && !x && !one.error) || plan.loading;   // nothing to say yes to until it is on the screen
 
   const choice = <>
@@ -143,11 +149,12 @@ export default function DispatchPage() {
             <Stat label={tx("Longest day", "أطول يوم")} value={hoursN(s.longest_day_min, lang)} delta={s.days_over_soft > 0 ? tx(`${driversN(s.days_over_soft, "en")} over ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, "en")} hours`, `${driversN(s.days_over_soft, lang)} فوق ${num(refs.raw.settings.dispatch?.soft_hours ?? 14, lang)} ساعة`) : tx("no one is over the limit", "لا أحد فوق الحد")} />
           </StatRow>
           <ByHand asks={asks} refs={refs} rowOf={rowOf} busy={busy} onBack={fix.can ? () => void back() : undefined} />
+          {old.size > 0 && <ul className="mt-6"><Todo text={tx(`${old.size === 1 ? "One driver has" : `${num(old.size, "en")} drivers have`} an old message: their trips changed after it was copied`, `${driversN(old.size, lang)} ${old.size === 1 ? "رسالته اتغيرت" : "رسايلهم اتغيرت"} بعد نسخها`)} act={tx("Open the messages", "افتح الرسائل")} go={() => setOpen("texts")} /></ul>}
           {broken.length > 0 && <ul className="mt-6">{broken.map((b) => <Todo key={b.driver} red text={b.text} act={tx("See the day", "راجع يومه")} go={() => setOpen({ driver: b.driver })} />)}</ul>}
           {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night) && toDo}
 
           <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: peopleOf(p, refs).length }, { value: "open", label: tx("Without a driver", "بلا سائق"), n: s.uncovered + left }]} />
-          {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
+          {tab === "days" ? <Days p={p} refs={refs} rowOf={rowOf} old={old} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips x={x} p={p} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
           <div className="mt-10">
             <Idle p={p} refs={refs} can={me.can_edit} onPerson={(person) => setOpen({ person })} />
             <LeftOut p={p} by={x.outside ?? []} refs={refs} rowOf={rowOf} />
@@ -164,7 +171,8 @@ export default function DispatchPage() {
       {open === "hours" && <Dialog open onClose={() => setOpen(null)} title={tx("Drivers without working hours", "سائقون بلا ساعات عمل")}>
         <ul>{bare.map((d) => <li key={d.id} className="border-t border-line first:border-t-0"><button type="button" className="flex min-h-[48px] w-full items-center gap-3 text-start text-[14px] text-fg hover:text-accent" onClick={() => setOpen({ person: d.id })}><bdi className="min-w-0 truncate">{d.name}</bdi><Ic n="next" size={15} flip className="ms-auto shrink-0 text-muted" /></button></li>)}</ul></Dialog>}
       {open === "homes" && <PlaceHomes ids={nowhere.map((d) => d.id)} onClose={(n) => { setOpen(null); if (n) void one.reload(); }} />}
-      {open && typeof open === "object" && !("person" in open) && p && x && <Side at={open} x={x} refs={refs} rowOf={rowOf} day={day} fix={fix} go={setOpen} onClose={() => setOpen(null)} />}
+      {open && typeof open === "object" && !("person" in open) && p && x && <Side at={open} x={x} refs={refs} rowOf={rowOf} day={day} fix={fix} go={setOpen} onClose={() => setOpen(null)} foot={(id) => { const m = running ? texts.data?.drivers.find((d) => d.driver === id) : undefined; return m && <button className="btn btn-primary" onClick={() => void copy(m)}><Ic n="copy" size={15} />{tx("Copy the message", "انسخ رسالته")}</button>; }} />}
+      {open === "texts" && <Messages day={day} held={texts} onClose={() => setOpen(null)} />}
       {open && typeof open === "object" && "person" in open && <PersonDrawer kind="driver" id={open.person} onClose={() => { setOpen(null); void one.reload(); }} />}
     </>
   );
