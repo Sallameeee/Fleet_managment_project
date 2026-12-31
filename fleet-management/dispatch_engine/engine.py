@@ -84,9 +84,9 @@ def _starts(b: Board, ids: list) -> list:
     return [b.e[i] if b.lock[i].start_min is None else int(b.lock[i].start_min) for i in ids]
 
 
-def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: bool = False) -> DayPlan:
+def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bool] = False) -> DayPlan:
     """A finished plan in words and numbers, checked by the independent checker.
-    quick: count the outside vehicles with a short search, so that an answer during the day comes in seconds."""
+    quick: count the outside vehicles with a short search, so that an answer during the day comes in seconds. None: do not count them."""
     st, day = b.st, b.day
     duties, warnings = [], []
     for s in b.slots:
@@ -96,35 +96,47 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: bool = Fals
     for who, w, ids in stuck or []:
         d, rows = b.driver[who], []
         for i, start in sorted(zip(ids, _starts(b, ids)), key=lambda x: (x[1], x[0])):
-            rows.append(PlannedTrip(b.trips[i].id, start, start + b.busy[i], locked=True,
-                                    why=words.pair("ثبّتها مسؤول التشغيل.", "Locked by a person.")))
+            rows.append(PlannedTrip(b.trips[i].id, start, start + b.busy[i], locked=True, hand=b.lock[i].hand, why=_kept(b, i)))
             forced.add(i)
         old = next((x for x in duties if x.driver == d.id and x.window == w), None)
         if old:
             old.trips = sorted([*old.trips, *rows], key=lambda t: t.start_min)
+            old.start_min, old.end_min = min(old.start_min, rows[0].start_min), max(old.end_min, rows[-1].end_min)
         else:
-            duties.append(Duty(d.id, w, d.bus, rows, rows[0].start_min, rows[-1].end_min))
+            old = Duty(d.id, w, d.bus, rows, rows[0].start_min, rows[-1].end_min)
+            duties.append(old)
+        run = d.windows[w].running if w < len(d.windows) else None
+        old.length_min = int(round(old.end_min - (run.free_from if run else old.start_min) + (run.worked_min if run else 0)))
         warnings.append({"code": "locks_conflict", "driver": d.id, "trips": [r.trip for r in rows],
                          **words.pair("الرحلات المثبتة للسائق {who} لا يمكن تنفيذها معًا كما هي. تحتاج قرارًا.",
                                       "The trips locked to {who} cannot be done as they are. They need a decision.", who=d.name or d.id)})
     open_ = [i for i in b.order(p.open()) if i not in forced]
+    lost = [i for i in open_ if b.trips[i].other]            # its driver is gone, and it is another plan's to give away
+    if lost:
+        warnings.append({"code": "other_open", "driver": None, "trips": [b.trips[i].id for i in lost], **words.pair(
+            "رحلات خارج هذا التوزيع فقدت سائقها: {n}. وزّعها من خطة اليوم.", "Trips outside this plan lost their driver: {n}. Give them out from the day's plan.", n=len(lost))})
     uncovered, taken = [], p.copy()
     for i in open_:
+        if i in lost:
+            continue
+        if i in b.waiting:
+            uncovered.append(Uncovered(b.trips[i].id, words.pair("تركها مسؤول التشغيل بلا سائق.", "Left without a driver by a person."), {}, None, True))
+            continue
         why, reasons, _k = nobody(p, i)
         uncovered.append(Uncovered(b.trips[i].id, why, reasons, suggest(p, i, taken)))
-    ext = external(replace(day, locks=()), b.tr, [u.trip for u in uncovered], *((10.0, 60) if quick else (45.0, 250)))
+    ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((10.0, 60) if quick else (45.0, 250)))
     idle = []
     for d in day.drivers:
         if not any(x.driver == d.id for x in duties):
-            code = b.no_duty.get(d.id)
+            code = b.no_duty.get(d.id) or ("only_given" if d.only_given else None)
             say = words.cannot(code) if code else {"code": "not_needed", "ar": "لا يحتاجه توزيع هذا اليوم", "en": "is not needed this day"}
             idle.append({"driver": d.id, **say})
     warnings += _shared(b, p)
     out = DayPlan(True, "ok", {}, duties, uncovered, ext, b.reserved, b.outside, idle, warnings, _handoff(b, p),
                   {t.id: {"duration_min": round(b.dur[i], 1), "earliest_start": b.window[i][0], "latest_start": b.window[i][1], "from": b.o[i], "to": b.d[i]}
                    for i, t in enumerate(b.trips)})
-    got = [x for d in duties for x in d.trips]
-    out.summary = {"trips": b.n, "covered": len(got), "uncovered": len(uncovered), "reserved": len(b.reserved), "outside": len(b.outside),
+    got = [x for d in duties for x in d.trips if not b.trips[b.at[x.trip]].other]
+    out.summary = {"trips": sum(not t.other for t in b.trips), "covered": len(got), "uncovered": len(uncovered), "reserved": len(b.reserved), "outside": len(b.outside),
                    "drivers_used": len({d.driver for d in duties}), "drivers": len(day.drivers), "suggested_with_delay": sum(bool(u.suggestion) for u in uncovered),
                    "external_buses": ext.get("buses", 0), "external_cars": ext.get("cars", 0),
                    "empty_km": round(sum(d.empty_km for d in duties)), "trip_km": round(sum(b.trip_km[b.at[x.trip]] for x in got)),
@@ -134,7 +146,7 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: bool = Fals
     out.check = check_plan(day, out)
     if not out.check["ok"]:
         out.ok = False
-        out.status = "locks_break_rules" if stuck and all(x["locked"] for x in out.check["problems"]) else "failed_check"
+        out.status = "locks_break_rules" if all(x["locked"] and (stuck or x["code"] in ("needs_bus", "too_many")) for x in out.check["problems"]) else "failed_check"
     return out
 
 
@@ -158,14 +170,16 @@ def duty_of(b: Board, p: Plan, s, warnings: list) -> Duty:
             mark = t
         km += gap
         rows.append(PlannedTrip(b.trips[i].id, t, t + b.busy[i], int(round(go)), round(gap, 1), int(round(wait)), None if spare is None else int(spare),
-                                i in b.lock, s.driver.id in b.was[i], reason(b, p, s, n, left, go, wait)))
+                                i in b.lock, i in b.lock and b.lock[i].hand, s.driver.id in b.was[i], reason(b, p, s, n, left, go, wait)))
     longest = max(longest, r.end - mark)
-    leave = back = None
+    leave = back = near = far = None
     if s.home:
         if not s.running:
             leave = int(r.starts[0] - b.tr.minutes(s.home, b.o[c[0]], r.starts[0] - 30))
+            near = round(b.sk[s.i][c[0]], 1)
         if not s.window.goes_on:
             back = int(round(r.end + b.tr.minutes(b.d[c[-1]], s.home, r.end)))
+            far = round(b.ek[s.i][c[-1]], 1)
     if r.length > st.soft_length_min:
         warnings.append({"code": "long_day", "driver": s.driver.id, "trips": [], **words.pair(
             "يوم {who} طوله {h}، أطول من المفضل ({soft}).", "{who} has a day of {h}, longer than the preferred {soft}.",
@@ -174,8 +188,13 @@ def duty_of(b: Board, p: Plan, s, warnings: list) -> Duty:
         warnings.append({"code": "long_stretch", "driver": s.driver.id, "trips": [], **words.pair(
             "{who} يعمل {h} متواصلة بلا راحة {m}.", "{who} works {h} without a break of {m}.",
             who=who, h=words.hours(longest), m=words.minutes(st.break_min))})
-    return Duty(s.driver.id, s.w, s.bus, rows, int(r.first), r.end, int(round(r.length)), leave, back, round(km, 1), r.wait,
+    return Duty(s.driver.id, s.w, s.bus, rows, int(r.first), r.end, int(round(r.length)), leave, back, near, far, round(km, 1), r.wait,
                 sum(b.points[i] for i in c), int(round(longest)), breaks)
+
+
+def _kept(b: Board, i: int) -> dict:
+    return words.pair("اختاره لها مسؤول التشغيل.", "A person chose this driver for it.") if b.lock[i].hand else \
+        words.pair("كانت معه قبل هذه الخطة.", "It was this driver's before this plan.")
 
 
 def reason(b: Board, p: Plan, s, n: int, left: float, go: float, wait: float) -> dict:
@@ -183,7 +202,7 @@ def reason(b: Board, p: Plan, s, n: int, left: float, go: float, wait: float) ->
     c = p.chain[s.i]
     i = c[n]
     if i in b.lock:
-        return words.pair("ثبّتها له مسؤول التشغيل.", "Locked to this driver by a person.")
+        return _kept(b, i)
     near = s.home and not s.window.goes_on and n == len(c) - 1 and b.ek[s.i][i] <= 8
     tail = ("، وتنتهي عند مبيت الباص", ", and it ends where the bus stays overnight") if near and b.ek[s.i][i] < 1 else \
         ("، وتنتهي على بعد {k} من مبيت الباص", ", and it ends {k} from where the bus stays overnight") if near else \

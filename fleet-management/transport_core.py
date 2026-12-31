@@ -57,13 +57,21 @@ DEFAULTS: dict = {
                  "hard_hours": 16,     # ... and never longer than this
                  "handover_min": 15,   # between two drivers of one bus
                  "margin_min": 0,      # kept free between two trips, on top of the drive and turnaround_min
-                 "drive_pct": 100},    # 110 = every drive is taken to be a tenth slower
+                 "drive_pct": 100,     # 110 = every drive is taken to be a tenth slower
+                 "sites": []},         # the work sites whose trips are handed out ([] = all of them)
 }
 BOUNDS = {"turnaround_min": (0, 90), "rest_hours": (0, 14), "day_hours": (0, 24), "late_min": (1, 60), "unconfirmed_min": (10, 600),
           "prepare_hour": (0, 23), "device_silent_min": (1, 30)}
 SHEET_BOUNDS = {"seats": (1, 60), "bus_from": (1, 60), "before_min": (0, 120), "leave_within_min": (0, 120), "cutoff_min": (0, 359), "stop_min": (0, 30)}
 DISPATCH_BOUNDS = {"soft_hours": (4, 20), "hard_hours": (4, 20), "handover_min": (0, 90), "margin_min": (0, 60), "drive_pct": (80, 200)}
 WHOLE = {"sheet": SHEET_BOUNDS, "dispatch": DISPATCH_BOUNDS}
+
+
+def _setting(group: str, key: str, v):
+    """One value of a group of settings, as it may be saved."""
+    if key == "sites":
+        return [str(x) for x in v][:50] if isinstance(v, (list, tuple)) else []
+    return _whole(v, *WHOLE[group][key], DEFAULTS[group][key]) if group in WHOLE else v
 
 
 def _whole(v, lo, hi, default):
@@ -305,7 +313,7 @@ def merge_settings(saved: dict) -> dict:
             continue
         if isinstance(DEFAULTS[k], dict):
             if isinstance(v, dict):
-                out[k].update({a: (_whole(b, *WHOLE[k][a], DEFAULTS[k][a]) if k in WHOLE else b) for a, b in v.items() if a in DEFAULTS[k] and b is not None})
+                out[k].update({a: _setting(k, a, b) for a, b in v.items() if a in DEFAULTS[k] and b is not None})
         elif k in BOUNDS:
             try:
                 lo, hi = BOUNDS[k]
@@ -396,32 +404,42 @@ class Refs:
         self._lock = threading.Lock()
 
     # -- availability on a day --
-    def absence(self, kind: str, sid: Optional[str], day: date) -> Optional[dict]:
-        d = day.isoformat()
+    def absence(self, kind: str, sid: Optional[str], day: date, minute: Optional[float] = None) -> Optional[dict]:
+        """The absence that covers the whole of that day; with a minute, also one that has begun by then."""
+        d, found = day.isoformat(), None
         for a in self.absences:
             if a["kind"] == kind and a["subject_id"] == sid and a["from_date"] <= d and (a["to_date"] is None or a["to_date"] >= d):
-                return a
-        return None
+                since = a.get("from_min") if a["from_date"] == d else None
+                if since is None:
+                    return a
+                if minute is not None and minute > since:
+                    found = a
+        return found
 
-    def driver_off(self, did: Optional[str], day: date) -> Optional[dict]:
-        """Why a driver cannot work that day: {why, until, note} or None."""
+    def off_since(self, kind: str, sid: Optional[str], day: date) -> Optional[int]:
+        """The minute of that day from which somebody is off, when he works before it."""
+        d = day.isoformat()
+        return min((a["from_min"] for a in self.absences if a["kind"] == kind and a["subject_id"] == sid and a["from_date"] == d and a.get("from_min") is not None), default=None)
+
+    def driver_off(self, did: Optional[str], day: date, minute: Optional[float] = None) -> Optional[dict]:
+        """Why a driver cannot work that day (or at that minute of it): {why, until, note} or None."""
         d = self.drivers.get(did)
         if d is None or d["status"] == "removed":
             return {"why": "left"}
         if d["status"] == "suspended":
             return {"why": "suspended", "note": d.get("status_note")}
-        a = self.absence("driver", did, day)
+        a = self.absence("driver", did, day, minute)
         if a:
-            return {"why": "leave", "until": a.get("to_date"), "reason": a.get("reason"), "note": a.get("note")}
+            return {"why": "leave", "until": a.get("to_date"), "reason": a.get("reason"), "note": a.get("note"), **({"from_min": a["from_min"]} if a.get("from_min") is not None else {})}
         return None
 
-    def vehicle_off(self, vid: Optional[str], day: date) -> Optional[dict]:
+    def vehicle_off(self, vid: Optional[str], day: date, minute: Optional[float] = None) -> Optional[dict]:
         v = self.vehicles.get(vid)
         if v is None or v["status"] == "removed":
             return {"why": "removed"}
         if v["status"] in ("maintenance", "out"):
             return {"why": v["status"], "note": v.get("status_note")}
-        a = self.absence("vehicle", vid, day)
+        a = self.absence("vehicle", vid, day, minute)
         if a:
             return {"why": "maintenance", "until": a.get("to_date"), "note": a.get("note") or a.get("reason")}
         return None

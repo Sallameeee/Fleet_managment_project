@@ -56,15 +56,16 @@ function Sites() {
 
 function Rules() {
   const { tx } = useT();
-  const { me } = useTransport();
+  const { me, refs } = useTransport();
   const { data, save } = useSettings();
-  const s = data?.settings, off = !me.can_admin, m = tx("minutes", "دقيقة");
+  const s = data?.settings, off = !me.can_admin, m = tx("minutes", "دقيقة"), sheets = refs.sites.length > 0;
   const [phone, setPhone] = useState<string | null>(null);
   if (!s) return <Loading />;
   return (
     <div>
       {off && <p className="note mb-4">{tx("Only the owner or a manager can change these.", "يغيّرها صاحب الشركة أو المدير فقط.")}</p>}
-      <Section title={tx("The plan and its confirmation", "الخطة وتأكيدها")}>
+      {sheets && s.dispatch && <Sharing s={s} off={off} save={save} />}
+      <Section title={tx("The plan and its confirmation", "الخطة وتأكيدها")} className={sheets ? "mt-11" : ""}>
         <SettingRow title={tx("Prepare tomorrow's plan from", "تجهيز خطة الغد ابتداءً من")} hint={tx("From this hour tomorrow's plan is ready, started from your last plan for the same kind of day.", "من هذه الساعة تكون خطة الغد جاهزة، مبنية على آخر خطة لك ليوم مماثل.")}><input type="time" step={3600} className="field field-sm !w-[130px] tnum" disabled={off} value={toInput(s.prepare_hour * 60)} onChange={(e) => { const x = fromInput(e.target.value); if (x !== null) void save({ prepare_hour: Math.floor(x / 60) }); }} aria-label={tx("Hour", "الساعة")} /></SettingRow>
         <SettingRow title={tx("Drivers must confirm", "تأكيد السائق مطلوب")} hint={tx("When off, a sent plan counts as accepted.", "عند الإيقاف، تُعد الخطة المرسلة مقبولة.")}><Switch checked={s.confirm_required} disabled={off} label={tx("Drivers must confirm", "تأكيد السائق مطلوب")} onChange={(v) => void save({ confirm_required: v })} /></SettingRow>
         <SettingRow title={tx("An unconfirmed driver needs you", "السائق الذي لم يؤكد يظهر لك")} hint={tx("How long before departure they rise to the top of Today.", "قبل موعد التحرك بهذه المدة يصعد إلى أعلى صفحة اليوم.")}><Num label={tx("Minutes", "دقائق")} value={s.unconfirmed_min} min={10} max={600} unit={tx("minutes before", "دقيقة قبل التحرك")} disabled={off} onSave={(n) => void save({ unconfirmed_min: n })} /></SettingRow>
@@ -72,13 +73,29 @@ function Rules() {
       <Section title={tx("The driver's day", "يوم السائق")} className="mt-11">
         <SettingRow title={tx("Longest working day", "أطول يوم عمل للسائق")} hint={tx("From the first departure to the last arrival. Longer than this shows a warning, and the driver is not suggested first.", "من أول تحرك إلى آخر وصول. الأطول من ذلك يظهر له تنبيه، ولا يُقترح أولًا.")}><Num label={tx("Hours", "ساعات")} value={s.day_hours} min={0} max={24} unit={tx("hours", "ساعة")} disabled={off} onSave={(n) => void save({ day_hours: n })} /></SettingRow>
         <SettingRow title={tx("Rest between two days", "راحة السائق بين يومين")} hint={tx("From the end of the last trip to the start of the next day.", "من نهاية آخر رحلة إلى بداية اليوم التالي.")}><Num label={tx("Hours", "ساعات")} value={s.rest_hours} min={0} max={14} unit={tx("hours", "ساعات")} disabled={off} onSave={(n) => void save({ rest_hours: n })} /></SettingRow>
-        <SettingRow title={tx("Time a driver needs between two trips", "الوقت اللازم للسائق بين رحلتين")} hint={tx("On top of the drive between them. Less than this shows a warning.", "بالإضافة إلى وقت الانتقال بينهما. أقل من ذلك يظهر تنبيه.")}><Num label={tx("Minutes", "دقائق")} value={s.turnaround_min} min={0} max={90} unit={m} disabled={off} onSave={(n) => void save({ turnaround_min: n })} /></SettingRow>
+        {!sheets && <SettingRow title={tx("Time a driver needs between two trips", "الوقت اللازم للسائق بين رحلتين")} hint={tx("On top of the drive between them. Less than this shows a warning.", "بالإضافة إلى وقت الانتقال بينهما. أقل من ذلك يظهر تنبيه.")}><Num label={tx("Minutes", "دقائق")} value={s.turnaround_min} min={0} max={90} unit={m} disabled={off} onSave={(n) => void save({ turnaround_min: n })} /></SettingRow>}
       </Section>
       <Section title={tx("On the road", "أثناء الرحلة")} className="mt-11">
         <SettingRow title={tx("A trip is late after", "تُعد الرحلة متأخرة بعد")} hint={tx("Measured at the last stop.", "تُقاس عند آخر محطة.")}><Num label={tx("Minutes", "دقائق")} value={s.late_min} min={1} max={60} unit={m} disabled={off} onSave={(n) => void save({ late_min: n })} /></SettingRow>
         <SettingRow title={tx("Office phone", "هاتف المكتب")} hint={tx("The number the driver's app calls.", "الرقم الذي يتصل به السائق من التطبيق.")}><input className="field field-sm !w-[170px] tnum" dir="ltr" inputMode="tel" disabled={off} value={phone ?? phoneShow(s.office_phone)} onChange={(e) => setPhone(e.target.value)} onBlur={() => { if (phone !== null && phone.replace(/\s/g, "") !== (s.office_phone ?? "")) void save({ office_phone: phone.trim() || null }); setPhone(null); }} aria-label={tx("Office phone", "هاتف المكتب")} /></SettingRow>
       </Section>
     </div>
+  );
+}
+
+/** How the system hands the sheets' trips out to the drivers. */
+function Sharing({ s, off, save }: { s: Settings; off: boolean; save: (p: Partial<Settings>) => Promise<void> }) {
+  const { tx } = useT();
+  const { refs } = useTransport();
+  const d = s.dispatch!, on = refs.shared.map((x) => x.id), m = tx("minutes", "دقيقة");
+  const flip = (id: string) => { const next = on.includes(id) ? on.filter((x) => x !== id) : [...on, id]; if (next.length) void save({ dispatch: { ...d, sites: next.length === refs.sites.length ? [] : next } }); };
+  return (
+    <Section title={tx("Handing the trips out to drivers", "توزيع الرحلات على السائقين")}>
+      {refs.sites.length > 1 && <SettingRow title={tx("Sites the system hands out", "المواقع التي يوزعها النظام")} hint={tx("The trips of the others are left as they are.", "رحلات المواقع الأخرى تبقى كما هي.")}>
+        <span className="flex flex-wrap gap-x-5 gap-y-2">{refs.sites.map((x) => <label key={x.id} className="flex min-h-[32px] cursor-pointer items-center gap-2 text-[14px] text-body"><input type="checkbox" checked={on.includes(x.id)} disabled={off || (on.length === 1 && on[0] === x.id)} onChange={() => flip(x.id)} />{x.name}</label>)}</span></SettingRow>}
+      <SettingRow title={tx("Time between two trips", "الوقت بين رحلتين")} hint={tx("On top of the drive between them. Fewer minutes cover more trips, but a small delay reaches the next one.", "بالإضافة إلى وقت الطريق بينهما. كلما قل زادت الرحلات المغطاة، لكن أي تأخير بسيط يصل إلى الرحلة التالية.")}><Num label={tx("Minutes", "دقائق")} value={s.turnaround_min} min={0} max={90} unit={m} disabled={off} onSave={(n) => void save({ turnaround_min: n })} /></SettingRow>
+      <SettingRow title={tx("Spare minutes for the road", "دقائق احتياطية للطريق")} hint={tx("Added to it when the system hands trips out, for traffic. The same trade.", "تُضاف إليه عند التوزيع تحسبًا للزحام. كلما زادت قلت الرحلات المغطاة.")}><Num label={tx("Minutes", "دقائق")} value={d.margin_min} min={0} max={60} unit={m} disabled={off} onSave={(n) => void save({ dispatch: { ...d, margin_min: n } })} /></SettingRow>
+    </Section>
   );
 }
 const Loading = () => <div className="space-y-6">{[1, 2, 3, 4].map((i) => <div key={i} className="flex justify-between"><Sk w={260} /><Sk w={90} h={28} /></div>)}</div>;

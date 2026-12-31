@@ -23,9 +23,9 @@ export type Proposal = {
   external: { buses: number; cars: number; vehicles: { kind: "bus" | "car"; start_min: number; end_min: number; trips: { trip: string; start_min: number; end_min: number }[] }[] };
   check: { ok: boolean; problems: (Note & { facts?: Record<string, number> })[]; notes: (Note & { locked: boolean; facts: Record<string, number> })[] };
 };
-export type Sum = { trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
+export type Sum = { others?: number; first_night?: number; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
 export type Head = {
-  id: string; plan_date: string; kind: "day" | "change"; status: "queued" | "running" | "done" | "failed" | "cancelled"; keep: "given" | "locked"; summary: Sum | null; error: Said | null;
+  id: string; plan_date: string; kind: "day" | "change"; status: "queued" | "running" | "done" | "failed" | "cancelled"; keep: "given" | "locked"; sites?: string[] | null; summary: Sum | null; error: Said | null;
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;
 };
 export type Moved = { id: string; set: Partial<Row>; was: Partial<Row> };
@@ -37,6 +37,8 @@ const WHY: Record<string, [string, string]> = {
   too_many: ["More people than one vehicle takes. Divide the trip.", "عدد الأشخاص أكبر من سعة سيارة واحدة. قسّم الرحلة."],
   no_riders: ["The number of people is not written", "عدد الأشخاص غير مكتوب"],
 };
+/** The names of the sites a plan is about; the sites come one after another, the way they are read. */
+export const sitesText = (ids: string[] | null | undefined, refs: Refs, lang: string) => { const got = refs.sites.filter((s) => !ids?.length || ids.includes(s.id)).map((s) => s.name); return got.length < 3 ? got.join(lang === "ar" ? " و" : " and ") : got.join(sep(lang)); };
 export const said = (x: Said, lang: string) => (lang === "ar" ? x.ar : x.en);
 export const carsN = (n: number, lang: string) => plural(n, lang, ["car", "cars"], ["سيارة واحدة", "سيارتان", "سيارات", "سيارة"]);
 export const hoursN = (min: number, lang: string) => { const h = Math.round(min / 6) / 10; return Number.isInteger(h) ? plural(h, lang, ["hour", "hours"], ["ساعة واحدة", "ساعتان", "ساعات", "ساعة"]) : `${num(h, lang, 1)} ${lang === "ar" ? "ساعة" : "hours"}`; };

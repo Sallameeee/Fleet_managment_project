@@ -20,6 +20,7 @@ class PlannedTrip:
     wait_min: int = 0                 # waiting before it
     spare_min: Optional[int] = None   # how late he can be on the trip before and still make this one; None = first trip
     locked: bool = False
+    hand: bool = False                # a person chose this driver for it
     yesterday: bool = False           # he did it yesterday too
     why: dict = field(default_factory=dict)
 
@@ -35,6 +36,8 @@ class Duty:
     length_min: int = 0               # with what he worked before this plan
     leave_home_min: Optional[int] = None    # None = not known, or already on the road
     back_home_min: Optional[int] = None
+    leave_home_km: Optional[float] = None   # from the overnight place to the first trip, when both are known
+    back_home_km: Optional[float] = None    # and from the last trip back to it
     empty_km: float = 0.0
     waiting_min: int = 0
     points: int = 0                   # trips, a far zone counts as two
@@ -48,6 +51,7 @@ class Uncovered:
     why: dict                         # the sentence
     reasons: dict                     # {code: how many drivers}
     suggestion: Optional[dict] = None # {"driver", "bus", "start_min", "delays": [{"trip", "minutes"}], "why"}
+    hand: bool = False                # a person left it open
 
 
 @dataclass

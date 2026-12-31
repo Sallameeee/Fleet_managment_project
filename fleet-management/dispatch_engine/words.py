@@ -55,6 +55,7 @@ CANNOT = {
     "no_bus": ("ليس معه باص", "has no bus"),
     "bus_out": ("باصه خارج الخدمة في هذا الوقت", "has a bus that is out of service then"),
     "no_hours": ("لا يعمل في هذا اليوم", "does not work this day"),
+    "only_given": ("ساعات عمله غير مكتوبة", "has no working hours written"),
     "needs_bus": ("معه سيارة، وفي الرحلة {riders} ركاب", "has a car, and this trip has {riders} riders"),
     "seats": ("في باصه {seats} مقاعد، وفي الرحلة {riders} ركاب", "has {seats} seats, and this trip has {riders} riders"),
     "before_hours": ("يبدأ عمله من وردية {t}", "starts with the {t} shift"),

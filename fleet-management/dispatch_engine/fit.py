@@ -73,7 +73,7 @@ def explain(p: Plan, k: int, i: int) -> Optional[dict]:
                 return {**words.cannot("not_free_yet", t=words.clock(b.sd[k][i])), "late": worst}
             return {**words.cannot("short_rest", rest=words.hours(st.rest_min)), "late": worst} if any(g[2] for g in s.before) or s.ready > -1e6 \
                 else {**words.cannot("bus_shared"), "late": worst}
-        q = next(q for q in chain if q in late)
+        q = max((q for q in chain if q in late), key=late.get)       # the first of the trips it would delay the most
         return {**words.cannot("next_late", late=words.minutes(late[q]), t=words.clock(p.runs[k].starts[p.chain[k].index(q)])), "late": worst}
     r = b.run(s, chain)                              # the clock is fine: the day is too long, or a duty around this one is in the way
     if r is None and st.hard_length_min is not None:
@@ -129,7 +129,7 @@ def nobody(p: Plan, i: int) -> tuple:
     if not found:
         return words.pair("لا يوجد سائق متاح في هذا اليوم.", "No driver is available this day."), reasons, None
     (_r, e, k) = min(found.values(), key=lambda v: (v[0], v[2]))
-    off = sum(reasons.get(c, 0) for c in ("before_hours", "after_hours"))
+    off = sum(reasons.get(c, 0) for c in ("before_hours", "after_hours", "only_given"))
     here = len(found) - off
     who = b.slots[k].driver.name or b.slots[k].driver.id
     if here <= 0:

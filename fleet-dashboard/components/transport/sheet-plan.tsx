@@ -43,7 +43,7 @@ export function SheetPlan() {
   const ins = useInsights(day, 0);
   const [withBus, setWithBus] = useWithBus();
   const [picked, setDir] = useState<Dir | null>(null);
-  const [site, setSite] = useState("");
+  const [atSite, setSite] = useState<string | null>(null);
   const [q, setQ] = useState(params.get("q") ?? "");
   const [shut, setShut] = useState<Record<string, boolean>>({});          // hours a person opened or closed
   const [open, setOpen] = useState<Open>(params.get("upload") && me.can_edit ? "upload" : null);
@@ -52,6 +52,8 @@ export function SheetPlan() {
   useEffect(() => { setShut({}); setDir(null); }, [day]);
   const fresh = useCallback(() => { void plan.reload(); void sheets.reload(); }, [plan, sheets]);
 
+  // the day opens on the site the system hands out; the others are one press away
+  const ours = refs.shared, site = atSite ?? (ours.length === 1 && refs.sites.length > 1 && plan.rows.some((r) => r.site_id === ours[0].id) ? ours[0].id : "");
   const here = plan.rows.filter((r) => alive(r) && (!site || r.site_id === site)), arr = here.filter((r) => r.direction === "in").length, dep = here.length - arr;
   const dir: Dir = picked ?? (arr || !dep ? "in" : "out");                 // a day may hold only the morning departures of the sheet before it
   const inSite = useMemo(() => plan.rows.filter((r) => !site || r.site_id === site), [plan.rows, site]);
@@ -63,8 +65,10 @@ export function SheetPlan() {
   }, [found, dir, refs]);
   const few = hours.reduce((n, x) => n + x.rs.length, 0) <= 40;            // a short list, or a search, needs no opening
   const isOpen = (h: number) => shut[`${dir}${h}`] ?? few;
-  const on = inSite.filter(alive), given = on.filter((r) => r.driver_id).length, hidden = q ? found.filter((r) => r.direction !== dir).length : 0;
-  const asks = (sheets.data?.sheets ?? []).filter((s) => s.open?.length && (!site || s.site_id === site));
+  // who has a driver is said of the sites the system hands out, unless the person is looking at another one
+  const part = !site && ours.length < refs.sites.length, on = inSite.filter(alive), mine = part ? on.filter((r) => !r.site_id || ours.some((s) => s.id === r.site_id)) : on;
+  const given = mine.filter((r) => r.driver_id).length, bare = mine.filter((r) => !r.driver_id && !r.outside).length, hidden = q ? found.filter((r) => r.direction !== dir).length : 0;
+  const asks = (sheets.data?.sheets ?? []).filter((s) => s.open?.length && (!atSite || s.site_id === atSite));
   const askN = asks.reduce((n, s) => n + s.counts.ask_rows, 0);
   const lineRows = plan.rows.filter((r) => r.run_id);
 
@@ -97,7 +101,7 @@ export function SheetPlan() {
     </span>
   );
   const props = (shared.data?.plans ?? []).filter((p) => p.kind === "day" && p.plan_date === day && p.status !== "cancelled"), last = props[0], used = props.some((p) => p.applied_at && !p.undone_at);
-  const toShare = edit && on.length > 0 && plan.rows.some((r) => alive(r) && !r.driver_id && r.site_id) && !!shared.data;
+  const toShare = edit && on.length > 0 && plan.rows.some((r) => alive(r) && !r.driver_id && ours.some((s) => s.id === r.site_id)) && !!shared.data;
   const share = toShare && <Link className={cx("btn", used && last?.status === "done" ? "btn-line" : "btn-primary")} href={`/transport/plan/drivers?day=${day}`}>{last && (last.status === "queued" || last.status === "running") ? tx("Drivers are being shared out", "التوزيع قيد التجهيز") : last?.status === "done" && !last.applied_at ? tx("Review the proposed drivers", "راجع التوزيع المقترح") : used ? tx("The applied proposal", "التوزيع المطبّق") : tx("Share out the drivers", "وزّع على السائقين")}</Link>;
   const upload = me.can_edit && <button className={cx("btn", toShare ? "btn-line" : "btn-primary")} onClick={() => setOpen("upload")}><Ic n="upload" size={16} />{tx("Upload the sheet", "ارفع الشيت")}</button>;
   const add = edit && <button className="btn btn-line" onClick={() => setOpen("add")}>{tx("Add a trip", "إضافة رحلة")}</button>;
@@ -120,8 +124,9 @@ export function SheetPlan() {
       {plan.loading ? <div className="space-y-5 pt-1"><Sk w={320} h={22} />{[1, 2, 3, 4, 5, 6].map((i) => <Sk key={i} w={`${92 - i * 5}%`} h={16} />)}</div>
         : none ? <Empty className="tr-none" title={past ? tx("There was no plan on this day", "لم تكن هناك خطة في هذا اليوم") : tx("No sheet for this day yet", "لم يُرفع شيت لهذا اليوم بعد")} action={<>{upload}{add}</>}>{past ? null : tx("Upload the Excel sheet you get from the site. Its people become the day's trips.", "ارفع شيت Excel الذي يصلك من الموقع، فيتحول الموظفون إلى رحلات اليوم.")}</Empty> : <>
         <div className="mb-6">
+          {refs.sites.length > 1 && <h2 className="t-sec mb-1.5">{refs.site.get(site)?.name ?? tx("All sites", "كل المواقع")}</h2>}
           <p className="t-lead">{tripsN(on.length, lang)}<span className="text-muted">{lang === "ar" ? "، " : ", "}{!arr ? tx("all departures", "كلها انصراف") : !dep ? tx("all arrivals", "كلها حضور") : tx(`${num(arr, "en")} arrivals and ${num(dep, "en")} departures`, `${num(arr, lang)} حضور و${num(dep, lang)} انصراف`)}</span></p>
-          <p className="mt-1 text-[13.5px] text-muted">{!given ? tx("Not given to drivers yet.", "لم تُوزّع على السائقين بعد.") : given === on.length ? tx("Every trip has a driver.", "لكل رحلة سائق.") : tx(`${num(given, "en")} have a driver, ${num(on.length - given, "en")} do not.`, `${num(given, lang)} لها سائق، و${num(on.length - given, lang)} بلا سائق.`)}</p>
+          <p className="mt-1 text-[13.5px] text-muted">{part && mine.length > 0 && tx(`${ours.map((s) => s.name).join(" and ")}: `, `${ours.map((s) => s.name).join(" و")}: `)}{!given ? tx("Not given to drivers yet.", "لم تُوزّع على السائقين بعد.") : !bare ? tx("Every trip has a driver.", "لكل رحلة سائق.") : tx(`${num(given, "en")} have a driver, ${num(bare, "en")} do not.`, `${num(given, lang)} لها سائق، و${num(bare, lang)} بلا سائق.`)}</p>
         </div>
 
         <Tabs className="mb-4" value={dir} onChange={setDir} tabs={(["in", "out"] as Dir[]).map((d) => ({ value: d, label: d === "in" ? tx("Arrivals", "الحضور") : tx("Departures", "الانصراف"), n: d === "in" ? arr : dep }))} />

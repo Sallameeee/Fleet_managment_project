@@ -74,11 +74,12 @@ class Board:
         lock = {k.trip: k for k in day.locks}
         self.reserved = [t.id for t in day.trips if any(zone[z].reserved for z in t.zones)]
         gone = set(self.reserved)
-        self.outside = [t.id for t in day.trips if t.id not in gone and t.id in lock and lock[t.id].driver is None]
+        self.outside = [t.id for t in day.trips if t.id not in gone and t.id in lock and lock[t.id].driver is None and not lock[t.id].open]
         gone |= set(self.outside)
         self.trips = [t for t in day.trips if t.id not in gone]
         self.at = {t.id: i for i, t in enumerate(self.trips)}
-        self.lock = {self.at[k]: v for k, v in lock.items() if k in self.at}
+        self.lock = {self.at[k]: v for k, v in lock.items() if k in self.at and not v.open}
+        self.waiting = {self.at[k] for k, v in lock.items() if k in self.at and v.open}      # a person left them without a driver
         n = self.n = len(self.trips)
 
         self.places, self.dur, self.e, self.l = [], [], [], []
@@ -187,17 +188,21 @@ class Board:
         self.why_not: list = [[self._refuse(s, i) for i in range(self.n)] for s in self.slots]
         for i, k in self.lock.items():
             mine = self.slots_of.get(k.driver, [])
-            if mine:                                 # a person decided: his hours do not stand in the way
+            if mine:                                 # a person decided: his hours and his seats do not stand in the way, and the check says so
                 sh = self.trips[i].shift_min
                 best = min(mine, key=lambda s: (self.why_not[s.i][i] is not None,
                                                 max(s.window.from_shift[0] - sh, sh - s.window.to_shift[1], 0), s.i))
                 for s in self.slots:
                     self.why_not[s.i][i] = None if s is best else "locked"
-                if self._refuse(best, i) in ("needs_bus", "seats", "bus_out", "away"):
-                    self.why_not[best.i][i] = self._refuse(best, i)
+                shut = self._shut(best, i)
+                if shut:
+                    self.why_not[best.i][i] = shut
             else:
                 for s in self.slots:
                     self.why_not[s.i][i] = "locked"
+        for i in self.waiting:
+            for s in self.slots:
+                self.why_not[s.i][i] = "locked"
         self.may = [[w is None for w in row] for row in self.why_not]
         self.sk, self.ek, self.sd = [], [], []       # start km, end km, first possible start
         for s in self.slots:
@@ -222,8 +227,13 @@ class Board:
             if self.may[s.i][i] and self.e[i] + self.busy[i] > a and self.l[i] < z:
                 self.may[s.i][i], self.why_not[s.i][i] = False, why
 
+    def _shut(self, s: Slot, i: int) -> Optional[str]:
+        return next((why for a, z, why in s.shut if self.e[i] + self.busy[i] > a and self.l[i] < z), None)
+
     def _refuse(self, s: Slot, i: int) -> Optional[str]:
         t, st, w = self.trips[i], self.st, s.window
+        if s.driver.only_given:
+            return "only_given"
         if s.driver.car_only and not self.small[i]:
             return "needs_bus"
         bus = self.bus.get(s.bus) if s.bus else None
@@ -233,10 +243,7 @@ class Board:
             return "before_hours"
         if t.shift_min > self.last_shift(w, t.direction, wide=True):
             return "after_hours"
-        for a, z, why in s.shut:
-            if self.e[i] + self.busy[i] > a and self.l[i] < z:
-                return why
-        return None
+        return self._shut(s, i)
 
     def last_shift(self, w: Window, direction: str, wide: bool) -> float:
         end = w.to_shift[1] if wide else w.to_shift[0]

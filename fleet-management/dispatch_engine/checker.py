@@ -36,6 +36,7 @@ TEXT = {
     "start_window": ("موعد التحرك خارج الموعد المسموح للرحلة", "the start is outside the time allowed for the trip"),
     "before_hours": ("الرحلة قبل ساعات السائق", "the trip is before the driver's hours"),
     "after_hours": ("الرحلة بعد ساعات السائق", "the trip is after the driver's hours"),
+    "only_given": ("ساعات السائق غير مكتوبة، ولم يختره أحد لهذه الرحلة", "the driver has no hours written and nobody chose him for this trip"),
     "wrong_window": ("الرحلة في فترة عمل غير موجودة", "the trip is in a working period that does not exist"),
     "two_places": ("السائق في مكانين في وقت واحد", "the driver is in two places at once"),
     "cannot_reach": ("السائق لا يلحق بداية الرحلة", "the driver cannot reach the start in time"),
@@ -136,7 +137,9 @@ def check(day: dict, plan: dict) -> dict:
     zones = {z["id"]: z for z in day.get("zones", [])}
     locks = {k["trip"]: k for k in day.get("locks") or []}
     held = {t for t, k in locks.items() if k.get("driver")}
-    outside = {t for t, k in locks.items() if not k.get("driver")}
+    waits = {t for t, k in locks.items() if k.get("open")}
+    outside = {t for t, k in locks.items() if not k.get("driver")} - waits
+    other = {i for i, t in trips.items() if t.get("other")}       # not this plan's trips: they only keep their driver busy
     reserved = {i for i, t in trips.items() if any(zones[z].get("reserved") for z in t["zones"])}
     problems: list = []
     notes: list = []
@@ -175,6 +178,8 @@ def check(day: dict, plan: dict) -> dict:
 
             if d.get("absent") or any((b is None or start < b) and (a is None or start + f[tid]["length"] > a) for a, b in d.get("away") or []):
                 say("driver_absent", driver=did, ids=[tid])
+            if d.get("only_given") and tid not in held:
+                say("only_given", driver=did, ids=[tid])
             bus = buses.get(d.get("bus"))
             if bus is None and not d.get("car_only"):
                 say("no_vehicle", driver=did, ids=[tid])
@@ -204,13 +209,13 @@ def check(day: dict, plan: dict) -> dict:
     if "uncovered" in plan:
         listed = [u["trip"] for u in plan["uncovered"]] + list(plan.get("reserved", [])) + list(plan.get("outside", []))
         for tid in trips:
-            if tid not in seen and tid not in listed:
+            if tid not in seen and tid not in listed and tid not in other:
                 say("trip_lost", ids=[tid])
         for tid in listed:
             if tid in seen:
                 say("trip_twice", driver=seen[tid], ids=[tid], other="listed as not covered")
         n = plan.get("summary") or {}
-        real = {"trips": len(set(trips) - reserved - outside), "covered": len(seen), "uncovered": len(plan["uncovered"]), "reserved": len(reserved)}
+        real = {"trips": len(set(trips) - reserved - outside - other), "covered": len(set(seen) - other), "uncovered": len(plan["uncovered"]), "reserved": len(reserved)}
         for k, v in real.items():
             if k in n and n[k] != v:
                 say("wrong_count", what=k, written=n[k], real=v)

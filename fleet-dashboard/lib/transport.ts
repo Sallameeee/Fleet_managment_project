@@ -23,7 +23,8 @@ export type Bus = { id: string; no: string; plate: string | null; seats: number 
 export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; reason: string | null; note: string | null };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
-export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number } };
+export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; sites?: string[] };
+export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: DispatchRules };
 export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 
 export type Issue = { code: string; sev: "stop" | "empty" | "warn"; ok?: boolean; other?: string; gap?: number; need?: number; known?: boolean; usual?: string | null; why?: string; until?: string | null; reason?: string | null; note?: string | null; seats?: number; want?: number; expected?: number | null; type?: string; on?: string; hours?: number; side?: string };
@@ -31,7 +32,7 @@ export type Cover = { kind: "driver" | "swap" | "merged" | "helper"; from_driver
 export type Problem = { kind: string; note?: string | null; at: string; driver_id: string; resolved_at?: string | null };
 export type Row = {
   id: string; line_id: string | null; run_id: string | null; client_id: string | null; direction: Dir; route_id: string | null; name: string | null; depart_min: number; duration_min: number; expected: number | null; min_seats: number | null;
-  driver_id: string | null; vehicle_id: string | null; status: "planned" | "cancelled" | "merged"; cancel_reason?: string | null; source: string; locked: boolean; note: string | null; base: Partial<Row> | null; pub: Partial<Row> | null;
+  driver_id: string | null; vehicle_id: string | null; status: "planned" | "cancelled" | "merged"; cancel_reason?: string | null; source: string; locked: boolean; outside?: boolean; note: string | null; base: Partial<Row> | null; pub: Partial<Row> | null;
   published_at: string | null; sent_at: string | null; seen_at: string | null; confirmed_at: string | null; problem: Problem | null; cover: Cover | null; merge_id: string | null; outcome: "done" | "late" | "missed" | null; started_at: string | null; ended_at: string | null;
   trip_id: string | null; rev: number; ack: string[] | null; keep: Partial<Row> | null; sim?: boolean; facts?: Record<string, unknown> | null;
   site_id?: string | null; zone_ids?: string[] | null; import_id?: string | null; shift_min?: number | null; vehicle_kind?: "car" | "bus" | null; points?: { name: string; n: number }[] | null; duration_est?: boolean; sheet?: { date: string } | null;
@@ -145,6 +146,8 @@ export class Refs {
   get drivers() { return this.raw.drivers.filter((d) => d.status !== "removed"); }
   get buses() { return this.raw.vehicles.filter((b) => b.status !== "removed"); }
   get sites() { return (this.raw.sites ?? []).filter((s) => !s.archived_at); }
+  /** The work sites whose trips the system hands out to the drivers: the company's choice, or all of them. */
+  get shared(): Site[] { const want = this.raw.settings.dispatch?.sites ?? [], got = this.sites.filter((s) => want.includes(s.id)); return got.length ? got : this.sites; }
   zonesOf(site: string) { return (this.raw.zones ?? []).filter((z) => z.site_id === site && !z.archived_at); }
   /** What to call a trip on every screen: its own name, its line's, its zones', its site's. */
   nameOf(r: Named): string {
