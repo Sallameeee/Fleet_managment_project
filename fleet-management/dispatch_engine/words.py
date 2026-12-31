@@ -12,7 +12,7 @@ def ar_num(x) -> str:
 def clock(m: float) -> tuple:
     h, mi = divmod(int(round(m)) % 1440, 60)
     t = f"{h % 12 or 12}:{mi:02d}"
-    return ar_num(t) + (" ص" if h < 12 else " م"), t + (" AM" if h < 12 else " PM")
+    return ar_num(t) + (" ص" if h < 12 else " م"), t + (" am" if h < 12 else " pm")
 
 
 def minutes(n: float) -> tuple:

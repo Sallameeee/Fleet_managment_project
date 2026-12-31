@@ -87,7 +87,7 @@ export default function DispatchPage() {
 
   const date = dayName(day, lang), short = dayName(day, lang, { weekday: "long" });
   const title = tx("Proposed drivers", "التوزيع المقترح");
-  const meta = <>{date}{p && x && <span>{lang === "ar" ? "، " : ", "}{on(x) ? tx(`applied by ${x.applied_by_name ?? ""}, ${fmtDateTime(x.applied_at, "en")}`, `طبّقه ${x.applied_by_name ?? ""}، ${fmtDateTime(x.applied_at, lang)}`) : x.undone_at ? tx(`taken back, ${fmtDateTime(x.undone_at, "en")}`, `تم التراجع عنه، ${fmtDateTime(x.undone_at, lang)}`) : tx(`asked for by ${x.created_by_name ?? ""}, ${fmtDateTime(x.created_at, "en")}`, `طلبه ${x.created_by_name ?? ""}، ${fmtDateTime(x.created_at, lang)}`)}</span>}</>;
+  const meta = <>{date}{p && x && <span>{lang === "ar" ? "، " : ", "}{on(x) ? tx(`applied by \u2068${x.applied_by_name ?? ""}\u2069, ${fmtDateTime(x.applied_at, "en")}`, `طبّقه ${x.applied_by_name ?? ""}، ${fmtDateTime(x.applied_at, lang)}`) : x.undone_at ? tx(`taken back, ${fmtDateTime(x.undone_at, "en")}`, `تم التراجع عنه، ${fmtDateTime(x.undone_at, lang)}`) : tx(`asked for by ${x.created_by_name ?? ""}, ${fmtDateTime(x.created_at, "en")}`, `طلبه ${x.created_by_name ?? ""}، ${fmtDateTime(x.created_at, lang)}`)}</span>}</>;
 
   const fits = x?.usable?.ok !== false;
   const filled = !p || !x || !me.can_edit ? null
