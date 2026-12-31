@@ -255,6 +255,9 @@ app.include_router(_transport_day.router)
 from routers import transport_dispatch as _transport_dispatch  # noqa: E402
 
 app.include_router(_transport_dispatch.router)
+from routers import transport_learn as _transport_learn  # noqa: E402
+
+app.include_router(_transport_learn.router)
 from routers import transport_itrack as _transport_itrack  # noqa: E402
 
 app.include_router(_transport_itrack.router)

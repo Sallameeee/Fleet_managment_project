@@ -14,6 +14,7 @@ import { fmtDateTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
 import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, toInput, workday, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import type { Head } from "./dispatch";
+import { LearnDialog } from "./learn";
 import { Messages, type Texts } from "./messages";
 import { PersonDrawer } from "./person";
 import { giveBus, giveDriver, useWithBus } from "./picker";
@@ -29,7 +30,7 @@ const sep = (l: string) => (l === "ar" ? "، " : ", ");
 const hourOf = (r: Row) => r.shift_min ?? Math.floor(r.depart_min / 60) * 60;
 const kindOf = (r: Row, few: number) => r.vehicle_kind ?? (r.expected != null && r.expected < few ? "car" : "bus");
 
-type Open = null | "upload" | "add" | "copy" | "history" | "publish" | "line" | "answer" | { trip: string } | { undo: Import } | { person: ["driver" | "vehicle", string] } | { message: string };
+type Open = null | "upload" | "add" | "copy" | "learn" | "history" | "publish" | "line" | "answer" | { trip: string } | { undo: Import } | { person: ["driver" | "vehicle", string] } | { message: string };
 
 export function SheetPlan() {
   const { tx, lang } = useT();
@@ -155,6 +156,7 @@ export function SheetPlan() {
             edit && refs.lines.length > 0 && { label: tx("Extra trip on a line", "رحلة إضافية على خط"), icon: "route", onClick: () => setOpen("line") },
             edit && lineRows.length > 0 && { label: tx("Publish the lines", "نشر رحلات الخطوط"), icon: "mail", onClick: () => setOpen("publish") },
             !toShare && props.length > 0 && { label: tx("Proposed drivers", "التوزيع المقترح"), icon: "people", onClick: () => router.push(`/transport/plan/drivers?day=${day}`) },
+            edit && { label: tx("Learn from an old list", "تعلّم من قائمة قديمة"), icon: "inbox", onClick: () => setOpen("learn") },
             { label: tx("What was changed, and by whom", "ما تغيّر، ومن غيّره"), icon: "clock", onClick: () => setOpen("history") },
           ]} />
         </div>
@@ -174,6 +176,7 @@ export function SheetPlan() {
       {open === "add" && <AddDialog plan={plan} start={{ site, dir }} onClose={() => setOpen(null)} />}
       {open === "line" && <ExtraDialog plan={plan} onClose={() => setOpen(null)} />}
       {open === "copy" && <Messages day={day} held={texts} onClose={() => setOpen(null)} />}
+      {open === "learn" && <LearnDialog onClose={() => setOpen(null)} />}
       {open === "history" && <HistoryDrawer day={day} plan={plan} onClose={() => setOpen(null)} />}
       {open === "publish" && <PublishDialog plan={plan} groups={groupsOf(lineRows, refs, plan.issues, fold)} open only={lineRows.filter(unsentRow).map((r) => r.id)} onClose={() => setOpen(null)} onDone={() => toast.success(tx("Published", "تم النشر"))} />}
       {trip && <TripDrawer key={trip.id} r={trip} {...{ plan, slot, edit }} onClose={() => setOpen(null)} />}
