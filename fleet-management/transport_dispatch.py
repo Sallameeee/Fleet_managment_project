@@ -45,6 +45,7 @@ log = logging.getLogger("transport_dispatch")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIELDS = ("driver_id", "vehicle_id", "depart_min", "duration_min", "locked", "outside")
+EARLY = 20                   # how much before its hour an arrival may reach the site
 NOTICE_MIN = 30              # a plan made while the day is running gives nobody a new trip sooner than this
 LATELY = 14                  # days looked back at: who usually does a trip, and who worked how much
 BEAT_S, DEAD_S = 10, 120     # a job says it is alive this often; silent for this long, its server is gone
@@ -284,7 +285,7 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
             told = typed = True
             t["duration_min"] = dur
             s = cfg["sheet"]
-            lo, hi = (r["shift_min"] - s["before_min"] - dur - 20, r["shift_min"] - s["before_min"] - dur) if r["direction"] == "in" else (r["shift_min"], r["shift_min"] + s["leave_within_min"])
+            lo, hi = (r["shift_min"] - s["before_min"] - dur - EARLY, r["shift_min"] - s["before_min"] - dur) if r["direction"] == "in" else (r["shift_min"], r["shift_min"] + s["leave_within_min"])
             odd = bool(did) and not lo <= start <= hi
         if mine and not can(did):                            # he has no bus here: his trips stay his, and the engine cannot see how
             del was[rid]
@@ -530,7 +531,7 @@ def _carry(inp: dict, was: dict, kept: Optional[dict]) -> dict:
     """The input with those decisions in it. One that no longer has its trip or its driver is dropped."""
     if not kept or not (kept["locks"] or kept["asks"]):
         return inp
-    drivers, buses, open_ = {d["id"]: d for d in inp["drivers"]}, {b["id"]: b for b in inp["buses"]}, {t["id"] for t in inp["trips"]}
+    drivers, buses, open_ = {d["id"]: d for d in inp["drivers"]}, {b["id"]: b for b in inp["buses"]}, {t["id"]: t for t in inp["trips"]}
     for a in kept["asks"]:
         if a["kind"] == "driver_absent" and a["driver"] in drivers:
             d = drivers[a["driver"]]
@@ -547,7 +548,9 @@ def _carry(inp: dict, was: dict, kept: Optional[dict]) -> dict:
         if i not in open_ or i not in was or (locks.get(i) or {}).get("hand") or did and not (d and d["windows"] and not d["absent"]):
             continue
         if did not in gone or was[i][2] + was[i][3] <= gone[did]:
-            locks[i] = k
+            t, s = open_[i], inp["settings"]                 # he chose the driver; the time was ours, and a new sheet may have made the trip shorter
+            early = did and k.get("start_min") is not None and t["direction"] == "in" and k["start_min"] < t["shift_min"] - s["arrive_before_min"] - EARLY - was[i][3]
+            locks[i] = {**k, "start_min": None} if early else k
     return {**inp, "locks": list(locks.values())}
 
 
@@ -930,7 +933,7 @@ def live(org_id: str, day: date) -> dict:
             _live.clear()
         hit = _live[(org_id, day)] = (key, {"id": None, "plan_date": day.isoformat(), "kind": "live", "status": "done", "sites": b["sites"], "plan": plan, "left_out": b["left_out"], "changes": [],
                                             "outside": _outside(b["input"]), "summary": _summary(plan, [], b["left_out"], b["seen"]), "revision": d.revision})
-    return {**hit[1], "applied": got and {k: got[k] for k in ("id", "applied_at", "applied_by_name")}, "over": over}
+    return {**hit[1], "applied": got and {k: got[k] for k in ("id", "applied_at", "applied_by_name")}, "over": over, "minute": None if over else now}
 
 
 def _whole(plan: dict, inp: dict) -> dict:

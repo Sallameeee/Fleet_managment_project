@@ -40,7 +40,7 @@ export default function DispatchPage() {
   const now = useGet<Full>(running ? `/dispatch/${day}/live` : null);
   const texts = useGet<Texts>(running ? `/dispatch/${day}/messages` : null), copy = useCopy(day, texts), old = new Set(running ? texts.data?.drivers.filter((d) => d.state === "changed").map((d) => d.driver) : []);
   const stood = running && now.data?.applied?.id === head.id && now.data.plan_date === day ? now.data : null;
-  const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
+  const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out, minute: stood.minute } : running && !now.error && steps.length ? null : kept, p = x?.status === "done" ? x.plan ?? null : null;
   const [tab, setTab] = useState<"days" | "open">("days");
   const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | "texts" | At | { person: string }>(null);
   const [busy, setBusy] = useState(false);

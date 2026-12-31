@@ -30,7 +30,7 @@ export type Head = {
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;
 };
 export type Moved = { id: string; set: Partial<Row>; was: Partial<Row> };
-export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; applied?: { id: string } | null; over?: boolean; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" } & Partial<Said> };
+export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; applied?: { id: string } | null; over?: boolean; minute?: number | null; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" } & Partial<Said> };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** Why a trip could not be part of the proposal at all, as one line for all of its kind. */
@@ -66,7 +66,9 @@ export function brokenOf(p: Proposal, refs: Refs, tx: (e: string, a: string) => 
   const by = new Map<string, string[]>();
   for (const n of [...p.check.problems, ...p.check.notes.filter((n) => n.locked && n.code !== "long_day")]) {
     if (!n.driver) continue;
-    const f = n.facts, late = n.code === "start_window" && (f?.minutes ?? 0) > 0 ? tx(`leaves ${minutes(f!.minutes, "en")} late`, `يتأخر ${minutes(f!.minutes, lang)}`) : said(n, lang);
+    const by_ = n.code === "start_window" ? n.facts?.minutes ?? 0 : 0;
+    if (by_ < 0 && by_ > -15) continue;                       // a few minutes early hurts nobody
+    const late = by_ > 0 ? tx(`leaves ${minutes(by_, "en")} late`, `يتأخر ${minutes(by_, lang)}`) : by_ < 0 ? tx(`leaves ${minutes(-by_, "en")} early`, `يتحرك مبكرًا ${minutes(-by_, lang)}`) : said(n, lang);
     if (!by.get(n.driver)?.includes(late)) by.set(n.driver, [...(by.get(n.driver) ?? []), late]);
   }
   return [...by].map(([driver, t]) => ({ driver, text: `${refs.driver.get(driver)?.name ?? "–"}: ${t.slice(0, 2).join(sep(lang))}` }));

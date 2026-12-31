@@ -99,10 +99,13 @@ export function whoHas(x: Full, trip: string): { d: Duty; t: Leg } | null {
   return null;
 }
 
+/** Its time to leave has come: the engine keeps it with its driver, so nothing here may offer to change it. */
+const begun = (x: Full, trip: string) => { const h = whoHas(x, trip); return !!h && x.minute != null && h.t.start_min <= x.minute; };
+
 function TripBody({ id, x, refs, rowOf, fix, back, onForce }: { id: string; x: Full; refs: Refs; rowOf: Rows; fix: Fix; back: () => void; onForce: (c: Cannot) => void }) {
   const { tx, lang } = useT();
-  const r = rowOf(id), has = whoHas(x, id), u = x.plan?.uncovered.find((y) => y.trip === id), out = x.outside?.includes(id), left = x.left_out?.find((y) => y.trip === id);
-  const who = useGet<Who>(fix.can && !left ? `${fix.path}/candidates/${id}` : null);
+  const r = rowOf(id), has = whoHas(x, id), u = x.plan?.uncovered.find((y) => y.trip === id), out = x.outside?.includes(id), left = x.left_out?.find((y) => y.trip === id), gone = begun(x, id);
+  const who = useGet<Who>(fix.can && !left && !gone ? `${fix.path}/candidates/${id}` : null);
   const hand = out || has?.t.hand || u?.hand, name = refs.nameOf(r), him = refs.driver.get(has?.d.driver ?? "")?.name;
   const say = async (a: Ask, ok: string) => { if (await fix.say([a], ok)) back(); };
   const best = who.data?.best.filter((b) => !b.now) ?? [];
@@ -110,9 +113,9 @@ function TripBody({ id, x, refs, rowOf, fix, back, onForce }: { id: string; x: F
     <>
       <div className="mb-6 text-[14px]">
         {has ? <p className="text-fg"><bdi className="font-medium">{him}</bdi>{tx(`, leaves at ${clock(has.t.start_min, "en")}`, `، يتحرك ${clock(has.t.start_min, lang)}`)}</p> : <p className="font-medium text-fg">{out ? tx("Covered from outside", "تغطيها سيارة من الخارج") : tx("No driver", "بلا سائق")}</p>}
-        <p className="mt-0.5 text-[13.5px] text-muted">{hand ? <><Ic n="lock" size={13} className="me-1 inline-block align-[-2px]" />{tx("Fixed by hand. A new proposal keeps it.", "مثبتة يدويًا، ولا يغيّرها توزيع جديد.")}</> : left ? said(left, lang) : has ? said(has.t.why, lang) : u ? said(u.why, lang) : null}</p>
+        <p className="mt-0.5 text-[13.5px] text-muted">{gone ? tx("It is already on the road, so its driver stays.", "بدأ موعدها، فلا يتغير سائقها من هنا.") : hand ? <><Ic n="lock" size={13} className="me-1 inline-block align-[-2px]" />{tx("Fixed by hand. A new proposal keeps it.", "مثبتة يدويًا، ولا يغيّرها توزيع جديد.")}</> : left ? said(left, lang) : has ? said(has.t.why, lang) : u ? said(u.why, lang) : null}</p>
       </div>
-      {fix.can && !left && <>
+      {fix.can && !left && !gone && <>
         <h3 className="t-sec mb-1">{has ? tx("Give it to another driver", "أعطها لسائق آخر") : tx("Who can take it", "من يستطيع أخذها")}</h3>
         {who.error ? <p className="py-3 text-[14px] text-bad">{who.error}</p> : !who.data ? <div className="space-y-4 py-3">{[1, 2, 3].map((i) => <Sk key={i} w={`${92 - i * 8}%`} h={30} />)}</div> : <>
           {best.length === 0 && <p className="py-3 text-[14px] text-muted">{has ? tx("No other driver is free for it.", "لا يوجد سائق آخر متاح لها.") : tx("No driver is free for it.", "لا يوجد سائق متاح لها.")}</p>}
@@ -192,7 +195,7 @@ export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot }: { at: 
     title = <>{did && <Back to={() => go({ driver: did })} label={tx("Back to the driver's day", "رجوع إلى يوم السائق")} />}{refs.nameOf(r) || tx("Trip", "رحلة")}
       {r && sub(<>{r.direction === "in" ? tx("Arrival", "حضور") : tx("Departure", "انصراف")} {clock(r.shift_min ?? r.depart_min, lang)}{r.expected != null ? `${sep(lang)}${peopleN(r.expected, lang)}` : ""}{refs.sites.length > 1 && r.site_id ? `${sep(lang)}${refs.site.get(r.site_id)?.name ?? ""}` : ""}</>)}</>;
     body = <TripBody id={trip} x={x} refs={refs} rowOf={rowOf} fix={fix} back={() => go(did ? { driver: did } : null)} onForce={setForce} />;
-    footer = fix.can && !x.left_out?.some((y) => y.trip === trip) && <TripFoot id={trip} x={x} refs={refs} rowOf={rowOf} fix={fix} back={() => go(did ? { driver: did } : null)} />;
+    footer = fix.can && !begun(x, trip) && !x.left_out?.some((y) => y.trip === trip) && <TripFoot id={trip} x={x} refs={refs} rowOf={rowOf} fix={fix} back={() => go(did ? { driver: did } : null)} />;
   } else if (off) {
     title = <><Back to={() => go({ driver: did! })} label={tx("Back to the driver's day", "رجوع إلى يوم السائق")} />{off === "driver_absent" ? tx(`${person?.name} is excused`, `اعتذار ${person?.name}`) : off === "driver_late" ? tx(`${person?.name} is late`, `تأخر ${person?.name}`) : tx(`Bus ${bus?.no ?? ""} is broken`, `عطل ${fleet(refs).bus} ${bus?.no ?? ""}`)}
       {d && sub(<>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>)}</>;
