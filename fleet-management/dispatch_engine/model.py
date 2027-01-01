@@ -222,7 +222,7 @@ class Settings:
     long_stretch_min: float = 360.0   # without a break: pointed out from here
     drive_factor: float = 1.0         # multiplies every drive time
     time_limit_s: float = 600.0       # a safety net for a very slow computer: the search ends by its work, in two or three minutes
-    effort: float = 3.0               # how much searching; the same effort gives the same plan
+    effort: float = 2.0               # how much searching; the same effort gives the same plan
     weights: Weights = field(default_factory=Weights)
 
 
