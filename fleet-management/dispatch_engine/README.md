@@ -52,7 +52,8 @@ next day's input.
 | `locks` | trip, driver (null = given to someone outside), start_min, `open` (nobody gets it, it waits), `hand` (a person decided it: a rule it breaks is named, not hidden) |
 | `yesterday` | site, direction, zones, shift_min, driver |
 | `areas` | driver, zone, `trips` (how often he was there), `share` (this part of all his trips, newer days counting a little more), `set` = `own` (a person says it is his) or `never` (he gets no trip there) |
-| `history` | driver, points, days |
+| `history` | driver, points, days (used for a fair share when `usual` is not given) |
+| `usual` | driver, first_min, last_min, points (his normal day), `sure_first`, `sure_last`, `sure_points` (0 to 1: how well the days known agree), `morning` = [[shift hour, share of his days], …], days |
 | `travel` | from, to, minutes, km, by_time = [[from, to, minutes], …]; places are site ids, zone ids and `home:<driver id>` |
 | `settings` | see `Settings` and `Weights` in `model.py` |
 
@@ -83,9 +84,19 @@ A driver with `car_only` takes up to `Settings.car_driver_max_riders` people; a 
 gets small ones first.
 
 The number of outside vehicles is decided by the hour with the most open trips. So a trip at an hour with many more trips than drivers on
-duty is worth up to `Weights.busiest_hour` more than one in a quiet hour.
+duty is worth up to `Weights.busiest_hour` more than one in a quiet hour. Busy means busy beside the four hours around it, so a full
+morning counts whatever the evening is like.
 
-A trip to a `far` zone counts as two when work is shared out, and leaving it open costs `Weights.far_trip` = 2 ordinary trips, because it
+A driver's day should look like the day he usually has. `usual` in the input says what that is, from the days that are known: the hour he
+starts and ends at, how many trips he has, and which arrivals he brings in the morning, each with how sure it is (one day known counts a
+little, days that agree count more). It is always a preference: his written hours are the only limit. Five weights use it:
+`unusual_hour` (work before or after his usual day), `late_start` (a day that begins later than his usual one), `morning_hour` (his own
+morning hours), `unusual_trip` (each trip above his usual number, the next one dearer) and `hour_apart` (two trips one hour apart; less
+when the second starts near the end of the first). Without `usual` only the last one does anything.
+
+A trip with `worth` below 1 (last night's late departures) counts as that much of a trip in a driver's day too.
+
+A trip to a `far` zone counts as two when work is shared out, and leaving it open costs `Weights.far_trip` = 2.3 ordinary trips, because it
 is twice the work. With the same cost as a near one, all of them stayed open.
 
 An outside vehicle is one person's day: the checker works its chain out like a driver's (reach, start times, longest day, riders). When the day
@@ -100,8 +111,11 @@ up to `slack_min` later. The engine never applies one by itself. A suggestion co
 `fit.py` and `words.py` explain, `external.py` counts outside vehicles (OR-Tools is used only there), `changes.py` mends a plan during the
 day. `checker.py` imports none of them and works every rule out again from the raw input.
 
-The solver does a fixed amount of work (`effort`), so the same input gives the same plan. Only when `time_limit_s` ends the search
-first does that no longer hold, and then `plan.solver["reproducible"]` is false.
+The solver does a fixed amount of work (`effort`, two to three minutes on an ordinary computer), so the same input gives the same plan. The
+outside vehicles are counted with a fixed number of steps for the same reason. Trips are told apart by their place in the input and never by
+their id: a sheet that is uploaded again gives new ids and still the same plan, as long as the trips come in the same order. Only when a
+time limit ends the search first (`time_limit_s`, far more than it needs) does that no longer hold, and then `plan.solver["reproducible"]`
+is false and the page says so.
 
 ## While it works
 

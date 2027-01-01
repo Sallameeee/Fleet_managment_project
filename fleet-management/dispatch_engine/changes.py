@@ -311,7 +311,7 @@ def _keep_all(raw: dict, tr: Travel, was: dict, gone: set, trip: str, driver: st
 
 def _keep(b: Board, was: dict, gone: set, removed: list) -> tuple:
     """Everyone keeps what he had, except what he can no longer do. (plan, freed trips)."""
-    p, freed = Plan(b, share=fair_share(b, sum(b.points[b.at[t]] for t in was if t in b.at))), []
+    p, freed = Plan(b, share=fair_share(b, sum(b.load[b.at[t]] for t in was if t in b.at))), []
     mine: dict = {}
     for t, (d, w, _s) in was.items():
         if t in b.at and t not in removed:
@@ -383,7 +383,7 @@ def _gaps(b: Board, p: Plan, todo: list, now: Optional[float]) -> None:
                     if got and not _soon(b, s.i, chain, got[1], {*key, i}, now):
                         found[(*key, i)] = (got[0], chain)
                         break
-        extra = lambda key: p.unfair(s.driver.id, sum(b.points[i] for i in key)) - p.unfair(s.driver.id)      # noqa: E731, B023
+        extra = lambda key: p.unfair(s.driver.id, sum(b.load[i] for i in key)) - p.unfair(s.driver.id)      # noqa: E731, B023
         sets += [(s, key, c[0] - p.cost[s.i] + extra(key), c[1]) for key, c in found.items() if key]
     if not sets:
         return

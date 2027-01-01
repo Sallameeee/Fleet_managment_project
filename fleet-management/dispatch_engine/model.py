@@ -152,6 +152,20 @@ class Area:
 
 
 @dataclass(frozen=True)
+class Usual:
+    """A driver's normal day, from the days before: a preference, never a rule."""
+    driver: str
+    first_min: float                  # the shift hour of his first trip …
+    last_min: float                   # … and of his last one
+    points: float                     # how many trips he has (a far zone counts as two)
+    sure_first: float = 1.0           # 0 to 1: how well the days known agree about the first one,
+    sure_last: float = 1.0            # the last one
+    sure_points: float = 1.0          # and the number of trips
+    morning: tuple = ()               # ((shift hour, share of his days), …): the arrivals up to noon he usually brings
+    days: int = 1
+
+
+@dataclass(frozen=True)
 class DriveTime:
     """One row of the travel table. Places are site ids, zone ids or "home:<driver id>"."""
     from_: str
@@ -165,7 +179,7 @@ class DriveTime:
 class Weights:
     """What a plan is judged by, in points. Bigger = matters more."""
     uncovered_trip: float = 1000.0
-    far_trip: float = 2.0             # an open trip to a far zone weighs this many times an ordinary one: it is that much more work
+    far_trip: float = 2.3             # an open trip to a far zone weighs this many times an ordinary one: it is that much more work
     busiest_hour: float = 250.0       # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
     empty_km: float = 4.0
     waiting_min: float = 1.0
@@ -176,6 +190,11 @@ class Weights:
     unfair_trip: float = 25.0         # each trip above a driver's fair share
     unfamiliar_area: float = 450.0    # a trip as far as can be from the areas of a driver who always drives in the same one
     car_large_trip: float = 60.0      # a car driver with more riders than car_max_riders
+    unusual_hour: float = 300.0       # a trip one hour before the hour a driver usually starts at, or after the one he usually ends at; twice as far, twice as much
+    late_start: float = 300.0         # a day that begins one hour after the hour he usually starts at; counted up to two hours
+    morning_hour: float = 300.0       # an arrival up to noon: this much better for the driver who has one at that hour every day, this much worse for one who never has
+    unusual_trip: float = 400.0       # the first trip above the number he usually has; the second one twice as much, and so on
+    hour_apart: float = 400.0         # two trips of one driver with one hour between their shifts, far from each other; half of it when they are near, a quarter when it is the same hour
 
 
 @dataclass(frozen=True)
@@ -202,8 +221,8 @@ class Settings:
     notice_min: float = 15.0          # replan: nobody is sent to a new trip that starts sooner than this from now
     long_stretch_min: float = 360.0   # without a break: pointed out from here
     drive_factor: float = 1.0         # multiplies every drive time
-    time_limit_s: float = 240.0
-    effort: float = 1.0               # how much searching; the same effort gives the same plan
+    time_limit_s: float = 600.0       # a safety net for a very slow computer: the search ends by its work, in two or three minutes
+    effort: float = 3.0               # how much searching; the same effort gives the same plan
     weights: Weights = field(default_factory=Weights)
 
 
@@ -218,6 +237,7 @@ class DayInput:
     yesterday: tuple = ()
     history: tuple = ()
     areas: tuple = ()
+    usual: tuple = ()
     travel: tuple = ()
     settings: Settings = field(default_factory=Settings)
     label: str = ""
@@ -486,6 +506,16 @@ def _read_day(obj: Any) -> DayInput:
         if a.set not in ("", "own", "never"):
             r.bad(f"{w}.set", f"must be 'own' or 'never', got '{a.set}'")
         areas.append(a)                                     # a zone or a driver that is not in this day does no harm
+    usual: list = []
+    for i, v in enumerate(r.rows(top.get("usual"), "usual")):
+        w = f"usual[{i}]"
+        d = r.obj(v, w, _names(Usual))
+        one = lambda k: 1.0 if d.get(k) is None else r.num(d, k, w, low=0, high=1) or 0.0                            # noqa: E731, B023
+        u = Usual(r.text(d, "driver", w, True), r.num(d, "first_min", w, need=True) or 0, r.num(d, "last_min", w, need=True) or 0, r.num(d, "points", w, need=True, low=0) or 0,
+                  one("sure_first"), one("sure_last"), one("sure_points"), _hours(r, d.get("morning"), f"{w}.morning"), r.num(d, "days", w, low=1, whole=True) or 1)
+        if any(x.driver == u.driver for x in usual):
+            r.bad(w, f"the usual day of '{u.driver}' is given twice")
+        usual.append(u)
     places = set(site_of) | set(zone_of) | {f"home:{d}" for d in driver_of}
     pairs: set = set()
     for i, v in enumerate(r.rows(top.get("travel"), "travel")):
@@ -512,7 +542,17 @@ def _read_day(obj: Any) -> DayInput:
     if r.errors:
         raise InputError(r.errors)
     return DayInput(tuple(sites), tuple(zones), tuple(drivers), tuple(buses), tuple(trips), tuple(locks), tuple(past), tuple(hist),
-                    tuple(areas), tuple(travel), st, r.text(top, "label", "input"))
+                    tuple(areas), tuple(usual), tuple(travel), st, r.text(top, "label", "input"))
+
+
+def _hours(r: _Reader, v: Any, w: str) -> tuple:
+    out = []
+    for j, x in enumerate(r.rows(v, w)):
+        if not isinstance(x, (list, tuple)) or len(x) != 2:
+            r.bad(f"{w}[{j}]", "must be [shift hour in minutes, share]")
+            continue
+        out.append((r.number(x[0], f"{w}[{j}][0]") or 0, r.number(x[1], f"{w}[{j}][1]", 0, 1) or 0.0))
+    return tuple(out)
 
 
 def _read_driver(r: _Reader, v: Any, w: str) -> Driver:

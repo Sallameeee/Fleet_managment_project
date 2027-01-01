@@ -17,8 +17,9 @@ BUS, CAR = 100000, 70000               # one vehicle less is worth more than any
 ALL_DAY = Window((-10 ** 5, -10 ** 5), (10 ** 5, 10 ** 5), end_exact=True)
 
 
-def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int = 250, known: tuple = ()) -> dict:
-    """known: the vehicles of the plan before a change, as lists of trips. The count goes on from them, so that it is quick
+def external(day: DayInput, travel, ids: list, seconds: float = 200.0, steps: int = 250, known: tuple = ()) -> dict:
+    """steps: how much searching, so that the same trips give the same vehicles. seconds: only a safety net, ten times what it takes.
+    known: the vehicles of the plan before a change, as lists of trips. The count goes on from them, so that it is quick
     and moves only by what the change really costs."""
     b = _board(day, travel, ids)
     if b is None:
@@ -40,7 +41,7 @@ def external(day: DayInput, travel, ids: list, seconds: float = 45.0, steps: int
         if _count(b, better) < _count(b, chains):
             chains = better
     out = []
-    for c in sorted(chains, key=lambda c: (b.e[c[0]], b.trips[c[0]].id)):
+    for c in sorted(chains, key=lambda c: (b.e[c[0]], c[0])):
         r = b.run(slot, c)
         out.append(ExternalVehicle("car" if all(b.small[i] for i in c) else "bus",
                                    [{"trip": b.trips[i].id, "start_min": t, "end_min": t + b.busy[i]} for i, t in zip(c, r.starts)],

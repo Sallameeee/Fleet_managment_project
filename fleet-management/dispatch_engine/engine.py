@@ -130,7 +130,7 @@ def describe(b: Board, p: Plan, stuck: Optional[list] = None, quick: Optional[bo
         uncovered.append(Uncovered(b.trips[i].id, why, reasons, suggest(p, i, taken)))
     if tell:
         tell.stage("outside")
-    ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((10.0, 12 if known else 60) if quick else (45.0, 250)), known)
+    ext = {} if quick is None else external(replace(day, locks=()), b.tr, [*(u.trip for u in uncovered), *b.outside], *((60.0, 12 if known else 60) if quick else (200.0, 250)), known)
     idle = []
     for d in day.drivers:
         if not any(x.driver == d.id for x in duties):

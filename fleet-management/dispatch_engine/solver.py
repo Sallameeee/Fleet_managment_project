@@ -53,9 +53,13 @@ def shares(day, windows: dict, covered: float) -> dict:
             top = min(w.to_shift[1], 1620.0) if w.goes_on else w.to_shift[1]
             h += min(max(60.0, top - w.from_shift[0] + 60.0), day.settings.soft_length_min)
         hours[d] = h
+    usual = {u.driver: u.points for u in day.usual if u.driver in hours and u.points > 0}
+    if usual:                                          # what he usually has says more than his hours; the others are measured by the same rate
+        rate = sum(usual.values()) / (sum(hours[d] for d in usual) or 1.0)
+        hours = {d: usual.get(d, h * rate) for d, h in hours.items()}
     whole = sum(hours.values()) or 1.0
     share = {d: covered * h / whole for d, h in hours.items()}
-    hist = {h.driver: h for h in day.history if h.driver in hours}
+    hist = {h.driver: h for h in day.history if h.driver in hours and not usual}
     if hist:
         rate = {d: h.points / h.days for d, h in hist.items()}
         per_hour = sum(rate.values()) / (sum(hours[d] for d in rate) or 1.0)
@@ -99,7 +103,7 @@ def solve(b: Board, tell: Optional[Progress] = None) -> Solved:
         return Solved(Plan(b), 0.0, True, "nothing to plan", {})
     left = lambda: st.time_limit_s - (time.monotonic() - t0)       # noqa: E731
     p = first_plan(b)
-    pts = sum(b.points[i] for i in range(b.n) if p.where[i] is not None)
+    pts = sum(b.load[i] for i in range(b.n) if p.where[i] is not None)
     p.share = fair_share(b, pts * 1.12)                    # the search usually finds this much more
     stages = {"first": len(p.where) - len(p.open())}
     tell.stage("first")
@@ -122,21 +126,29 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
     then every open trip is offered again, each time in another order. A slightly worse plan is accepted at
     first and hardly ever at the end."""
     b, rnd = p.b, random.Random(seed)
-    worth, S, pts = b.worth, len(b.slots), b.points
+    worth, S, load = b.worth, len(b.slots), b.load
     who = [[k for k in range(S) if b.may[k][i]] for i in range(b.n)]
     mid = [(b.e[i] + b.l[i]) / 2 for i in range(b.n)]
     near = [sorted(range(b.n), key=lambda j: (abs(mid[j] - mid[i]) + 3 * min(b.K[i][j], b.K[j][i]), j))[:80] for i in range(b.n)]
-    linked = [{k, *(o for o, _g, _s in b.slots[k].before), *(o for o, _g, _s in b.slots[k].after)} for k in range(S)]
+    linked = [sorted({k, *(o for o, _g, _s in b.slots[k].before), *(o for o, _g, _s in b.slots[k].after)}) for k in range(S)]
     name = [s.driver.id for s in b.slots]
-    fits: list = [{} for _ in range(S)]                    # slot -> trip -> what adding it costs, until the slot changes
+    fits: list = [{} for _ in range(S)]                    # slot -> trip -> what adding it costs, while the slot is as it is
+    known: list = [{} for _ in range(S)]                   # the same for the duties it had before: most changes are taken back, and then nothing is worked out twice
     beside = [x | y for x, y in zip(b.can_follow, b.can_precede)]      # the trips that can be in one duty with it at all
     mask = [sum(1 << i for i in c) for c in p.chain]
 
     def put(k: int, chain: list) -> bool:
-        for o in linked[k]:
-            fits[o].clear()
         ok = p.put(k, chain)
-        mask[k] = sum(1 << i for i in p.chain[k])
+        if ok:
+            m = 0
+            for i in chain:
+                m |= 1 << i
+            mask[k] = m
+            for o in linked[k]:
+                key = tuple(p.chain[o]) if len(linked[o]) == 1 else tuple(tuple(p.chain[q]) for q in linked[o])
+                if len(known[o]) > 400:
+                    known[o].clear()
+                fits[o] = known[o].setdefault(key, {})
         return ok
 
     def fit(k: int, i: int) -> Optional[tuple]:
@@ -192,7 +204,9 @@ def rebuild(p: Plan, steps: int, late, seed: int = 1, hot: float = 200.0, cold: 
                     got = fits[k][i] = None if mask[k] & ~beside[i] else fit(k, i)
                 if got is None or rnd.random() < 0.01:     # now and then look past the obvious choice
                     continue
-                cost = got[0] + p.unfair(name[k], pts[i]) - p.unfair(name[k])
+                if got[0] >= (worth[i] if pick is None else pick[0]):     # dear enough before his number of trips is looked at
+                    continue
+                cost = got[0] + p.unfair(name[k], load[i]) - p.unfair(name[k])
                 if cost < worth[i] and (pick is None or cost < pick[0]):
                     pick = (cost, k, got[1])
             if pick:

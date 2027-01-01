@@ -18,6 +18,9 @@ from .travel import Travel, known, trip_times
 
 EPS = 1e-6
 NEAR_KM = 10.0                        # areas this far apart are neighbours, twice as far they are hardly
+FAR_KM = 20.0                         # empty kilometres between two trips from which they are not near each other at all
+RUSH_H = 4.0                          # a busy hour is busy beside the hours around it: a full morning counts, whatever the evening is like
+NOON = 720
 UNKNOWN_HOME_KM = 10.0                # a neutral distance: an unknown home neither helps nor hurts
 
 
@@ -112,6 +115,7 @@ class Board:
             for i in ids:
                 self.twin[i] = sum(1 << j for j in ids if j != i and not (i in self.lock and j in self.lock))    # a person gave him both: it is said, not undone
         self.points = [2 if any(zone[z].far for z in t.zones) else 1 for t in self.trips]
+        self.load = [p * min(1.0, t.worth) for p, t in zip(self.points, self.trips)]     # what it is in a driver's day: last night's late departures stand in no list of the company
 
         self.never = {(a.driver, a.zone) for a in day.areas if a.set == "never"}
         self.starts = sorted(set(self.o))
@@ -120,6 +124,16 @@ class Board:
             km = {p: tr.km(self.d[i], p) for p in self.starts}
             self.K.append([km[p] for p in self.o])
             self.allow(i, self.e[i], self.l[i])
+
+        # the empty kilometres between two trips, and what it costs that they follow each other so closely. The company's drivers do go
+        # from one shift hour to the next, mostly when the second trip starts where the first one ends, but every second hour is their normal day.
+        w = st.weights
+        self.step = [[w.empty_km * k for k in row] for row in self.K]
+        if w.hour_apart and not anyone:
+            for i, a in enumerate(self.trips):
+                for j, t in enumerate(self.trips):
+                    if i != j and abs(t.shift_min - a.shift_min) <= 60:
+                        self.step[i][j] += w.hour_apart * (0.25 if t.shift_min == a.shift_min else 0.5 + 0.5 * min(1.0, self.K[i][j] / FAR_KM))
 
         self.link()
         self._slots()
@@ -279,10 +293,12 @@ class Board:
 
         def crowd(m: float) -> int:
             return sum(a <= m < b for a, b in at) - sum(a <= m <= b for a, b in duty)
-        load = [crowd((a + b) / 2) for a, b in at]
-        top = max(load)
-        if top > 0:
-            self.worth = [x + w.busiest_hour * t.worth * max(0.0, 2 * m / top - 1) for x, t, m in zip(self.worth, self.trips, load)]
+        mid = [(a + b) / 2 for a, b in at]
+        load = [crowd(m) for m in mid]
+        for i, t in enumerate(self.trips):
+            top = max(x for x, m in zip(load, mid) if abs(m - mid[i]) <= RUSH_H * 60)
+            if top > 0:
+                self.worth[i] += w.busiest_hour * t.worth * max(0.0, 2 * load[i] / top - 1)
 
     def _yesterday(self) -> None:
         w = self.st.weights
@@ -295,9 +311,31 @@ class Board:
         # another driver than yesterday, and an area that is not his, are often one and the same thing: the larger of the two counts, not both
         self.strange = [[0.0 if s.driver.id in self.was[i] else max(w.unfamiliar_area * self.miss[s.driver.id][i], w.changed_from_yesterday if self.was[i] else 0.0)
                          for i in range(self.n)] for s in self.slots]
-        self.extra = [[self.strange[s.i][i] + (w.outside_preferred_hours if self.edge_hours(s, i) else 0.0)
+        self.usual = {u.driver: u for u in self.day.usual}
+        self.begin = [[self._late(s, i) for i in range(self.n)] for s in self.slots]
+        self.extra = [[self.strange[s.i][i] + self._unusual(s, i) + (w.outside_preferred_hours if self.edge_hours(s, i) else 0.0)
                        + (w.car_large_trip if s.driver.car_only and not self.small[i] else 0.0)
                        for i in range(self.n)] for s in self.slots]
+
+    def _unusual(self, s: Slot, i: int) -> float:
+        """A day driver's trip before the hour he usually starts at, or after the one he usually ends at. A night driver's hours say it already.
+        A trip left over from the night before (`worth` below 1) is no part of his day, whatever its hour: it counts as one hour more."""
+        w, u, t, old = self.st.weights, self.usual.get(s.driver.id), self.trips[i].shift_min, self.trips[i].worth < 1
+        if u is None or self.trips[i].other:
+            return 0.0
+        mine = 0.0
+        if u.morning and self.trips[i].direction == IN and t <= NOON:
+            mine = w.morning_hour * u.sure_first * (1 - 2 * next((x for h, x in u.morning if h == t), 0.0))
+        if s.running or s.window.goes_on:
+            return mine
+        return mine + w.unusual_hour * (max(0.0, u.sure_first * (u.first_min - t), u.sure_last * (t - u.last_min)) / 60 + (u.sure_first if old else 0.0))
+
+    def _late(self, s: Slot, i: int) -> float:
+        """His day begins with this trip, later than it usually does. Up to two hours count: on a day with little work nobody is held back by it."""
+        u = self.usual.get(s.driver.id)
+        if u is None or s.window.goes_on or self.trips[i].other:
+            return 0.0
+        return self.st.weights.late_start * u.sure_first * min(120.0, max(0.0, self.trips[i].shift_min - u.first_min)) / 60
 
     def _areas(self) -> None:
         """How strange each trip is to each driver, 0 to 1: how far its zone is from the ones he drives in, times how clear his habit is.
@@ -344,6 +382,17 @@ class Board:
 
         def drive(t: float) -> Optional[list]:
             starts, last = [], None
+            if not s.shut:                            # almost always, and by far the most often used lines of the whole search
+                for c in chain:
+                    if last is not None:
+                        t += T[last][c]
+                    if t < e[c]:
+                        t = e[c]
+                    if t > l[c]:
+                        return None
+                    starts.append(t)
+                    last = c
+                return starts
             for c in chain:
                 t = max(e[c], t if last is None else t + T[last][c])
                 for a, z, _why in s.shut:
@@ -378,15 +427,15 @@ class Board:
 
     def price(self, s: Slot, chain: list, r: Run) -> float:
         """What a duty costs, without the sharing of work (that is about a driver, not a duty)."""
-        w, K = self.st.weights, self.K
-        km = sum(K[a][b] for a, b in zip(chain, chain[1:]))
+        w, step = self.st.weights, self.step
+        between = sum(step[a][b] for a, b in zip(chain, chain[1:]))
         home = self.ek[s.i][chain[-1]]
         if s.running:
-            km += self.sk[s.i][chain[0]]
+            between += w.empty_km * self.sk[s.i][chain[0]]
         else:
             home += self.sk[s.i][chain[0]]
         x = self.extra[s.i]
-        return (w.empty_km * km + w.home_km * home + w.waiting_min * r.wait + w.over_soft_min * max(0.0, r.length - self.st.soft_length_min)
+        return (between + self.begin[s.i][chain[0]] + w.home_km * home + w.waiting_min * r.wait + w.over_soft_min * max(0.0, r.length - self.st.soft_length_min)
                 + sum(x[c] for c in chain))
 
     def places_for(self, chain: list, i: int) -> list:
@@ -406,7 +455,7 @@ class Board:
         return out
 
     def order(self, ids: list) -> list:
-        return sorted(ids, key=lambda i: (self.e[i] + self.l[i], self.e[i], self.trips[i].id))
+        return sorted(ids, key=lambda i: (self.e[i] + self.l[i], self.e[i], i))
 
 
 class Plan:
@@ -461,17 +510,20 @@ class Plan:
         d = self.b.slots[k].driver.id
         for i in self.chain[k]:
             self.where[i] = None
-            self.pts[d] -= self.b.points[i]
+            self.pts[d] -= self.b.load[i]
         for i in chain:
             self.where[i] = k
-            self.pts[d] += self.b.points[i]
+            self.pts[d] += self.b.load[i]
         self.chain[k], (self.cost[k], self.runs[k]) = list(chain), got
         return True
 
     def unfair(self, d: str, extra: float = 0.0) -> float:
-        """Every further trip above the fair number weighs more than the one before it."""
-        x = self.pts[d] + extra - self.share.get(d, math.inf)
-        return self.b.st.weights.unfair_trip * x * (x + 1) / 2 if x > 0 else 0.0
+        """Every further trip above the fair number weighs more than the one before it, and much more above the number he usually has."""
+        w, n, u = self.b.st.weights, self.pts[d] + extra, self.b.usual.get(d)
+        x = n - self.share.get(d, math.inf)
+        cost = w.unfair_trip * x * (x + 1) / 2 if x > 0 else 0.0
+        x = n - u.points if u else 0.0
+        return cost + w.unusual_trip * u.sure_points * x * (x + 1) / 2 if x > 0 else cost
 
     def best_place(self, k: int, i: int) -> Optional[tuple]:
         """(added cost, new chain) of the cheapest way to add trip i to slot k."""
@@ -486,7 +538,7 @@ class Plan:
         if best is None:
             return None
         d = self.b.slots[k].driver.id
-        return best[0] - self.cost[k] + self.unfair(d, self.b.points[i]) - self.unfair(d), best[1]
+        return best[0] - self.cost[k] + self.unfair(d, self.b.load[i]) - self.unfair(d), best[1]
 
     def open(self) -> list:
         return [i for i in range(self.b.n) if self.where[i] is None]

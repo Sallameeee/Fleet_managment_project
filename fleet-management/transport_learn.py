@@ -7,6 +7,7 @@
   past(...)    everything known about who drove what before a day: the company's lists, and the days of this system
                that are over. Where both exist, the company's own list wins.
   habits(...)  how often each driver goes to each zone, for the engine and for the driver's page.
+  usual(...)   the hour each driver starts and ends at and how many trips he has, for the engine.
 
 A driver who is not one of ours is kept with the name the company wrote, only to offer it again (transport_hired). Nothing here changes a trip,
 starts a plan or tells anybody anything. A test day teaches nothing once it is taken back: only lists are stored,
@@ -15,11 +16,13 @@ the system's own days are read again every time.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections import Counter
 from datetime import date, timedelta
 from difflib import SequenceMatcher
+from statistics import median
 from typing import Optional
 
 import transport_core as tc
@@ -27,6 +30,7 @@ import transport_sheet as sheet
 from database import supabase
 
 SYSTEM_DAYS = 45                       # how far back the system's own days are read
+USUAL_DAYS = 14                        # a driver's normal day is read from this many of his last days
 FRESH = 0.97                           # each day further back counts this much of the day after it
 MAX_TEXT = 60_000
 _KIND = {"حضور": "in", "الحضور": "in", "انصراف": "out", "الانصراف": "out"}
@@ -368,6 +372,14 @@ def past(org_id: str, day: date) -> list:
     return out
 
 
+def last_day(got: list) -> Optional[str]:
+    """The last day of `past` that is known whole. One with only early departures is the tail of the day before it."""
+    sides: dict = {}
+    for r in got:
+        sides.setdefault(r["day"], set()).add(r["direction"])
+    return max((d for d, x in sides.items() if len(x) == 2), default=max(sides, default=None))
+
+
 def habits(refs: tc.Refs, day: date) -> list:
     """[{driver, zone, trips, share, set}] for the engine: how often each driver went to each zone on the days that are over before
     this one, newer days counting a little more, and what a person has written about him."""
@@ -385,6 +397,41 @@ def habits(refs: tc.Refs, day: date) -> list:
     said = {(d["id"], z): v for d in refs.drivers.values() for z, v in (d.get("areas") or {}).items() if v in ("own", "never") and z in refs.zones}
     return [{"driver": d, "zone": z, "trips": n[d, z], "share": round(w[d, z] / whole[d], 4) if whole[d] else 0.0, **({"set": said[d, z]} if (d, z) in said else {})}
             for d, z in sorted({*n, *said}) if refs.drivers[d]["status"] != "removed"]
+
+
+def usual(refs: tc.Refs, day: date) -> list:
+    """[{driver, first_min, last_min, points, sure_first, sure_last, sure_points, morning, days}] for the engine: a driver's normal day, from the
+    days that are over before this one. The more days are known and the better they agree, the surer it is. A day that is known only in
+    part (a list with arrivals and no departures) says nothing. `morning` are the arrivals up to
+    noon: a driver brings people at the same hours every morning, while his afternoon is another one each day. His number of trips is that of his fuller days: a quiet Friday does not lower it."""
+    far, early = {z["id"] for z in refs.zones.values() if z.get("far")}, tc.settings(refs.org_id)["dispatch"]["early_pct"] / 100
+    got = [r for r in past(refs.org_id, day) if r["over"]]
+    sides: dict = {}
+    for r in got:
+        sides.setdefault(r["day"], set()).add(r["direction"])
+    of: dict = {}
+    for r in got:
+        if len(sides[r["day"]]) == 2 and r["driver_id"] in refs.drivers and refs.drivers[r["driver_id"]]["status"] != "removed":
+            x = of.setdefault(r["driver_id"], {}).setdefault(r["day"], {"at": [], "in": set(), "points": 0.0})
+            dawn = r["direction"] == "out" and r["shift_min"] < 720       # last night's work: it is in nobody's list, and no start of a day
+            x["points"] += (2 if far & set(r["zone_ids"]) else 1) * (early if dawn else 1)
+            if not dawn:
+                x["at"].append(r["shift_min"])
+            if r["direction"] == "in":
+                x["in"].add(r["shift_min"])
+    out = []
+    for d, by in sorted(of.items()):
+        last = [x for _d, x in sorted(by.items()) if x["at"]][-USUAL_DAYS:]
+        if not last:
+            continue
+        full = sorted((x["points"] for x in last), reverse=True)[:math.ceil(len(last) * 2 / 3)]
+        came = Counter(m for x in last for m in x["in"] if m <= 720)
+        first, end, n = median(min(x["at"]) for x in last), median(max(x["at"]) for x in last), median(full)
+        known = len(last) / (len(last) + 0.5)
+        sure = lambda vs, mid, step: round(known * math.exp(-sum(abs(v - mid) for v in vs) / len(vs) / step), 3)                 # noqa: E731, B023
+        out.append({"driver": d, "first_min": first, "last_min": end, "points": round(n, 2), "sure_first": sure([min(x["at"]) for x in last], first, 60),
+                    "sure_last": sure([max(x["at"]) for x in last], end, 60), "sure_points": sure(full, n, 3), "morning": [[m, round(k / len(last), 3)] for m, k in sorted(came.items())], "days": len(last)})
+    return out
 
 
 def of_driver(refs: tc.Refs, did: str) -> dict:
