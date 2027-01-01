@@ -13,6 +13,7 @@ import { Filters, Pick } from "@/components/transport/filters";
 import { ImportDialog } from "@/components/transport/import";
 import { LineEditor } from "@/components/transport/line-editor";
 import { PersonDrawer, PrefDialog, PrefRow } from "@/components/transport/person";
+import { SiteLines } from "@/components/transport/site-lines";
 import { useTransport } from "@/components/transport/store";
 import { DirMark, LineName, linesN } from "@/components/transport/words";
 
@@ -52,7 +53,8 @@ export default function LinesPage() {
     <>
       <PageHeader title={tx("Lines and clients", "الخطوط والعملاء")} meta={refs.lines.length ? linesN(refs.lines.length, lang) : undefined}
         actions={me.can_edit && <><Menu label={tx("More", "المزيد")} button={<><span>{tx("More", "المزيد")}</span><Ic n="chevron" size={14} /></>} items={[{ label: tx("Add from Excel", "إضافة من Excel"), icon: "upload", onClick: () => setPop("import") }, { label: tx("Add a note or preference", "إضافة ملاحظة أو تفضيل"), icon: "star", onClick: () => setNote("") }]} />{refs.raw.lines.length > 0 && <button className="btn btn-primary" onClick={() => setEdit("new")}><Ic n="plus" size={16} />{tx("New line", "خط جديد")}</button>}</>} />
-      {!refs.raw.lines.length ? <Empty className="tr-none" title={tx("No lines yet", "لا توجد خطوط بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add the first line", "أضف أول خط")}</button>}>{tx("A line has a client, days, a time and stops. The daily plan is made from them.", "لكل خط عميل وأيام وموعد ومحطات، ومنها تُبنى الخطة اليومية.")}</Empty> : <>
+      {refs.sites.length > 0 && <SiteLines />}
+      {!refs.raw.lines.length ? !refs.sites.length && <Empty className="tr-none" title={tx("No lines yet", "لا توجد خطوط بعد")} action={me.can_edit && <button className="btn btn-primary" onClick={() => setEdit("new")}>{tx("Add the first line", "أضف أول خط")}</button>}>{tx("A line has a client, days, a time and stops. The daily plan is made from them.", "لكل خط عميل وأيام وموعد ومحطات، ومنها تُبنى الخطة اليومية.")}</Empty> : <>
         <div className="tr-bar">
           <SearchBox value={q} onChange={setQ} placeholder={tx("Line, code, client or driver", "خط أو كود أو عميل أو سائق")} className="w-full sm:w-[300px]" />
           <Filters n={Number(f !== "all") + Number(!!client)} onClear={() => { setF("all"); setClient(""); }}>

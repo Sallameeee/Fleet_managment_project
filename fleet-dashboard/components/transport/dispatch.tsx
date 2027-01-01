@@ -13,6 +13,7 @@ import type { Ask } from "./fix";
 import { Outsiders } from "./hired";
 import { useGlide, type Progress } from "./making";
 import { hourText } from "./sheet";
+import { StopList, type TripStops } from "./stations";
 import { after, dirWord, fleet, minutes, peopleN, privateN, tripsN, vansN } from "./words";
 
 /* ------------------------------------------------------- what the server says --- */
@@ -134,7 +135,7 @@ export function Days({ p, refs, rowOf, old, live, onOpen }: { p: Proposal; refs:
                 <span className="flex items-center gap-2"><bdi className="truncate font-medium text-fg">{d.name}</bdi><Plate n={refs.bus.get(d.bus ?? "")?.no} /></span>
                 <span className="block truncate text-[13px] text-muted">{!d.n ? tx("No trips yet", "بلا رحلات بعد") : d.duties.length > 1 ? tx(`Two shifts, ${tripsN(d.n, "en")}`, `ورديتان، ${tripsN(d.n, lang)}`) : <>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>}</span>
                 {fl && <span className={cx("block truncate text-[13px]", fl.bad ? "text-bad" : "text-warn")}>{fl.text}</span>}
-                {old?.has(d.id) && <span className="block truncate text-[13px] text-warn">{tx("The message has changed", "رسالته اتغيرت")}</span>}
+                {old?.has(d.id) && <span className="block truncate text-[13px] text-warn">{tx("The message has changed", "تغيّرت رسالته")}</span>}
               </span>
               <span className="strip" aria-hidden>
                 {ticks.map((m) => <i key={m} className="tick" style={{ insetInlineStart: at(m) }} />)}
@@ -154,7 +155,10 @@ export function Days({ p, refs, rowOf, old, live, onOpen }: { p: Proposal; refs:
 }
 
 /** One driver's day, trip after trip, with what lies between them. A trip opens on its own page of the same panel. */
-export function DayBody({ d, p, refs, rowOf, onTrip }: { d: Person; p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; onTrip: (trip: string) => void }) {
+/** The stations of the day's trips, and how a trip is given the time they need (when the day may be changed). */
+export type DayStops = { of: Record<string, TripStops> | undefined; onFit?: (trip: string, s: { depart_min: number; duration_min: number }) => void };
+
+export function DayBody({ d, p, refs, rowOf, onTrip, stops }: { d: Person; p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; onTrip: (trip: string) => void; stops?: DayStops }) {
   const { tx, lang } = useT();
   const id = d.id, notes = p.warnings.filter((w) => w.driver === id && w.code !== "locks_conflict"), clash = p.check.problems.filter((q) => q.driver === id), chosen = new Map(p.check.notes.filter((n) => n.locked && n.code !== "long_day").flatMap((n) => (n.trips ?? []).map((t) => [t, n] as const)));
   const km = d.duties.reduce((n, x) => n + x.empty_km, 0), wait = d.duties.reduce((n, x) => n + x.waiting_min, 0);
@@ -169,7 +173,7 @@ export function DayBody({ d, p, refs, rowOf, onTrip }: { d: Person; p: Proposal;
             {x.leave_home_km != null && <li><p className="gap is-home"><Ic n="home" size={14} />{x.leave_home_km < 1 ? tx("Starts where the bus sleeps", `يبدأ من ${fleet(refs).sleeps}`) : tx(`${num(x.leave_home_km, "en")} km from where the bus sleeps`, `${num(x.leave_home_km, lang)} كم من ${fleet(refs).sleeps}`)}</p></li>}
             {x.trips.map((t, i) => {
               const r = rowOf(t.trip), n = chosen.get(t.trip), late = n?.code === "start_window" && n.facts.minutes > 0 ? n.facts.minutes : 0;
-              const hit = clash.find((q) => q.trips?.[q.trips.length - 1] === t.trip), f = hit?.facts;
+              const hit = clash.find((q) => q.trips?.[q.trips.length - 1] === t.trip), f = hit?.facts, its = stops?.of?.[t.trip];
               return (
                 <li key={t.trip}>
                   {i > 0 && (!clash.length || t.drive_min >= 1 || t.wait_min >= 1) && !hit && <p className="gap">{[t.drive_min >= 1 && tx(`${minutes(t.drive_min, "en")} drive`, `${minutes(t.drive_min, lang)} طريق`), t.wait_min >= 1 && tx(`${minutes(t.wait_min, "en")} wait`, `${minutes(t.wait_min, lang)} انتظار`)].filter(Boolean).join(sep(lang)) || tx("Starts from the same place", "تبدأ من المكان نفسه")}
@@ -184,6 +188,7 @@ export function DayBody({ d, p, refs, rowOf, onTrip }: { d: Person; p: Proposal;
                     </span>
                     {r && <Ic n="next" size={15} flip className="mt-1 shrink-0 text-faint" />}
                   </button>
+                  {r && its && <div className="mb-2 mt-1 border-s-2 border-line ps-3"><StopList t={its} r={r} refs={refs} add={Math.round(t.start_min - r.depart_min)} onFit={stops?.onFit && ((s) => stops.onFit!(t.trip, s))} /></div>}
                 </li>);
             })}
             {x.back_home_km != null && <li><p className="gap is-home"><Ic n="home" size={14} />{x.back_home_km < 1 ? tx("Ends where the bus sleeps", `ينتهي عند ${fleet(refs).sleeps}`) : tx(`${num(x.back_home_km, "en")} km back to where it sleeps`, `${num(x.back_home_km, lang)} كم إلى ${fleet(refs).sleeps}`)}</p></li>}
