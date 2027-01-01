@@ -1,7 +1,12 @@
 """TRANSPORT MODULE — the texts a dispatcher copies and pastes himself: the list for the company's group and one message for each driver.
 
-Nothing is sent from here. What was copied is written in tr_messages (channel 'copy', status 'copied') with a mark of what it said,
-so that when a trip changes afterwards, the screen can name the drivers who hold an old message.
+Nothing is sent from here, and nothing leaves before a person confirms the day: until then the texts can be read, not copied. Each step
+is a row of tr_messages with a mark of what the text said, so that when a trip changes afterwards, the screen can name the people who
+hold an old message and the text has to be confirmed again:
+  channel 'confirm'        status 'confirmed' or 'withdrawn', one row for the whole day, body = {by, marks: {person or site: mark}}
+  channel 'copy'           status 'copied'
+  channel 'whatsapp_link'  status 'opened': WhatsApp was opened with the text, which does not prove that it was sent
+  channel 'manual'         status 'sent' or 'not_sent': what the person says he did
 
 A list follows the sheet, not the plan day: the departures of 3 to 8 AM are in tomorrow's plan, and they still belong to today's
 sheet. They come last, under a line that says they are after midnight. A driver's message follows his shift in the same way."""
@@ -10,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -20,12 +24,12 @@ import transport_msgs as msgs
 import transport_plan as tp
 import transport_rules as rules
 import transport_sheet as sheet
+import transport_stations as stations
 from database import supabase
 from dispatch_engine.travel import SLOW, speed
 
 FACE, HALF = "🕛🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚", "🕧🕜🕝🕞🕟🕠🕡🕢🕣🕤🕥🕦"
 WORD = {"in": "حضور", "out": "انصراف"}
-_SAME = {ord(a): b for a, b in zip("أإآىة", ("ا", "ا", "ا", "ي", "ه"))}
 SAME_SHIFT = 5 * 60                     # a longer break than this between two trips is sleep, not waiting
 
 
@@ -50,7 +54,7 @@ def night(day: date) -> str:
 
 
 def _fold(s: str) -> str:
-    return " ".join(s.translate(_SAME).split())
+    return " ".join(s.translate(stations.SAME).split())
 
 
 def _zones(refs: tc.Refs, r: dict) -> str:
@@ -61,9 +65,9 @@ def _points(r: dict) -> list:
     """The points as the employees wrote them, once each: one place is often written two ways ("الحصري", "الحصرى", "- Nasr City" after it)."""
     out: dict = {}
     for p in r.get("points") or []:
-        name = re.sub(r"\s+-\s+[A-Za-z&. ]+$", "", (p.get("name") or "").strip()) or (p.get("name") or "").strip()
+        name = stations.shown(p.get("name"))
         if name:
-            x = out.setdefault(re.sub(r"\bال", "", _fold(name)), [name, 0])
+            x = out.setdefault(stations.key(name), [name, 0])
             x[1] += p.get("n") or 0
     return sorted(out.values(), key=lambda x: -x[1]) if r.get("points") else []
 
@@ -168,22 +172,34 @@ def _shifts(day: list, after: list) -> list:
     return out
 
 
-def trip(refs: tc.Refs, r: dict, start: int) -> list:
-    """One trip in short lines, as they are read on a phone."""
+def _stops(plan: Optional[dict], direction: str) -> list:
+    """The stations in the order of the way, for a trip whose line is saved. A time is written only when the place is certain and the whole
+    agrees with the trip's own times: a driver is never told a time that somebody still has to check."""
+    if not plan or not plan["lines"] or not any(s["state"] in ("sure", "review", "none") for s in plan["stops"]):
+        return []
+    clock = lambda s: f"{tc.hm12(s['at'])} " if s["at"] is not None and s["state"] == "sure" and not plan["over"] else ""
+    out = ["الركوب بالترتيب:" if direction == "in" else "النزول بالترتيب:"] + [f"- {clock(s)}{s['name']} ({tc.ar_digits(s['n'])})" for s in plan["stops"]]
+    return out + [f"الوصول {tc.hm12(plan['end'])}"] * (direction == "in") + ["المواعيد تقديرية"] * any(clock(s) for s in plan["stops"])
+
+
+def trip(refs: tc.Refs, r: dict, start: int, plan: Optional[dict] = None) -> list:
+    """One trip in short lines, as they are read on a phone. plan: its stations, when its line is saved."""
     add = start - r["depart_min"]
     zone, site = _zones(refs, r), (refs.sites.get(r.get("site_id")) or {}).get("name") or ""
     way = f"من {zone} إلى {site}" if r["direction"] == "in" else f"من {site} إلى {zone}"
     out = [title(r["direction"], (r["shift_min"] if r.get("shift_min") is not None else r["depart_min"]) + add), way if site and site != zone else zone,
            f"التحرك {tc.hm12(start)}" + (f"، {people(r['expected'])}" if r.get("expected") else "")]
-    points = _points(r)
-    if points:
+    points, stops = _points(r), _stops(plan, r["direction"])
+    if stops:
+        out += stops
+    elif points:
         out.append(("الركوب: " if r["direction"] == "in" else "النزول: ") + "، ".join(f"{name} ({tc.ar_digits(n)})" if len(points) > 1 else name for name, n in points))
     if r.get("note"):
         out.append(f"ملاحظة: {r['note']}")
     return out
 
 
-def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list) -> dict:
+def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list, of=lambda r: None) -> dict:
     d = refs.drivers.get(did) or {}
     shifts = _shifts([(r["depart_min"], r) for r in mine], [(r["depart_min"] + 1440, r) for r in after])
     trips = [x for s in shifts for x in s]
@@ -202,13 +218,13 @@ def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list) -> dict:
             if m >= 1440 and not dark:
                 dark = True
                 out += ["", night(day + timedelta(days=1))]
-            out += ["", *trip(refs, r, m)]
+            out += ["", *trip(refs, r, m, of(r))]
             if len(buses) > 1 and r.get("vehicle_id"):
                 out.append(f"{msgs.BUS} {(refs.vehicles.get(r['vehicle_id']) or {}).get('no') or ''}")
-    return {"driver": did, "name": d.get("name") or "", "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _said(mine)}
+    return {"driver": did, "name": d.get("name") or "", "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _said(mine, of)}
 
 
-def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] = None) -> dict:
+def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] = None, of=lambda r: None) -> dict:
     """The same message for a person from outside the company whose name was written on a vehicle."""
     out, dark = [f"*{name}*", f"*{msgs.day_ar(day)}*"], False
     mine = sorted(mine, key=lambda r: (r["depart_min"], r["id"]))
@@ -216,53 +232,124 @@ def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] =
         if r["depart_min"] >= 1440 and not dark:
             dark = True
             out += ["", night(day + timedelta(days=1))]
-        out += ["", *trip(refs, r, r["depart_min"])]
+        out += ["", *trip(refs, r, r["depart_min"], of(r))]
     if not mine:
         out += ["", "لا توجد لك رحلات في هذا اليوم."]
-    return {"driver": f"hired:{name}", "name": name, "n": n, "hired": True, "bus": None, "trips": len(mine), "from": mine[0]["depart_min"] if mine else None, "text": "\n".join(out), "mark": _said(mine)}
+    return {"driver": f"hired:{name}", "name": name, "n": n, "hired": True, "bus": None, "trips": len(mine), "from": mine[0]["depart_min"] if mine else None, "text": "\n".join(out), "mark": _said(mine, of)}
 
 
-def _said(mine: list) -> str:
+def _said(mine: list, of=lambda r: None) -> str:
     # what makes a copied message old: this day's own trips. Those of the next plan day come with that day's messages.
     same = [[r["direction"], r.get("shift_min"), r["depart_min"], r.get("vehicle_id"), r.get("site_id"), r.get("zone_ids"), r.get("expected"), r.get("points"), r.get("note")] for r in sorted(mine, key=lambda r: (r["depart_min"], r["id"]))]
-    return _mark(same)
+    lined = [s for r in sorted(mine, key=lambda r: (r["depart_min"], r["id"])) for s in [_stops(of(r), r["direction"])] if s]
+    return _mark([same, lined] if lined else same)
 
 
 # ── what the screen asks for ────────────────────────────────────────────────
+TOLD = ("copied", "opened", "marked_sent")                   # after any of these he may hold the text
+
+
+def _log(org_id: str, day: date) -> tuple:
+    """(the last confirmation: {marks, by}, when, {key: what was done with that text})."""
+    got = tc.all_rows(lambda: supabase.table("tr_messages").select("id, driver_id, channel, status, reason, provider_id, body, created_at").eq("org_id", org_id).eq("plan_date", day.isoformat())
+                      .in_("channel", ["copy", "confirm", "whatsapp_link", "manual"]).not_.is_("reason", "null").order("created_at").order("id"))
+    sure, done = None, {}
+    for x in got:
+        if x["channel"] == "confirm":
+            sure = x if x["status"] == "confirmed" else None
+            continue
+        h = done.setdefault(x["driver_id"] or x["provider_id"], {"told": set(), "copied": None, "opened": None, "sent": None})
+        if x["status"] in TOLD:
+            h["told"].add(x["reason"])
+        if x["status"] in ("copied", "opened"):
+            h[x["status"]] = (x["reason"], x["created_at"])
+        elif x["channel"] == "manual":
+            h["sent"] = (x["reason"], x["created_at"]) if x["status"] == "marked_sent" else None
+    return json.loads(sure["body"]) if sure else {}, sure and sure["created_at"], done
+
+
 def of_day(org_id: str, day: date) -> dict:
-    """Every text of a day, each with what became of it: new, copied, or changed since it was copied."""
-    refs, cfg = tc.refs(org_id), tc.settings(org_id)
+    """Every text of a day, each with where it stands:
+      wait     nobody confirmed the day yet
+      changed  an older text was confirmed or left the office; this one has to be confirmed, and sent again when he was told (again)
+      ready    confirmed, and not marked as sent yet
+      sent     confirmed, and the person says he sent it"""
+    refs, cfg, book = tc.refs(org_id), tc.settings(org_id), stations.lines(org_id)
+    plans: dict = {}
+
+    def of(r: dict) -> Optional[dict]:
+        if book and r["id"] not in plans:
+            plans[r["id"]] = stations.trip(refs, cfg, r, book)
+        return plans.get(r["id"])
     by: dict = {}
     for i in (0, 1):
         for r in tp.get_day(org_id, day + timedelta(days=i)).rows.values():
             if rules.live(r) and r.get("driver_id") and not r.get("run_id"):
                 by.setdefault(r["driver_id"], ([], []))[i].append(r)
-    seen: dict = {}
-    for x in tc.rows(supabase.table("tr_messages").select("driver_id, kind, reason, provider_id, created_at").eq("org_id", org_id).eq("plan_date", day.isoformat()).eq("channel", "copy").order("created_at")):
-        seen[x["driver_id"] or x["provider_id"]] = x
+    last, sure_at, done = _log(org_id, day)
+    sure = last.get("marks") or {}
 
-    def state(key: str, got: dict) -> dict:
-        x = seen.get(key)
-        return {**got, "state": "new" if not x else "copied" if x["reason"] == got["mark"] else "changed", "copied_at": x and x["created_at"]}
-    held = {k for k, x in seen.items() if x["driver_id"] and k in refs.drivers}
-    drivers = [state(k, driver(refs, k, day, *by.get(k, ([], [])))) for k in {*(k for k, v in by.items() if v[0]), *held}]
-    drivers = [d for d in drivers if d["trips"] or d["state"] == "changed"]
+    def state(k: str, got: dict) -> dict:
+        h, m = done.get(k) or {"told": set(), "copied": None, "opened": None, "sent": None}, got["mark"]
+        again = bool(h["told"] - {m})                        # another text of this day is, or may be, in his hands
+        now = lambda x: x[1] if x and x[0] == m else None
+        s = ("sent" if now(h["sent"]) else "ready") if sure.get(k) == m else "changed" if k in sure or again else "wait"
+        return {**got, "state": s, "again": again and s != "sent", "copied_at": now(h["copied"]), "opened_at": now(h["opened"]), "sent_at": now(h["sent"]) if s == "sent" else None}
+    # somebody who has no trips any more but may hold an old message has to hear it
+    keep = lambda d: d["trips"] or d["again"]
+    held = {k for k, h in done.items() if h["told"] and k in refs.drivers}
+    drivers = [d for d in (state(k, driver(refs, k, day, *by.get(k, ([], [])), of=of)) for k in {*(k for k, v in by.items() if v[0]), *held}) if keep(d)]
     rows, named = tp.get_day(org_id, day).rows, {f"hired:{v['name']}": v for v in hired.of_day(org_id, day) if v["name"]}
-    for k in {*named, *(k for k in seen if str(k).startswith("hired:"))}:                # a person whose name was taken off again still holds the old message
+    for k in {*named, *(k for k, h in done.items() if h["told"] and str(k).startswith("hired:"))}:      # a person whose name was taken off again still holds the old message
         v = named.get(k) or {"trips": [], "n": None}
-        x = state(k, outsider(refs, k[6:], day, [rows[t["trip"]] for t in v["trips"] if t["trip"] in rows], v["n"]))
-        if x["trips"] or x["state"] == "changed":
+        x = state(k, outsider(refs, k[6:], day, [rows[t["trip"]] for t in v["trips"] if t["trip"] in rows], v["n"], of))
+        if keep(x):
             drivers.append(x)
-    groups = [state(i, g) for i in refs.sites for g in [group(refs, cfg, i, day)] if g]
-    return {"day": day.isoformat(), "groups": groups, "drivers": sorted(drivers, key=lambda d: (d["from"] is None, d["from"], d["name"]))}
+    for d in drivers:                                        # where the button opens WhatsApp: on his own number, or not at all without one
+        phone = None if d.get("hired") else tc.wa_phone((refs.drivers.get(d["driver"]) or {}).get("phone"))
+        d |= {"phone": bool(phone), "wa": (msgs.wa_url(refs, phone, "") or "").partition("?")[0] or None if phone else None}
+    groups = [state(i, g) | {"wa": "https://wa.me/"} for i in refs.sites for g in [group(refs, cfg, i, day)] if g]
+    every = [*groups, *drivers]
+    return {"day": day.isoformat(), "groups": groups, "drivers": sorted(drivers, key=lambda d: (d["from"] is None, d["from"], d["name"])), "confirmed_at": sure_at,
+            "confirmed_by": last.get("by"), "open": sum(x["state"] in ("wait", "changed") for x in every), "assigned": any(v[0] for v in by.values()) or bool(named)}
 
 
-def copied(org_id: str, day: date, user: dict, what: str, key: str, mark: str) -> dict:
-    """A person copied this text. If the day changed between showing and copying, he is told to look again."""
+def confirm(org_id: str, day: date, user: dict, seen: dict, undo: bool = False) -> dict:
+    """The person approves the day's assignment as he sees it. Only then may its texts leave the office."""
+    if not undo:
+        x = of_day(org_id, day)
+        if not x["assigned"]:
+            raise tc.bad("لا توجد رحلات لها سائق في هذا اليوم بعد.", "No trip of this day has a driver yet.")
+        now = {(g.get("driver") or g["site"]): g["mark"] for g in [*x["groups"], *x["drivers"]]}
+        if now != seen:
+            raise tc.bad("تغيّرت الرحلات الآن. راجع الرسائل ثم أكّد.", "The trips have just changed. Look at the messages again, then confirm.", 409)
+    supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": None, "plan_date": day.isoformat(), "plan_ids": [], "channel": "confirm", "kind": "day", "body": "" if undo else json.dumps({"by": tc.actor(user)["name"], "marks": seen}, ensure_ascii=False),
+                                          "status": "withdrawn" if undo else "confirmed", "reason": "day", "provider_id": None, "created_by": user["id"]}).execute()
+    return of_day(org_id, day)
+
+
+def held_back(org_id: str, day: date, did: str, rows: list) -> bool:
+    """A sheet's trips may not be told to their driver yet, by any door: the day is not confirmed, or it changed since."""
+    if not any(r.get("site_id") and not r.get("run_id") for r in rows):
+        return False
+    got = next((d for d in of_day(org_id, day)["drivers"] if d["driver"] == did), None)
+    return not got or got["state"] not in ("ready", "sent")
+
+
+DID = {"copied": ("copy", "copied"), "opened": ("whatsapp_link", "opened"), "sent": ("manual", "marked_sent"), "not_sent": ("manual", "unmarked")}
+
+
+def record(org_id: str, day: date, user: dict, what: str, key: str, mark: str, did: str) -> dict:
+    """What a person did with a text: copied it, opened WhatsApp with it, or says that he sent it. Refused before the day is confirmed, and
+    when the trips changed between showing the text and using it."""
     x = of_day(org_id, day)
     got = next((g for g in x["drivers" if what == "driver" else "groups"] if g["driver" if what == "driver" else "site"] == key), None)
     if not got or got["mark"] != mark:
-        raise tc.bad("تغيّرت الرحلات الآن. راجع الرسالة ثم انسخها.", "The trips have just changed. Read the message again, then copy it.", 409)
-    supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": key if what == "driver" and not key.startswith("hired:") else None, "plan_date": day.isoformat(), "plan_ids": [], "channel": "copy", "kind": "hired" if key.startswith("hired:") else what,
-                                          "body": got["text"], "status": "copied", "reason": mark, "provider_id": None if what == "driver" and not key.startswith("hired:") else key, "created_by": user["id"]}).execute()
-    return {"ok": True}
+        raise tc.bad("تغيّرت الرحلات الآن. راجع الرسالة من جديد.", "The trips have just changed. Read the message again.", 409)
+    if got["state"] not in ("ready", "sent"):
+        raise tc.bad("أكّد توزيع اليوم أولًا، ثم أرسل رسائله.", "Confirm the day first, then send its messages.", 409)
+    own = what == "driver" and not key.startswith("hired:")
+    channel, status = DID[did]
+    supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": key if own else None, "plan_date": day.isoformat(), "plan_ids": [], "channel": channel, "kind": "hired" if key.startswith("hired:") else what,
+                                          "body": got["text"] if did != "not_sent" else "", "status": status, "reason": mark, "provider_id": None if own else key, "created_by": user["id"]}).execute()
+    return {"ok": True, "at": tc.now_utc().isoformat()}

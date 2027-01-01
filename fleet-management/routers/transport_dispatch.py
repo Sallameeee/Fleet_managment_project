@@ -46,15 +46,28 @@ def day_messages(day: str, request: Request, user: dict = Depends(tc.caller)):
     return packed(request, texts.of_day(user["org_id"], _day(day)))
 
 
-class CopiedIn(BaseModel):
+class ConfirmIn(BaseModel):
+    marks: dict[str, str] = Field(default_factory=dict, max_length=2000)      # every text as the person saw it
+    undo: bool = False
+
+
+@router.post("/{day}/messages/confirm")
+def day_confirm(day: str, body: ConfirmIn, request: Request, user: dict = Depends(tc.editor)):
+    """The day's assignment is approved. Before this, no text can be copied or opened in WhatsApp."""
+    return packed(request, texts.confirm(user["org_id"], _day(day), user, body.marks, body.undo))
+
+
+class DidIn(BaseModel):
+    did: Literal["copied", "opened", "sent", "not_sent"]
     what: Literal["group", "driver"]
     key: str = Field(max_length=80)                          # the site, the driver, or "hired:" and the name of somebody from outside
     mark: str = Field(max_length=40)
 
 
-@router.post("/{day}/messages/copied")
-def day_copied(day: str, body: CopiedIn, user: dict = Depends(tc.editor)):
-    return texts.copied(user["org_id"], _day(day), user, body.what, body.key, body.mark)
+@router.post("/{day}/messages/did")
+def day_did(day: str, body: DidIn, user: dict = Depends(tc.editor)):
+    """What the person did with a text: copied it, opened WhatsApp with it, or says that he sent it. Nothing is sent from here."""
+    return texts.record(user["org_id"], _day(day), user, body.what, body.key, body.mark, body.did)
 
 
 @router.get("/{day}/hired/names")
