@@ -12,7 +12,7 @@ import { useGet, useTransport, type Plan } from "./store";
 import { changedRow, unsentRow, type Group } from "./plan-row";
 import { DirMark, LineName, after, driversN, linesN, tripsN } from "./words";
 
-export type WaDriver = { channel: { active: boolean; reason: string | null }; link: { phone: string | null; text: string; url: string | null }; api_text: string; log: { channel: string; kind: string; status: string; reason: string | null; created_at: string }[]; trips: number };
+export type WaDriver = { channel: { active: boolean; reason: string | null }; link: { phone: string | null; text: string; url: string | null; held?: boolean }; api_text: string; log: { channel: string; kind: string; status: string; reason: string | null; created_at: string }[]; trips: number };
 
 type D = { r: Row; was: Partial<Row> };
 function diffs(rows: Row[], sent: boolean): D[] {
