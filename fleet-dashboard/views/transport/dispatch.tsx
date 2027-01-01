@@ -13,6 +13,7 @@ import { useToast } from "@/lib/toast";
 import { act, alive, api, ApiError, dayName, workday, type Row } from "@/lib/transport";
 import { AtWork } from "@/components/transport/at-work";
 import { Days, Idle, LeftOut, OpenTrips, brokenOf, hiredText, hoursN, noHours, peopleOf, said, sitesText, type Full, type Head, type Moved } from "@/components/transport/dispatch";
+import { Free } from "@/components/transport/free";
 import { ByHand, Side, type Answer, type Ask, type At, type Fix } from "@/components/transport/fix";
 import { PlaceHomes, homeless } from "@/components/transport/homes";
 import { Fold, Making, Rolling, sofar } from "@/components/transport/making";
@@ -44,7 +45,7 @@ export default function DispatchPage() {
   const stood = running && now.data?.applied?.id === head.id && now.data.plan_date === day ? now.data : null;
   const kept = one.data?.id === head?.id ? one.data : null, x = running && kept && stood ? { ...kept, plan: stood.plan, summary: stood.summary, outside: stood.outside, left_out: stood.left_out, minute: stood.minute } : running && !now.error && steps.length ? null : kept, making = working(x?.status ?? head?.status), busOf = useCallback((d: string) => refs.own(d), [refs]);
   const early = useMemo(() => sofar(making ? x?.progress : null, busOf), [making, x?.progress, busOf]), p = x?.status === "done" ? x.plan ?? null : null;
-  const [tab, setTab] = useState<"days" | "open">("days");
+  const [tab, setTab] = useState<"days" | "open" | "free">("days");
   const [open, setOpen] = useState<null | "apply" | "undo" | "new" | "hours" | "homes" | "texts" | At | { person: string }>(null);
   const [busy, setBusy] = useState(false), [saving, setSaving] = useState(false);          // saving: who works that day is being written
   const tabs = useRef<HTMLDivElement>(null);
@@ -182,8 +183,8 @@ export default function DispatchPage() {
           {!on(x) && !past && (bare.length > 0 || nowhere.length > 0 || left > 0 || clash.length > 0 || !!s.first_night || !!s.night_from_list || !!s.better || spare.length > 0 || !!s.cut || !!dayOld) && toDo}
           </>}</Fold>
 
-          <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: making ? busyNow : peopleOf(p!, refs).length }, ...(making ? [] : [{ value: "open" as const, label: tx("Without a driver", "بلا سائق"), n: s!.uncovered + left }])]} />
-          {making || tab === "days" ? <Days key={head.id} p={p ?? early} refs={refs} rowOf={rowOf} old={old} live={making ? onDuty : undefined} onOpen={(driver) => setOpen({ driver })} /> : <OpenTrips key={running ? "day" : "proposal"} x={x!} p={p!} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onNamed={running && fix.can ? async () => { await Promise.all([now.reload(), plan.reload()]); void texts.reload(); } : undefined} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
+          <div ref={tabs} className="scroll-mt-4 pt-8" /><Tabs className="mb-4" value={tab} onChange={setTab} tabs={[{ value: "days", label: tx("Drivers' days", "أيام السائقين"), n: making ? busyNow : peopleOf(p!, refs).length }, ...(making ? [] : [{ value: "open" as const, label: tx("Without a driver", "بلا سائق"), n: s!.uncovered + left }, { value: "free" as const, label: tx("Busy and free", "المشغول والمتاح") }])]} />
+          {making || tab === "days" ? <Days key={head.id} p={p ?? early} refs={refs} rowOf={rowOf} old={old} live={making ? onDuty : undefined} onOpen={(driver) => setOpen({ driver })} /> : tab === "free" ? <Free p={p!} refs={refs} rowOf={rowOf} day={day} onOpen={(driver) => setOpen({ driver })} onPerson={(person) => setOpen({ person })} /> : <OpenTrips key={running ? "day" : "proposal"} x={x!} p={p!} refs={refs} rowOf={rowOf} day={day} busy={busy} onTrip={(trip) => setOpen({ trip })} onNamed={running && fix.can ? async () => { await Promise.all([now.reload(), plan.reload()]); void texts.reload(); } : undefined} onOutside={fix.can ? (ids) => void say(ids.map((trip) => ({ kind: "trip_given", trip, driver: null })), tx(`${tripsN(ids.length, "en")} covered from outside`, `${tripsN(ids.length, lang)} تغطيها سيارات من الخارج`)) : undefined} />}
           {p && x && !making && <div className="mt-10">
             <Idle p={p} refs={refs} can={me.can_edit} onPerson={(person) => setOpen({ person })} />
             <LeftOut p={p} by={x.outside ?? []} refs={refs} rowOf={rowOf} />
