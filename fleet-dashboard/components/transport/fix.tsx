@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bus as Plate, Drawer, Ic, Menu, Segmented, Sk, cx, num } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { api, clock, fromInput, toInput, type Refs, type Row } from "@/lib/transport";
-import { DayBody, dayOf, hiredText, hoursN, said, spans, type Duty, type Full, type Leg, type Note, type Said, type Sum } from "./dispatch";
+import { DayBody, dayOf, hiredText, hoursN, said, spans, type DayStops, type Duty, type Full, type Leg, type Note, type Said, type Sum } from "./dispatch";
 import { useGet } from "./store";
 import { agree, fleet, minutes, peopleN, tripsN } from "./words";
 
@@ -157,7 +157,7 @@ function TripFoot({ id, x, refs, rowOf, fix, back }: { id: string; x: Full; refs
 }
 
 /* ------------------------------------------------------- the panel beside the page --- */
-export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot }: { at: At; x: Full; refs: Refs; rowOf: Rows; day: string; fix: Fix; go: (a: At | null) => void; onClose: () => void; foot?: (driver: string) => React.ReactNode }) {
+export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot, stops }: { at: At; x: Full; refs: Refs; rowOf: Rows; day: string; fix: Fix; go: (a: At | null) => void; onClose: () => void; foot?: (driver: string) => React.ReactNode; stops?: DayStops }) {
   const { tx, lang } = useT();
   const p = x.plan!, trip = "trip" in at ? at.trip : null, did = "driver" in at ? at.driver : at.of ?? null, off = "driver" in at ? at.off : undefined;
   const d = useMemo(() => (did ? dayOf(p, refs, did) : undefined), [p, refs, did]);
@@ -210,7 +210,7 @@ export function Side({ at, x, refs, rowOf, day, fix, go, onClose, foot }: { at: 
     footer = asks && sure(off === "driver_absent" ? tx("Record it and hand over the trips", "سجّل الاعتذار ووزّع رحلاته") : off === "bus_broken" ? tx("Record it and hand over the trips", "سجّل العطل ووزّع رحلاته") : tx("Move the times", "عدّل المواعيد"));
   } else {
     title = <><span className="flex items-center gap-2.5"><bdi className="truncate">{person?.name}</bdi><Plate n={bus?.no} /></span>{d && sub(<>{tripsN(d.n, lang)}{sep(lang)}{spans(d, tx, lang)}</>)}</>;
-    body = d ? <DayBody d={d} p={p} refs={refs} rowOf={rowOf} onTrip={(t) => go({ trip: t, of: did! })} /> : <p className="text-muted">{tx("No trips in this plan.", "لا توجد رحلات في هذه الخطة.")}</p>;
+    body = d ? <DayBody d={d} p={p} refs={refs} rowOf={rowOf} onTrip={(t) => go({ trip: t, of: did! })} stops={stops} /> : <p className="text-muted">{tx("No trips in this plan.", "لا توجد رحلات في هذه الخطة.")}</p>;
     footer = d && <div className="flex flex-wrap items-center gap-2">
       {foot?.(did!)}
       {fix.can && <button className="btn btn-line" onClick={() => go({ driver: did!, off: "driver_absent" })}>{tx("Excused", "معتذر")}</button>}

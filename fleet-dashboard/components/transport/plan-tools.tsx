@@ -127,10 +127,10 @@ export function DriverMessage({ day, did, onClose, kind, plan }: { day: string; 
   const d = refs.driver.get(did);
   const mine = plan?.rows.filter((r) => r.driver_id === did && r.status === "planned") ?? [];
   const tel = telHref(d?.phone);
-  const word: Record<string, [string, string]> = { sent: ["Sent", "أُرسلت"], delivered: ["Delivered", "وصلت"], read: ["Read", "قُرئت"], failed: ["Failed", "لم تُرسل"], inactive: ["Not sent: WhatsApp is not connected", "لم تُرسل: واتساب غير مربوط"], opened: ["Opened on the office's WhatsApp", "فُتحت على واتساب المكتب"] };
+  const word: Record<string, [string, string]> = { sent: ["Sent", "أُرسلت"], delivered: ["Delivered", "وصلت"], read: ["Read", "قُرئت"], failed: ["Failed", "لم تُرسل"], inactive: ["Not sent: WhatsApp is not connected", "لم تُرسل: واتساب غير مربوط"], opened: ["Opened on the office's WhatsApp", "فُتحت على واتساب المكتب"], copied: ["Copied by the office", "نسخها المكتب"], marked_sent: ["Marked as sent by the office", "علّمها المكتب مُرسلة"], unmarked: ["The sent mark was removed", "أُزيلت علامة الإرسال"] };
   return (
     <Dialog open onClose={onClose} title={<bdi>{d?.name}</bdi>} footer={
-      <Foot note={data && !data.channel.active ? tx("Opens your own WhatsApp with this text ready. We record that it was opened, not that it was sent.", "يفتح واتساب عندك والنص جاهز. نسجّل أنه فُتح، لا أنه أُرسل.") : undefined}>
+      <Foot note={data?.link.held ? tx("Confirm the day on the plan page first, then send his message.", "أكّد توزيع اليوم من صفحة الخطة أولًا، ثم أرسل رسالته.") : data && !data.channel.active ? tx("Opens your own WhatsApp with this text ready. We record that it was opened, not that it was sent.", "يفتح واتساب عندك والنص جاهز. نسجّل أنه فُتح، لا أنه أُرسل.") : undefined}>
         {tel && <a className="btn btn-line" href={tel}><Ic n="phone" size={15} />{tx("Call", "اتصال")}</a>}
         {me.can_edit && data?.link.url && <a className="btn btn-primary" target="_blank" rel="noreferrer" href={data.link.url} onClick={() => { void act(`/plan/${day}/whatsapp/${did}/opened?kind=${k}`).then(reload); }}>{tx("Open in WhatsApp", "افتح في واتساب")}</a>}
       </Foot>}>

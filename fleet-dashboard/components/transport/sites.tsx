@@ -36,7 +36,7 @@ export function PlaceField({ at, onAt, name, others = [], label, near }: { at: S
 }
 
 /** Other zones, chosen one by one and shown as removable names. */
-function ZonePick({ label, hint, value, options, onChange }: { label: string; hint: string; value: string[]; options: Zone[]; onChange: (v: string[]) => void }) {
+export function ZonePick({ label, hint, value, options, onChange }: { label: string; hint: string; value: string[]; options: Zone[]; onChange: (v: string[]) => void }) {
   const { tx } = useT();
   const by = new Map(options.map((z) => [z.id, z.name]));
   return (

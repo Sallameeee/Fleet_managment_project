@@ -26,6 +26,7 @@ import transport_people as people
 import transport_plan as tp
 import transport_rules as rules
 import transport_sheet as sheet
+import transport_texts as texts
 from database import supabase
 
 router = APIRouter(prefix="/transport", tags=["transport"])
@@ -937,6 +938,8 @@ def plan_wa(day: str, did: str, user: dict = Depends(tc.caller), kind: Literal["
     tc.need(did in r.drivers, 404, "Driver not found.")
     rows = [x for x in tp.get_day(user["org_id"], dd).rows.values() if x.get("driver_id") == did and x["status"] == "planned"]
     link = msgs.wa_link(r, dd, kind, did, rows)
+    if link["url"] and texts.held_back(user["org_id"], dd, did, rows):
+        link = {**link, "url": None, "held": True}           # a sheet's day is confirmed first (Confirm and send, on the plan page)
     api = msgs.fill(msgs.KIND_TEMPLATE[kind], msgs.whatsapp_params(r.drivers[did], dd, rows, r))
     sent = tc.rows(supabase.table("tr_messages").select("channel, kind, status, reason, created_at, body").eq("org_id", user["org_id"]).eq("driver_id", did)
                    .eq("plan_date", dd.isoformat()).order("created_at", desc=True).limit(12))
@@ -949,6 +952,8 @@ def plan_wa_opened(day: str, did: str, user: dict = Depends(tc.editor), kind: Li
     r = tc.refs(user["org_id"])
     tc.need(did in r.drivers, 404, "Driver not found.")
     rows = [x for x in tp.get_day(user["org_id"], dd).rows.values() if x.get("driver_id") == did and x["status"] == "planned"]
+    if texts.held_back(user["org_id"], dd, did, rows):
+        raise tc.bad("أكّد توزيع اليوم أولًا، ثم أرسل رسائله.", "Confirm the day first, then send its messages.", 409)
     msgs.log_opened(user["org_id"], dd, did, [x["id"] for x in rows], kind, msgs.wa_link(r, dd, kind, did, rows)["text"], user["id"])
     return {"ok": True}
 

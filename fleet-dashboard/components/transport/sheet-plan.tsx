@@ -15,13 +15,14 @@ import { useToast } from "@/lib/toast";
 import { act as send, addDays, alive, clock, dayName, fold, fromInput, match, toInput, workday, type Change, type Dir, type Refs, type Row } from "@/lib/transport";
 import type { Head } from "./dispatch";
 import { LearnDialog } from "./learn";
-import { Messages, type Texts } from "./messages";
+import { Messages, stale, staleText, type Texts } from "./messages";
 import { PersonDrawer } from "./person";
 import { giveBus, giveDriver, useWithBus } from "./picker";
 import { groupsOf, SlotButton, unsentRow, type PlanActions } from "./plan-row";
 import { PublishDialog } from "./plan-publish";
 import { DriverMessage, ExtraDialog, HistoryDrawer } from "./plan-tools";
 import { AnswerDialog, UploadDialog, hourText, type Import } from "./sheet";
+import { StopList, useStations, type TripStops } from "./stations";
 import { useGet, useInsights, usePlan, useTransport, type Plan } from "./store";
 import { agree, dirWord, driversN, fleet, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
 
@@ -74,9 +75,10 @@ export function SheetPlan() {
   const askN = asks.reduce((n, s) => n + s.counts.ask_rows, 0);
   const lineRows = plan.rows.filter((r) => r.run_id);
 
-  const texts = useGet<Texts>(plan.rows.some((r) => alive(r) && r.driver_id) || open === "copy" ? `/dispatch/${day}/messages` : null), old = texts.data?.drivers.filter((d) => d.state === "changed").length ?? 0;
+  const texts = useGet<Texts>(plan.rows.some((r) => alive(r) && r.driver_id) || open === "copy" ? `/dispatch/${day}/messages` : null), old = texts.data?.drivers.filter(stale) ?? [];
+  const stations = useStations(day, plan.rows.some((r) => r.site_id && r.points?.length)), stopsAgain = stations.reload;
   const rev = plan.meta?.revision, seenRev = useRef<number | undefined>(undefined), again = texts.reload;
-  useEffect(() => { if (seenRev.current !== undefined && rev !== undefined && seenRev.current !== rev) void again(); seenRev.current = rev; }, [rev, again]);
+  useEffect(() => { if (seenRev.current !== undefined && rev !== undefined && seenRev.current !== rev) { void again(); void stopsAgain(); } seenRev.current = rev; }, [rev, again, stopsAgain]);
 
   const live = useRef({ plan, withBus, refs });
   live.current = { plan, withBus, refs };
@@ -118,7 +120,7 @@ export function SheetPlan() {
 
   return (
     <>
-      <PageHeader title={title} meta={head} actions={none ? undefined : <>{upload}{share}{used && <button className="btn btn-primary" onClick={() => setOpen("copy")}>{tx("Messages", "الرسائل")}</button>}</>} />
+      <PageHeader title={title} meta={head} actions={none ? undefined : <>{upload}{share}{(used || given > 0) && <button className={cx("btn", toShare && !used ? "btn-line" : "btn-primary")} onClick={() => setOpen("copy")}>{tx("Confirm and send", "التأكيد والرسائل")}</button>}</>} />
       {plan.error && <ErrorNote onRetry={() => void plan.reload()}>{plan.error}</ErrorNote>}
 
       {askN > 0 && (
@@ -128,9 +130,9 @@ export function SheetPlan() {
         </div>
       )}
 
-      {old > 0 && open !== "copy" && (
+      {old.length > 0 && open !== "copy" && (
         <div className="note note-warn mb-6 items-center"><Ic n="warn" size={17} />
-          <span className="min-w-0 flex-1">{tx(`${old === 1 ? "One driver has" : `${num(old, "en")} drivers have`} an old message: their trips changed after it was copied`, `${driversN(old, lang)} ${old === 1 ? "رسالته اتغيرت" : "رسايلهم اتغيرت"} بعد نسخها`)}</span>
+          <span className="min-w-0 flex-1">{staleText(old, tx, lang)}</span>
           <button className="btn btn-line btn-sm" onClick={() => setOpen("copy")}>{tx("Open the messages", "افتح الرسائل")}</button>
         </div>
       )}
@@ -179,7 +181,7 @@ export function SheetPlan() {
       {open === "learn" && <LearnDialog onClose={() => setOpen(null)} />}
       {open === "history" && <HistoryDrawer day={day} plan={plan} onClose={() => setOpen(null)} />}
       {open === "publish" && <PublishDialog plan={plan} groups={groupsOf(lineRows, refs, plan.issues, fold)} open only={lineRows.filter(unsentRow).map((r) => r.id)} onClose={() => setOpen(null)} onDone={() => toast.success(tx("Published", "تم النشر"))} />}
-      {trip && <TripDrawer key={trip.id} r={trip} {...{ plan, slot, edit }} onClose={() => setOpen(null)} />}
+      {trip && <TripDrawer key={trip.id} r={trip} {...{ plan, slot, edit }} stops={stations.data?.trips[trip.id]} onClose={() => setOpen(null)} />}
       {open === "answer" && asks.length > 0 && <AnswerDialog list={asks} onClose={() => setOpen(null)} onDone={fresh} />}
       {open && typeof open === "object" && "undo" in open && <UndoSheet s={open.undo} onClose={() => setOpen(null)} onDone={fresh} />}
       {open && typeof open === "object" && "message" in open && <DriverMessage day={day} did={open.message} kind="publish" plan={plan} onClose={() => setOpen(null)} />}
@@ -232,7 +234,7 @@ function Trip({ r, slot, edit, plan, showSite, onTrip }: { r: Row; slot: Slot; e
 }
 
 /* ---------------------------------------------------------------- one trip --- */
-function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot: Slot; edit: boolean; onClose: () => void }) {
+function TripDrawer({ r, plan, slot, edit, stops, onClose }: { r: Row; plan: Plan; slot: Slot; edit: boolean; stops?: TripStops; onClose: () => void }) {
   const { tx, lang } = useT();
   const { refs } = slot, gone = !alive(r), can = edit && !gone && !r.trip_id, W = fleet(refs);
   const cfg = refs.raw.settings.sheet, n = r.expected ?? 0;
@@ -256,7 +258,8 @@ function TripDrawer({ r, plan, slot, edit, onClose }: { r: Row; plan: Plan; slot
         <Fact k={tx("Time on the road", "مدة الطريق")}><span className="tnum">{num(r.duration_min, lang)} {tx("min", "دقيقة")}</span>{r.duration_est && <span className="text-muted">{sep(lang)}{tx("an estimate", "تقديرية")}</span>}</Fact>
       </dl>
 
-      {!!r.points?.length && <section className="mt-6"><h3 className="t-sec mb-1.5">{tx("Pickup points", "نقاط الركوب")}</h3>
+      {stops && !gone ? <section className="mt-6"><h3 className="t-sec mb-1.5">{r.direction === "in" ? tx("Stations, in order", "المحطات بالترتيب") : tx("Drop-off stations, in order", "محطات النزول بالترتيب")}</h3><StopList t={stops} r={r} refs={refs} onFit={can ? set : undefined} /></section>
+        : !!r.points?.length && <section className="mt-6"><h3 className="t-sec mb-1.5">{tx("Pickup points", "نقاط الركوب")}</h3>
         <ul className="text-[14px]">{r.points.map((p, i) => <li key={i} className="flex justify-between gap-4 border-t border-line py-2 last:border-b"><bdi className="min-w-0 text-body">{p.name || tx("Not written", "غير مكتوبة")}</bdi><span className="tnum text-muted">{num(p.n, lang)}</span></li>)}</ul></section>}
 
       {can && !!r.site_id && <section className="mt-6">
