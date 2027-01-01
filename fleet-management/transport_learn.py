@@ -36,6 +36,7 @@ MAX_TEXT = 60_000
 _KIND = {"حضور": "in", "الحضور": "in", "انصراف": "out", "الانصراف": "out"}
 _HEAD = re.compile(r"^(?:ال)?(حضور|انصراف)(?: (?:ورديه|الورديه|الساعه|ساعه|وردي))? (\d{1,2})(?: (\d{2}))?(?: (ص|م|ظ|صباح\w*|مساء?\w*|ظهرا?|عصرا?|ليلا?|فجرا?|am|pm))?$")
 _TITLE = re.compile(r"^(?:ال)?(حضور|انصراف)(?:ات)?\b")
+_NIGHT = "بعد منتصف الليل"
 _CHAT = re.compile(r"^\s*\[?\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}[,،]?\s+\d{1,2}:\d{2}[^\]\-:]*[\]\-:]\s*(?:[^:\n]{1,60}:\s?)?")
 _NO_NAME = {"باص", "باصات", "الباص", "اتوبيس", "ميكروباص", "عربيه", "سياره", "بدون", "سايق", "سواق"}
 
@@ -199,6 +200,9 @@ def read(refs: tc.Refs, site_id: str, day: date, text: str, fixes: Optional[list
         shown = tc.clean(re.sub(r"[*_~]+", " ", _CHAT.sub("", raw)))
         n = norm(shown)
         if not n:
+            continue
+        if n.startswith(_NIGHT):                             # the heading this system writes over the hours after midnight
+            at = None
             continue
         m, d = _HEAD.match(n), sheet.guess_date(shown)
         if m:

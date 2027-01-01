@@ -26,7 +26,7 @@ export type Proposal = {
   external: { buses: number; cars: number; vehicles: { n?: number; name?: string | null; kind: "bus" | "car"; start_min: number; end_min: number; trips: { trip: string; start_min: number; end_min: number }[] }[] };
   check: { ok: boolean; problems: (Note & { facts?: Record<string, number> })[]; notes: (Note & { locked: boolean; facts: Record<string, number> })[] };
 };
-export type Sum = { others?: number; first_night?: number; night_from_list?: number; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
+export type Sum = { others?: number; first_night?: number; night_from_list?: number; known_day?: string | null; cut?: boolean; better?: { id: string; covered: number; vehicles: number } | null; outside?: number; trips: number; covered: number; uncovered: number; reserved: number; drivers_used: number; external_buses: number; external_cars: number; longest_day_min: number; days_over_soft: number; left_out: number; changes: number };
 export type Head = {
   ask?: Ask[] | null;  id: string; plan_date: string; kind: "day" | "change" | "live"; status: "queued" | "running" | "done" | "failed" | "cancelled"; keep: "given" | "locked"; sites?: string[] | null; summary: Sum | null; error: Said | null;
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;
@@ -278,7 +278,7 @@ export function Idle({ p, refs, can, onPerson }: { p: Proposal; refs: Refs; can:
   const { tx, lang } = useT();
   if (!p.idle.length) return null;
   return (
-    <details className="tr-more" id="idle">
+    <details className="tr-more scroll-mt-4" id="idle">
       <summary><span className="t-sec">{tx("Drivers without trips", "سائقون بلا رحلات")}</span><span className="text-[13.5px] text-muted tnum">{num(p.idle.length, lang)}</span><Ic n="chevron" size={16} className="chev" /></summary>
       <ul className="in">{[...p.idle].sort((a, b) => Number(noHours(refs, b.driver)) - Number(noHours(refs, a.driver))).map((d) => { const none = noHours(refs, d.driver); return (
         <li key={d.driver} className="tr-item"><span className="min-w-0 flex-1"><button type="button" className="block max-w-full truncate text-start text-fg hover:underline" onClick={() => onPerson(d.driver)}><bdi>{refs.driver.get(d.driver)?.name ?? "–"}</bdi></button>

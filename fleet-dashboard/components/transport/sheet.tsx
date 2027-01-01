@@ -23,14 +23,40 @@ export type Answers = Record<string, string | number>;
 /** Row number to the employee in it: only for the rows that wait for an answer. */
 type Names = Record<string, string>;
 type Moved = { dir: Dir; off: number; shift: number; zones: string[]; n: number; kind: "car" | "bus"; was?: number };
-export type SheetCounts = { people: number; none: number; idle: number; skipped: number; trips: number; arrivals: number; departures: number; next_day: number; cars: number; no_place: number; ask_rows: number };
-type Look = { site_id: string; date: string; file: string; counts: SheetCounts; questions: Ask[]; names?: Names; same: boolean; other_site: string | null; prev: { version: number; file: string; at: string; by: string | null } | null; diff: { added: Moved[]; changed: Moved[]; removed: Moved[] } | null; changes: number };
+export type SheetCounts = { people: number; in_trips?: number; twice?: number; none: number; idle: number; skipped: number; trips: number; arrivals: number; departures: number; next_day: number; cars: number; no_place: number; ask_rows: number };
+/** Row numbers of the people who are in no trip, by reason. */
+type Missing = Partial<Record<"asked" | "twice" | "idle" | "none" | "skipped", number[]>>;
+type Look = { site_id: string; date: string; file: string; counts: SheetCounts; missing?: Missing; again?: [number, number][]; sheet?: string; others?: { title: string; people: number }[]; questions: Ask[]; names?: Names; same: boolean; other_site: string | null; prev: { version: number; file: string; at: string; by: string | null } | null; diff: { added: Moved[]; changed: Moved[]; removed: Moved[] } | null; changes: number };
 export type Import = { id: string; site_id: string; sheet_date: string; version: number; file_name: string; counts: SheetCounts; open: Ask[]; names?: Names | null; days: string[]; created_at: string; created_by_name: string | null };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** An hour of the working day; past midnight it says so. */
 export const hourText = (m: number | null | undefined, tx: Tx, lang: string) => (m == null ? "–" : `${clock(m, lang)}${m >= 1440 ? tx(" (after midnight)", " (بعد منتصف الليل)") : ""}`);
 const HOURS = Array.from({ length: 48 }, (_, i) => i * 30);
+
+/* -------------------------------------------- everybody who is in the sheet --- */
+const rowNos = (r: number[], tx: Tx, lang: string) => {
+  const no = (x: number) => num(x, lang).replace(/[,٬]/g, ""), rest = r.length - 12;
+  return `${tx(r.length > 1 ? "rows " : "row ", agree(r.length, "الصف ", "الصفان ", "الصفوف ", "الصفوف "))}${r.slice(0, 12).map(no).join(sep(lang))}${rest > 0 ? tx(` and ${num(rest, "en")} more`, ` و${num(rest, lang)} غيرها`) : ""}`;
+};
+
+/** How many rows had a person, how many of them are in trips, and every row that is not, with its reason. */
+function Everybody({ c, missing = {}, again = [], others = [], sheet }: { c: SheetCounts; missing?: Missing; again?: [number, number][]; others?: Look["others"]; sheet?: string }) {
+  const { tx, lang } = useT();
+  const went = c.in_trips ?? c.people, out = c.people - went;
+  const why: [keyof Missing, string][] = [
+    ["asked", tx("Waiting for your answer", "تنتظر إجابتك")], ["idle", tx("No hours are written", "بلا مواعيد مكتوبة")], ["none", tx("Marked as needing no transport", "مكتوب أنهم لا يحتاجون نقلًا")],
+    ["twice", tx("The same row written twice, counted once", "صف مكرر بالبيانات نفسها، حُسب مرة واحدة")], ["skipped", tx("You skipped them", "تجاهلتها بنفسك")]];
+  return (
+    <section className="mt-5">
+      <p className="text-fg">{out ? tx(`${rowsN(c.people, "en")} with an employee, ${num(went, "en")} of them in trips and ${num(out, "en")} not.`, `في الشيت ${rowsN(c.people, lang)} بها موظفون، منها ${num(went, lang)} في الرحلات و${num(out, lang)} خارجها:`)
+        : tx(`${rowsN(c.people, "en")} with an employee, and all of them are in trips.`, `في الشيت ${rowsN(c.people, lang)} بها موظفون، وكلهم في الرحلات.`)}</p>
+      {out > 0 && <ul className="mt-1.5 space-y-1 text-[14px]">{why.filter(([k]) => missing[k]?.length).map(([k, t]) => <li key={k} className="flex flex-wrap gap-x-2"><span className="text-body">{t}</span><span className="tnum text-muted">{rowNos(missing[k]!, tx, lang)}</span></li>)}</ul>}
+      {again.length > 0 && <p className="note note-warn mt-3"><Ic n="warn" size={17} className="mt-px" /><span>{tx("The same employee is in two rows that are not alike. Both are counted: ", "موظف مكتوب في صفين ببيانات مختلفة، وحُسب الصفان: ")}<span className="tnum">{again.slice(0, 6).map((p) => rowNos(p, tx, lang)).join(tx("; ", "؛ "))}{again.length > 6 ? tx(` and ${num(again.length - 6, "en")} more`, ` و${num(again.length - 6, lang)} غيرهم`) : ""}</span></span></p>}
+      {others.length > 0 && <p className="note note-warn mt-3"><Ic n="warn" size={17} className="mt-px" /><span>{tx(`Only the page “${sheet}” was read. The file also has ${others.map((o) => `“${o.title}” (${peopleN(o.people, "en")})`).join(", ")}. If they are for the same day, move them into “${sheet}” and upload the file again.`, `قُرئت صفحة «${sheet}» فقط. في الملف أيضًا ${others.map((o) => `«${o.title}» (${peopleN(o.people, lang)})`).join("، ")}. لو كانت لليوم نفسه، انقلها إلى صفحة «${sheet}» وارفع الملف مرة أخرى.`)}</span></p>}
+    </section>
+  );
+}
 
 /* ------------------------------------------------------- one row to decide --- */
 function askText(q: Ask, refs: Refs, tx: Tx, lang: string): { title: string; sub?: string } {
@@ -161,7 +187,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
   const [busy, setBusy] = useState<null | "read" | "look" | "save">(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
-  const [made, setMade] = useState<{ trips: number; people: number; again: boolean; id?: string } | null>(null);      // saved: what it made, and the next step
+  const [made, setMade] = useState<{ trips: number; again: boolean; id?: string; look: Look } | null>(null);      // saved: what it made, and the next step
   const input = useRef<HTMLInputElement>(null);
   const turn = useRef(0);
 
@@ -201,7 +227,7 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
       if (asks.some((q) => q.kind === "spell" && q.id in ans)) void reload();
       onSaved(day);
       // the trips are not shared out yet, and nothing else on the day's page says so as plainly
-      if (refs.shared.some((x) => x.id === site) && day >= workday(refs)) { setMade({ trips: data.counts.trips, people: data.counts.people - data.counts.none - data.counts.idle - data.counts.skipped, again: !!data.prev || r.same, id: r.id }); setBusy(null); return; }
+      if (refs.shared.some((x) => x.id === site) && day >= workday(refs)) { setMade({ trips: data.counts.trips, look: data, again: !!data.prev || r.same, id: r.id }); setBusy(null); return; }
       toast.success(r.same ? tx("This sheet is already in the plan. Nothing changed.", "هذا الشيت موجود بالفعل، ولم يتغير شيء.") : data.prev ? tx("The changes are in the plan.", "دخلت التعديلات في الخطة.") : tx(`${tripsN(data.counts.trips, "en")} are in the plan.`, `دخلت ${tripsN(data.counts.trips, lang)} في الخطة.`),
         r.id ? { label: tx("Undo", "تراجع"), run: () => { void act(`/sheets/${r.id}/undo`).then(() => { onSaved(day); toast.success(tx("The upload was taken out", "أُلغي الرفع")); }).catch((e) => toast.error(e.message)); } } : undefined);
       onClose();
@@ -216,8 +242,9 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
     <Dialog open onClose={onClose} size="md" title={made.again ? tx("The changes are saved", "حُفظت التعديلات") : tx("The sheet is saved", "حُفظ الشيت")} footer={<div className="flex flex-wrap items-center justify-between gap-3">
       <button className="btn btn-quiet -ms-2" onClick={onClose}>{tx("See the trips first", "اعرض الرحلات أولًا")}</button>
       <Link className="btn btn-primary" href={`/transport/plan/drivers?day=${day}`}>{tx("Share out the drivers", "وزّع على السائقين")}</Link></div>}>
-      <p className="t-lead">{tx(`${tripsN(made.trips, "en")} from ${peopleN(made.people, "en")}.`, `${tripsN(made.trips, lang)} من ${after(peopleN(made.people, lang))}.`)}</p>
+      <p className="t-lead">{tx(`${tripsN(made.trips, "en")} from ${peopleN(made.look.counts.in_trips ?? made.look.counts.people, "en")}.`, `${tripsN(made.trips, lang)} من ${after(peopleN(made.look.counts.in_trips ?? made.look.counts.people, lang))}.`)}</p>
       <p className="mt-1.5 text-muted">{tx("They have no drivers yet. Sharing them out is the next step.", "الرحلات بلا سائقين حتى الآن، والخطوة التالية هي توزيعها.")}</p>
+      <Everybody c={made.look.counts} missing={made.look.missing} again={made.look.again} others={made.look.others} sheet={made.look.sheet} />
     </Dialog>
   );
   return (
@@ -255,11 +282,13 @@ export function UploadDialog({ onClose, onSaved }: { onClose: () => void; onSave
 
         {data && !nothing && data.prev && <Changes d={d!} n={moved} />}
 
+        {data && c && <Everybody c={c} missing={data.missing} again={data.again} others={data.others} sheet={data.sheet} />}
+
         {asks.length > 0 && !nothing && <section className="mt-6"><h3 className="t-sec mb-2">{tx("Needs your answer", "تحتاج إجابتك")}</h3><AskList asks={asks} names={data?.names} site={site} answers={ans} onAnswer={(id, v) => setAns((a) => { const x = { ...a }; if (v === null) delete x[id]; else x[id] = v; return x; })} /></section>}
 
         {c && !nothing && <details className="tr-more mt-6"><summary><span className="t-sec">{tx("How it was counted", "تفاصيل الأعداد")}</span><Ic n="chevron" size={16} className="chev" /></summary>
           <dl className="in grid gap-y-2 text-[14px]">
-            {([[tx("Arrivals", "رحلات الحضور"), c.arrivals], [tx("Departures on this day", "رحلات الانصراف في اليوم نفسه"), c.departures], [tx("Departures the next morning, in the next day's plan", "رحلات الانصراف صباح اليوم التالي، وتظهر في خطته"), c.next_day], [tx("In a private car", `منها ${fleet(refs).byCar}`), c.cars], [tx("People who need no transport", "موظفون لا يحتاجون نقلًا"), c.none], [tx("Rows without an hour", "صفوف بلا موعد"), c.idle], [tx("Rows you skipped", "صفوف تجاهلتها"), c.skipped]] as [string, number][]).filter(([, v], i) => i < 3 || v > 0).map(([k, v]) => <div key={k} className="flex justify-between gap-6"><dt className="text-muted">{k}</dt><dd className="tnum text-fg">{num(v, lang)}</dd></div>)}
+            {([[tx("Arrivals", "رحلات الحضور"), c.arrivals], [tx("Departures on this day", "رحلات الانصراف في اليوم نفسه"), c.departures], [tx("Departures the next morning, in the next day's plan", "رحلات الانصراف صباح اليوم التالي، وتظهر في خطته"), c.next_day], [tx("In a private car", `منها ${fleet(refs).byCar}`), c.cars]] as [string, number][]).filter(([, v], i) => i < 3 || v > 0).map(([k, v]) => <div key={k} className="flex justify-between gap-6"><dt className="text-muted">{k}</dt><dd className="tnum text-fg">{num(v, lang)}</dd></div>)}
           </dl></details>}
       </>}
     </Dialog>

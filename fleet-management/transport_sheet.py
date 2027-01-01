@@ -129,11 +129,16 @@ def read(raw: bytes, file_name: str = "", names: Optional[dict] = None) -> dict:
     wb = _open_book(raw)
     best = None
     empty = True
+    others: list = []                                        # the other lists of people in the same file: told, not read
     try:
         for ws in wb.worksheets:
+            if not hasattr(ws, "iter_rows"):                 # a page with only a chart
+                continue
             who: dict = {}
             f, any_cell = _read_sheet(ws, who)
             empty = empty and not any_cell
+            if f and f["people"]:
+                others.append({"title": tc.clean(ws.title)[:60], "people": f["people"], "of": f})
             if f and (best is None or f["people"] > best["people"]):
                 best = f
                 if names is not None:
@@ -145,10 +150,32 @@ def read(raw: bytes, file_name: str = "", names: Optional[dict] = None) -> dict:
         raise tc.bad("الملف فارغ.", "The file is empty.") if empty else tc.bad(*NOT_A_SHEET)
     if not best["people"]:
         raise tc.bad("لا يوجد موظفون في هذا الشيت.", "There are no employees in this sheet.")
-    return best
+    return {**best, "sheet": next(x["title"] for x in others if x["of"] is best), "others": [{k: x[k] for k in ("title", "people")} for x in others if x["of"] is not best]}
+
+
+_MERGE = re.compile(rb'<mergeCell [^>]*?ref="([A-Z]+)(\d+):[A-Z]+(\d+)"')
+
+
+def _merged(ws) -> dict:
+    """{(row, column index): the row that has the value} for cells joined downwards: Excel keeps the value only in the first of them."""
+    from openpyxl.utils import column_index_from_string
+    try:
+        with ws.parent._archive.open(ws._worksheet_path.lstrip("/")) as f:
+            got = _MERGE.findall(f.read())
+    except Exception:                                        # another way of keeping the page: what is written in each cell still counts
+        return {}
+    return {(r, column_index_from_string(c.decode()) - 1): int(a) for c, a, b in got for r in range(int(a) + 1, min(int(b), int(a) + 2000) + 1)}
 
 
 def _read_sheet(ws, names: dict) -> tuple:
+    rows = [c for _, c in zip(range(MAX_ROWS), ws.iter_rows(values_only=True))]
+    first = next((h for h in map(_columns, rows) if h), None)
+    if first is None:
+        return None, any(not _blank(v) for c in rows for v in c)
+    joined = _merged(ws)
+    out: dict = {"none": [], "idle": [], "twice": []}        # rows with a person that no trip can come from, by reason
+    seen: dict = {}
+    again: list = []                                         # the same person in two rows that say different things: both count
     col: Optional[dict] = None
     block, run, gap = None, 0, True
     people = none = idle = 0
@@ -161,9 +188,7 @@ def _read_sheet(ws, names: dict) -> tuple:
     early: dict = {}
     notes: dict = {}
     any_cell = False
-    for no, cells in enumerate(ws.iter_rows(values_only=True), 1):
-        if no > MAX_ROWS:
-            break
+    for no, cells in enumerate(rows, 1):
         if all(_blank(c) for c in cells):
             gap = True
             continue
@@ -175,28 +200,47 @@ def _read_sheet(ws, names: dict) -> tuple:
             block, gap = hour, True
             blocks.append(hour)
             continue
-        if col is None:                                      # above the first block: a title, perhaps with the date
-            if no < 30:
+        use = col or first
+        at = lambda k: cells[use[k]] if k in use and use[k] < len(cells) else None
+        if col is None and (_blank(at("name")) or all(_time(at(k)) is None for k in ("start", "end"))):
+            if no < 30:                                      # above the first block: a title, perhaps with the date
                 title += [tc.clean(c.date() if isinstance(c, dt.datetime) else c)[:80] for c in cells if not _blank(c)][:4]
             continue
-        at = lambda k: cells[col[k]] if k in col and col[k] < len(cells) else None
         if all(_blank(at(k)) for k in ("start", "end", "name", "id", "phone", "route", "point")):
             gap = True                                       # a stray mark in another column is still an empty row
             continue
+        if joined:
+            had = {k: joined[no, use[k]] - 1 for k in ("start", "end", "route", "point", "status") if k in use and (no, use[k]) in joined and _blank(at(k))}
+            if had:
+                cells = list(cells) + [None] * (max(use.values()) + 1 - len(cells))
+                for k, r in had.items():
+                    cells[use[k]] = rows[r][use[k]] if use[k] < len(rows[r]) else None
         people += 1
         if gap:
             run, gap = run + 1, False
             run_block[run] = block
         if any("no need" in tc.norm(at(k)) for k in ("start", "end", "route", "point", "status")):
             none += 1
+            out["none"].append(no)
             continue
         s, e = at("start"), at("end")
         s_min, e_min = _time(s), _time(e)
         s_only, e_only = tc.norm(s) == "only", tc.norm(e) == "only"
         if (_blank(s) and _blank(e)) or (s_only and e_only):
             idle += 1                                        # no hours at all: nothing to drive
+            out["idle"].append(no)
             continue
         who = tc.clean(at("name"))
+        number = next((x for x in (re.sub(r"\D", "", tc.en_digits(tc.clean(at(k)))) for k in ("id", "phone")) if len(x) > 3), None)
+        if number or len(tc.norm(who).split()) > 2:
+            me = (number, tc.norm(who))
+            what = (s_min if s_min is not None else tc.norm(s), e_min if e_min is not None else tc.norm(e), tc.norm(at("route")), tc.norm(at("point")))
+            old = seen.setdefault(me, (no, what))
+            if old[0] != no and number and old[1] == what:
+                out["twice"].append([no, old[0]])            # the very same line again: he rides once
+                continue
+            if old[0] != no:
+                again.append([old[0], no])
         if who:
             names[no] = who[:80]
         z, p = _safe(at("route"), who), _safe(at("point"), who)
@@ -230,11 +274,9 @@ def _read_sheet(ws, names: dict) -> tuple:
             early.setdefault(str(s_min), []).append(no) if s_min < 360 else None
         if e_min is not None:
             dep[(off, e_min, tc.norm(z), p)] += 1
-    if col is None:
-        return None, any_cell
     return {"title": " ".join(x for x in title if x)[:300], "people": people, "none": none, "idle": idle, "blocks": [b for b in blocks if b is not None],
             "arr": [[*k, n] for k, n in arr.items()], "dep": [[*k, n] for k, n in dep.items()],
-            "runs": {str(k): v for k, v in run_block.items()}, "spell": spell, "wait": wait, "early": early, "notes": notes}, any_cell
+            "runs": {str(k): v for k, v in run_block.items()}, "spell": spell, "wait": wait, "early": early, "notes": notes, "out": out, "again": again}, any_cell
 
 
 _WAY = re.compile(r"(?:^|\s)(?:ال)?(حضور|انصراف)\s*[:\-]?\s+")
@@ -415,6 +457,8 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
     zone_at = _speller(zones)
     asks: list = []
     skipped = 0
+    lost: dict = {r: k for k in ("none", "idle") for r in (facts.get("out") or {}).get(k) or []}         # row with a person -> why he is in no trip
+    lost.update({r: "twice" for r, _first in (facts.get("out") or {}).get("twice") or []})
     notes = facts.get("notes") or {}
     before = _notes_said(refs.org_id, site_id) if notes else {}
     where: dict = {}                                         # a note -> {in: (zone, place), out: ...}, once a person has said
@@ -460,6 +504,11 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
                          "suggest": _like(zones, z) or []})
         elif zone(z) == "skip":
             skipped += len(x["rows"])
+        if zone(z) not in zones:
+            lost.update({r: "skipped" if zone(z) == "skip" else "asked" for r in x["rows"]})
+    for key in where:                                        # the zone of these comes from the note
+        for r in notes[key]["rows"]:
+            lost.pop(r, None)
     arr: dict = defaultdict(lambda: defaultdict(Counter))    # run -> start -> {(zone, point): n}
     dep: dict = defaultdict(Counter)                         # (day offset, end) -> {(zone, point): n}
     starts: dict = defaultdict(Counter)
@@ -481,6 +530,7 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
             a = ans.get("zone:" + w["id"])
             if a == "skip":
                 skipped += 1
+                lost[w["row"]] = "skipped"
                 continue
             zid = a if a in zones else None
             if zid is None:
@@ -507,8 +557,10 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
                 off = 1 if w["block"] is not None and e < w["block"] else 0
             elif a != "skip":
                 asks.append({**here, "id": "end:" + w["id"], "kind": "end", "hours": _usual_ends(facts, w["block"])})
-        if zid is None:
+        if zid is None or s is None and e is None:
+            lost[w["row"]] = "skipped" if zone(tc.norm(w["z"])) == "skip" or zid and all(f"{k}:{w['id']}" in ans for k in w["need"]) else "asked"
             continue
+        lost.pop(w["row"], None)
         if s is not None:
             arr[w["run"]][s][put("in", zid, w["p"])] += 1
             starts[w["run"]][s] += 1
@@ -572,11 +624,12 @@ def build(refs: tc.Refs, site_id: str, facts: dict, answers: Optional[dict] = No
         seq[b] += 1
         t["k"] = f"{b}|{seq[b]}"
     n_in = sum(t["dir"] == "in" for t in trips)
-    counts = {"people": facts["people"], "none": facts["none"], "idle": facts["idle"], "skipped": skipped, "trips": len(trips), "arrivals": n_in,
+    missing = {k: sorted(r for r, x in lost.items() if x == k) for k in ("none", "idle", "twice", "asked", "skipped")}
+    counts = {"people": facts["people"], "in_trips": facts["people"] - len(lost), "twice": len(missing["twice"]), "none": facts["none"], "idle": facts["idle"], "skipped": skipped, "trips": len(trips), "arrivals": n_in,
               "departures": sum(t["dir"] == "out" and t["off"] <= 0 for t in trips), "next_day": sum(t["dir"] == "out" and t["off"] > 0 for t in trips),
               "cars": sum(t["kind"] == "car" for t in trips), "no_place": sum(1 for z in {z for t in trips for z in t["zones"]} if zones[z].get("lat") is None),
               "known": round(100 * sum(len(x["rows"]) for z, x in facts["spell"].items() if zone_at(z)) / max(1, sum(len(x["rows"]) for x in facts["spell"].values())))}
-    return {"trips": trips, "questions": asks, "counts": counts}
+    return {"trips": trips, "questions": asks, "counts": counts, "missing": {k: v for k, v in missing.items() if v}}
 
 
 def _usual_ends(facts: dict, block: Optional[int]) -> list:
@@ -904,7 +957,8 @@ def _ask_rows(asks: list) -> int:
 def view(refs: tc.Refs, x: dict, site_id: str, day: date) -> dict:
     p, c = x["prev"], x["diff"]
     asked = {q["id"] for q in x["asks"]}
-    return {"site_id": site_id, "date": day.isoformat(), "file": x["draft"]["file"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])}, "questions": x["asks"], "names": _names(x["asks"], x["draft"].get("names")),
+    return {"site_id": site_id, "date": day.isoformat(), "file": x["draft"]["file"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])}, "missing": x["built"]["missing"], "again": x["draft"]["facts"].get("again") or [],
+            "sheet": x["draft"]["facts"].get("sheet"), "others": x["draft"]["facts"].get("others") or [], "questions": x["asks"], "names": _names(x["asks"], x["draft"].get("names")),
             "answered": {k: v for k, v in x["answers"].items() if k not in asked}, "same": x["same"], "other_site": x["other"][0] if x["other"] else None,
             "prev": {"version": p["version"], "file": p["file_name"], "at": p["created_at"], "by": p["created_by_name"]} if p else None,
             "diff": {k: c[k] for k in ("added", "changed", "removed")} if p else None,
@@ -971,7 +1025,7 @@ def save(refs: tc.Refs, user: dict, token: str, site_id: str, day: date, answers
     ops = x["diff"]["ops"]
     days = sorted({d.isoformat() for d in ops} | ({day.isoformat()} if not ops else set()))
     row = {"id": x["id"], "file_name": x["draft"]["file"], "file_hash": x["draft"]["hash"], "counts": {**x["built"]["counts"], "ask_rows": _ask_rows(x["asks"])},
-           "data": {k: v for k, v in facts.items() if k != "title"}, "open": x["asks"], "answers": _answer_log((prev or {}).get("answers"), x["answers"], {q["id"]: q for q in first["asks"]}, who),
+           "data": {k: v for k, v in facts.items() if k not in ("title", "sheet", "others")}, "open": x["asks"], "answers": _answer_log((prev or {}).get("answers"), x["answers"], {q["id"]: q for q in first["asks"]}, who),
            "names": _names(x["asks"], x["draft"].get("names")) or None, "batch_id": batch, "days": days, "created_by": who["id"], "created_by_name": who["name"]}
     got = _send(refs.org_id, site_id, day, prev["version"] if prev else 0, **{"import": row}, parts=_parts(ops, who, batch, "sheet", x["draft"]["file"]))
     supabase.table("tr_imports").update({"names": None}).eq("org_id", refs.org_id).eq("site_id", site_id).eq("sheet_date", day.isoformat()).neq("id", got["id"]).not_.is_("names", "null").execute()

@@ -101,7 +101,7 @@ export function Making({ g, live, queued, since, can, busy, onStop }: { g: Progr
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <ol className="steps">{steps.map((s, i) => <li key={s} className={cx(i < at && "is-done", i === at && "is-now")} aria-current={i === at ? "step" : undefined}><i />{s}</li>)}</ol>
-        {live && <p className="text-[13px] text-muted">{tx("It takes a minute or two. You can leave this page and come back.", "يستغرق دقيقة أو دقيقتين. يمكنك ترك الصفحة والعودة إليها.")}</p>}
+        {live && <p className="text-[13px] text-muted">{tx("It takes two or three minutes. You can leave this page and come back.", "يستغرق دقيقتين أو ثلاثًا. يمكنك ترك الصفحة والعودة إليها.")}</p>}
       </div>
       <span className="sr-only" role="status">{live ? steps[at] : say}</span>
     </div>
