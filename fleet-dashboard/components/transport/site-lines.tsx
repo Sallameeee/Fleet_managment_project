@@ -14,7 +14,7 @@ import { PlaceSearch } from "./places";
 import { ZonePick } from "./sites";
 import { LineMap, type SiteLine, type Station } from "./stations";
 import { useGet, useTransport } from "./store";
-import { linesN, stopsN } from "./words";
+import { after, linesN, stopsN } from "./words";
 
 const FleetMap = dynamic(() => import("./map"), { ssr: false });
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
@@ -188,7 +188,7 @@ function FromFile({ site, held, onClose }: { site: Site; held: Held; onClose: ()
     } catch (e) { setErr((e as Error).message); setBusy(false); void held.reload(); }
   };
   return (
-    <Dialog open onClose={onClose} size="lg" title={tx(`Lines to ${site.name} from Excel`, `خطوط ${site.name} من ملف Excel`)} footer={got && <div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={busy || !fresh.length} onClick={() => void save()}>{busy ? tx("Saving…", "جارٍ الحفظ…") : tx(`Save ${linesN(fresh.length, "en")}`, `احفظ ${linesN(fresh.length, lang)}`)}</button></div>}>
+    <Dialog open onClose={onClose} size="lg" title={tx(`Lines to ${site.name} from Excel`, `خطوط ${site.name} من ملف Excel`)} footer={got && <div className="flex justify-end gap-2"><button className="btn btn-quiet" onClick={onClose}>{tx("Cancel", "إلغاء")}</button><button className="btn btn-primary" disabled={busy || !fresh.length} onClick={() => void save()}>{busy ? tx("Saving…", "جارٍ الحفظ…") : tx(`Save ${linesN(fresh.length, "en")}`, `احفظ ${fresh.length === 1 ? "الخط" : after(linesN(fresh.length, lang))}`)}</button></div>}>
       {err && <p className="note note-bad mb-4">{err}</p>}
       <input ref={input} type="file" accept=".xlsx,.xlsm" className="sr-only" aria-label={tx("The file", "الملف")} onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ""; }} />
       <div className="flex flex-wrap items-center gap-3"><button className={cx("btn", got ? "btn-line" : "btn-primary")} disabled={busy} onClick={() => input.current?.click()}><Ic n="upload" size={15} />{got ? tx("Another file", "ملف آخر") : tx("Choose the file", "اختر الملف")}</button>{file && <bdi className="min-w-0 truncate text-[13.5px] text-muted">{busy && !got ? tx("Reading…", "جارٍ القراءة…") : file}</bdi>}</div>

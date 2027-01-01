@@ -111,3 +111,22 @@ feature replaces its core next.
 
 Building on a small machine: `next dev` runs out of memory. Use a production build into `.next-local` (stop the local backend and the page server
 first), then `next start -p 3000`. A build that stops halfway still leaves `BUILD_ID`, so check that `prerender-manifest.json` exists too.
+
+## Lines, confirmation and ready messages for a company that works from sheets (2027-01-01)
+
+No migration. Everything is kept in tables that already exist.
+
+- **Who is busy and who is free**: a third tab beside the drivers' days (`components/transport/free.tsx`). It reads the plan only. The empty road to
+  a trip counts as busy, and a pause under half an hour is not called free.
+- **Lines and stations** (`transport_stations.py`, `/transport/stations`, `components/transport/site-lines.tsx` and `stations.tsx`): a line is the
+  zones and the ordered stations of one work site, one row of `tr_said` (kind `place`, site `line:<site>`). By hand on the Lines page or from an
+  Excel file with the columns الخط، المناطق، الترتيب، المحطة، أسماء أخرى، الموقع، الحالة، ملاحظة. Only a station whose الحالة says مؤكد is certain; the others are
+  marked for review, and one without a place is listed as missing. A line that is already saved is never overwritten by a file.
+- **Times at the stations** come from the same travel estimate the plan uses (`transport_rules.drive_min`) plus the stop time of the settings, counted
+  back from the arrival (to work) or forward from the departure (to home). They are marked as estimated. A station without a place has no time. When the
+  stations need longer than the trip was given, the screen says so and offers the earlier departure; nothing changes until the office presses it, and
+  until then the driver's message carries no station times.
+- **Confirm, then send** (`transport_texts.py`, `components/transport/messages.tsx`): nothing can be copied or opened in WhatsApp before the office
+  confirms the day, and the server refuses it too. States: waiting, ready, sent, changed. "Sent" is only what the office marks. If a confirmed text
+  changes, that driver must be confirmed and told again. All steps are rows of `tr_messages`. The system itself sends nothing.
+- The group list keeps its format: the same text as before on every real day that was compared.
