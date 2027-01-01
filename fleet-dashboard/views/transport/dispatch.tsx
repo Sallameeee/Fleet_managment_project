@@ -90,7 +90,7 @@ export default function DispatchPage() {
 
   const date = dayName(day, lang), short = dayName(day, lang, { weekday: "long" });
   const title = tx("Proposed drivers", "التوزيع المقترح");
-  const meta = <>{date}{p && x && <span>{lang === "ar" ? "، " : ", "}{on(x) ? tx(`applied by \u2068${x.applied_by_name ?? ""}\u2069, ${fmtDateTime(x.applied_at, "en")}`, `طبّقه ${x.applied_by_name ?? ""}، ${fmtDateTime(x.applied_at, lang)}`) : x.undone_at ? tx(`taken back, ${fmtDateTime(x.undone_at, "en")}`, `تم التراجع عنه، ${fmtDateTime(x.undone_at, lang)}`) : tx(`asked for by ${x.created_by_name ?? ""}, ${fmtDateTime(x.created_at, "en")}`, `طلبه ${x.created_by_name ?? ""}، ${fmtDateTime(x.created_at, lang)}`)}</span>}</>;
+  const meta = <>{date}{(p || making) && x && <span>{lang === "ar" ? "، " : ", "}{on(x) ? tx(`applied by \u2068${x.applied_by_name ?? ""}\u2069, ${fmtDateTime(x.applied_at, "en")}`, `طبّقه ${x.applied_by_name ?? ""}، ${fmtDateTime(x.applied_at, lang)}`) : x.undone_at ? tx(`taken back, ${fmtDateTime(x.undone_at, "en")}`, `تم التراجع عنه، ${fmtDateTime(x.undone_at, lang)}`) : tx(`asked for by \u2068${x.created_by_name ?? ""}\u2069, ${fmtDateTime(x.created_at, "en")}`, `طلبه ${x.created_by_name ?? ""}، ${fmtDateTime(x.created_at, lang)}`)}</span>}</>;
 
   const fits = x?.usable?.ok !== false;
   const filled = !p || !x || !me.can_edit ? null
@@ -144,7 +144,7 @@ export default function DispatchPage() {
 
   return (
     <>
-      <PageHeader back={{ href: `/transport/plan?day=${day}`, label: tx(`The plan for ${dayName(day, "en", { weekday: "long", day: "numeric", month: "short" })}`, `خطة ${date}`) }} title={title} meta={meta} actions={!waiting && (filled || more) && <>{more}{filled}</>} />
+      <PageHeader back={{ href: `/transport/plan?day=${day}`, label: tx(`The plan for ${dayName(day, "en", { weekday: "long", day: "numeric", month: "short" })}`, `خطة ${date}`) }} title={title} meta={meta} actions={making && me.can_edit ? <><button className="btn btn-line" disabled>{tx("More", "المزيد")}<Ic n="chevron" size={14} /></button><button className="btn btn-primary" disabled>{tx("Apply it", "طبّق التوزيع")}</button></> : !waiting && (filled || more) && <>{more}{filled}</>} />
       {(list.error || plan.error || (one.error && !x)) && <ErrorNote onRetry={() => { again(); void plan.reload(); }}>{list.error || plan.error || one.error}</ErrorNote>}
 
       {waiting ? <div className="space-y-5 pt-1"><Sk w={320} h={22} />{[1, 2, 3, 4, 5].map((i) => <Sk key={i} w={`${94 - i * 4}%`} h={40} />)}</div>

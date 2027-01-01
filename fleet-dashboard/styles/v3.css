@@ -535,6 +535,7 @@ button.tr-dayrow:hover { background: rgb(var(--hover)); }
 .tr-fold > div { min-height: 0; overflow: hidden; }
 .tr-making { padding: 12px 16px; border: 1px solid rgb(var(--line)); border-radius: 10px; background: rgb(var(--raised)); }
 .tr-making .say { animation: tr-say .6s ease-out; }
+@media (max-width: 719px) { .tr-making .line { min-height: 48px; } }        /* a long sentence takes two lines; nothing below moves */
 @keyframes tr-say { from { opacity: 0; } }
 .tr-making .steps { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; font-size: 13.5px; color: rgb(var(--muted)); }
 .tr-making .steps li { display: inline-flex; align-items: center; gap: 8px; transition: color .5s; }

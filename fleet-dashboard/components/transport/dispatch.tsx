@@ -85,17 +85,18 @@ function flag(d: Person, p: Proposal, refs: Refs, tx: (e: string, a: string) => 
       : has("handover_far") ? { text: tx("The bus is handed over far away", `مكان تسليم ${fleet(refs).the} بعيد`) } : null;
 }
 
-/** live: who works that day, while the plan is still being made: a row for each from the start, in one order until it is done. */
+/** live: who works that day, while the plan is still being made: a row for each from the start, in the order of the first plan until it is done. */
 export function Days({ p, refs, rowOf, old, live, onOpen }: { p: Proposal; refs: Refs; rowOf: (id: string) => Row | undefined; old?: Set<string>; live?: string[]; onOpen: (driver: string) => void }) {
   const { tx, lang } = useT();
   const [q, setQ] = useState("");
-  const stay = useRef<string[]>([]), soft = useRef(false), last = useRef<{ p: Proposal; was: Proposal | null }>({ p, was: null });
+  const stay = useRef<string[]>([]), planned = useRef(false), soft = useRef(false), last = useRef<{ p: Proposal; was: Proposal | null }>({ p, was: null });
   if (live) soft.current = true;
   if (last.current.p !== p) last.current = { p, was: last.current.p };
   const all = useMemo(() => {
     const got = peopleOf(p, refs);
     if (!live) return got;
     const by = new Map(got.map((d) => [d.id, d]));
+    if (got.length && !planned.current) { planned.current = true; stay.current = got.map((d) => d.id); }       // the order of the first plan is nearly that of the last
     stay.current = [...stay.current, ...[...live, ...got.map((d) => d.id)].filter((id, i, a) => a.indexOf(id) === i && !stay.current.includes(id))];
     return stay.current.map((id): Person => by.get(id) ?? { id, name: refs.driver.get(id)?.name ?? "–", bus: refs.own(id), duties: [], from: 0, to: 0, n: 0 });
   }, [p, refs, live]);

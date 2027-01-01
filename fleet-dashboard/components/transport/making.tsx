@@ -62,7 +62,9 @@ export function useGlide(order: string, on: boolean) {
     box.current?.querySelectorAll<HTMLElement>("[data-who]").forEach((el) => {
       const id = el.dataset.who!, was = tops.current.get(id);
       now.set(id, el.offsetTop);
-      if (move && was !== undefined && was !== el.offsetTop) el.animate([{ transform: `translateY(${was - el.offsetTop}px)` }, { transform: "none" }], { duration: 800, easing: "cubic-bezier(.3,.7,.2,1)" });
+      if (!move || was === undefined || was === el.offsetTop) return;
+      const far = Math.abs(was - el.offsetTop) > 3 * el.offsetHeight;            // a row that comes from far away appears in its place
+      el.animate(far ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: `translateY(${was - el.offsetTop}px)` }, { transform: "none" }], { duration: 800, easing: "cubic-bezier(.3,.7,.2,1)" });
     });
     tops.current = now;
   }, [order, on]);
@@ -83,7 +85,7 @@ export function Making({ g, live, queued, since, can, busy, onStop }: { g: Progr
         : g.stage === "first" || (g.stage === "improve" && !g.tried) ? tx("Looking for the nearest driver for every trip", "نبحث عن أقرب سائق لكل رحلة")
           : g.stage === "outside" ? tx("Counting the fewest outside vehicles for the rest", "نحسب أقل عدد من السيارات الخارجية للباقي")
             : g.stage === "check" ? tx("Checking that no driver is in two places at once", "نراجع أنه لا يوجد سائق في مكانين")
-              : x?.what === "covered" ? tx(`Found a driver for ${tripsN(x.n, "en")} more`, `وجدنا سائقًا ${x.n === 1 ? "لرحلة أخرى" : x.n === 2 ? "لرحلتين أخريين" : `لـ${tripsN(x.n, lang)} أخرى`}`)
+              : x?.what === "covered" ? tx(`Found a driver for ${num(x.n, "en")} more ${x.n === 1 ? "trip" : "trips"}`, `وجدنا سائقًا ${x.n === 1 ? "لرحلة أخرى" : x.n === 2 ? "لرحلتين أخريين" : `لـ${tripsN(x.n, lang)} أخرى`}`)
                 : x?.what === "km" ? tx(`Shortened the empty road by ${num(x.n, "en")} km`, `قصّرنا الطريق بلا ركاب ${num(x.n, lang)} كم`)
                   : x?.what === "wait" ? tx(`Cut the drivers' waiting by ${minutes(x.n, "en")}`, `قلّلنا انتظار السائقين ${minutes(x.n, lang)}`)
                     : tx("Trying the trips in another order", "نجرّب ترتيبًا آخر للرحلات");
@@ -92,7 +94,7 @@ export function Making({ g, live, queued, since, can, busy, onStop }: { g: Progr
     <div className="tr-making">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-3 text-[16px] font-medium text-fg">{live ? <span className="dot dot-good live-dot" /> : <Ic n="check" size={16} className="text-accent" />}<span key={say} className="say">{say}</span></p>
+          <p className="line flex items-center gap-3 text-[16px] font-medium text-fg">{live ? <span className="dot dot-good live-dot" /> : <Ic n="check" size={16} className="text-accent" />}<span key={say} className="say">{say}</span></p>
           <p className="mt-0.5 ps-[19px] text-[13.5px] text-muted"><bdi className="tnum" dir="ltr">{num(Math.floor(secs / 60), lang)}:{two(secs % 60)}</bdi>{live && !!g?.tried && <>{lang === "ar" ? "، " : ", "}<span className="tnum">{tx(`${num(g.tried, "en")} other ways tried so far`, `جرّبنا ${num(g.tried, lang)} ترتيبًا حتى الآن`)}</span></>}</p>
         </div>
         {live && can && <button className="btn btn-line btn-sm" disabled={busy} onClick={onStop}>{tx("Stop", "أوقف")}</button>}
