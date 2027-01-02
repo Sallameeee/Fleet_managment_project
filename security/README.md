@@ -2,7 +2,7 @@
 
 Free, open-source scanners for this repository, run by GitHub Actions and runnable on any computer with Docker. Nothing here needs Kubernetes, a paid service or a dedicated server.
 
-**Now in report mode:** findings are shown but don't fail a build. A scanner that can't run, or an expired exception, does fail it.
+**Enforced:** a Critical or High finding fails its check, even when no fix has been released yet. Medium and Low findings are only shown. A scanner that can't run, or an expired exception, also fails the check.
 
 | I want to… | Read |
 |---|---|

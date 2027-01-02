@@ -1,13 +1,13 @@
 # Handling findings
 
-| Severity | In enforce mode | Suggested time to fix |
+| Severity | What the check does | Suggested time to fix |
 |---|---|---|
-| Critical | Blocks | 2 days |
-| High | Blocks, unless excepted | 7 days |
+| Critical | Fails, unless excepted | 2 days |
+| High | Fails, unless excepted | 7 days |
 | Medium | Tracked in code scanning | 30 days |
 | Low | Shown | When convenient |
 
-Critical and High vulnerabilities with no released fix are tracked instead of blocking. The fix times are a starting point for the team to agree on.
+Critical and High vulnerabilities with no released fix fail too. Until a fix exists, accept them with an [exception](exceptions.md), or set `unfixed = "track"` in `security/policy.toml` to show them without failing. The fix times are a starting point for the team to agree on.
 
 ## Fixing
 

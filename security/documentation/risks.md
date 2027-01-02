@@ -4,7 +4,7 @@ This repository is public. **Don't describe unfixed weaknesses here:** keep them
 
 | Limit | What would close it |
 |---|---|
-| Report mode: findings don't block yet | Clear or accept them, then enforce ([setup.md](setup.md), step 1) |
+| A failed check doesn't stop a merge or a deployment yet | Clear or accept the findings, then require the checks ([setup.md](setup.md), step 1) |
 | Checks can be skipped without branch protection | Protect `main` and require the checks |
 | No runtime monitoring: Railway and Vercel don't allow Falco | A server of our own |
 | The dashboard is built by Vercel, so it isn't signed | Publish it as a container image |

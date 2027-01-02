@@ -6,9 +6,9 @@ The scans on pull requests, on `main` and on a schedule work without any setup. 
 
 1. **Code scanning:** nothing to install. After the first run on `main`, findings are under Security → Code scanning.
 2. **Protect `main`** (Settings → Rules → Rulesets): require a pull request and block force pushes.
-3. **Clear or accept the findings** that would block. Each run's summary shows how many are left.
-4. **Enforce:** set `mode = "enforce"` in `security/policy.toml`. One tool can go first: add `mode = "enforce"` under `[tools.gitleaks]`, which has no findings today.
-5. **Require the checks** in the same ruleset. Pick the names GitHub shows after a run, such as `gitleaks / gitleaks`.
+3. **Clear or accept the findings** that fail the checks. Each run's summary shows how many are left.
+4. **Enforcement is on:** `mode = "enforce"` in `security/policy.toml`. To let one tool only report for a while, add `mode = "report"` under its section, such as `[tools.trivy]`.
+5. **Require the checks** in the same ruleset. Until then, a red check is a warning: it stops neither a merge nor a deployment. Pick the names GitHub shows after a run, such as `gitleaks / gitleaks`.
 
 ## 2. Signed images
 

@@ -3,7 +3,7 @@
 # mode: "report"  = show findings, never fail the build because of them
 #       "enforce" = fail the build when a finding's action is "block"
 # A scanner that could not run, or an invalid/expired exception, fails in both modes.
-mode = "report"
+mode = "enforce"
 
 # What to do per severity: "block", "track" or "report".
 [actions]
@@ -13,8 +13,9 @@ medium = "track"
 low = "report"
 
 [settings]
-# Critical/High vulnerabilities with no released fix: nobody can act on them yet.
-unfixed = "track"
+# Critical/High vulnerabilities with no released fix. "block": each one needs a fix
+# or an entry in exceptions.toml. "track": show them without failing the build.
+unfixed = "block"
 # An exception may not be valid for longer than this.
 max_exception_days = 180
 

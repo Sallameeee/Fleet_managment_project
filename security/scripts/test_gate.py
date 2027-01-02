@@ -21,7 +21,7 @@ high = "block"
 medium = "track"
 low = "report"
 [settings]
-unfixed = "track"
+unfixed = "{unfixed}"
 max_exception_days = 180
 [tools.gitleaks]
 default = "critical"
@@ -51,10 +51,10 @@ def sarif(rule="CVE-1", score=None, level=None, text="", uri="app/a.py"):
 
 
 class GateTest(unittest.TestCase):
-    def run_gate(self, report, tool="trivy", mode="enforce", exceptions=""):
+    def run_gate(self, report, tool="trivy", mode="enforce", exceptions="", unfixed="track"):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
-            (tmp / "p.toml").write_text(POLICY.format(mode=mode))
+            (tmp / "p.toml").write_text(POLICY.format(mode=mode, unfixed=unfixed))
             (tmp / "e.toml").write_text(exceptions)
             if report is not None:
                 (tmp / "r.sarif").write_text(report if isinstance(report, str) else json.dumps(report))
@@ -86,6 +86,12 @@ class GateTest(unittest.TestCase):
     def test_vulnerability_without_a_fix_is_tracked(self):
         self.assertEqual(self.run_gate(sarif(score=9.8, text="Package: a\nFixed Version: \nLink: x")), 0)
         self.assertEqual(self.run_gate(sarif(score=9.8, text="Package: a\nFixed Version: 1.2\nLink: x")), 1)
+
+    def test_vulnerability_without_a_fix_blocks_when_the_policy_says_so(self):
+        report = sarif(score=9.8, text="Package: a\nFixed Version: \nLink: x")
+        self.assertEqual(self.run_gate(report, unfixed="block"), 1)
+        accepted = EXCEPTION.format(expires="2027-03-01", extra="")
+        self.assertEqual(self.run_gate(report, unfixed="block", exceptions=accepted), 0)
 
     def test_trivy_severity_tag_wins_over_the_score(self):
         report = sarif(score=8.1)
