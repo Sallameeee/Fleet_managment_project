@@ -1,0 +1,45 @@
+# Simple words for the report on a pull request (scripts/pr_report.py).
+#
+# RULE = ["what is wrong", "how to fix it"]. RULE is the last part of the rule's
+# ID. A rule that isn't here shows the scanner's own text, so add a line when that
+# text is hard to understand.
+
+[checkov]
+CKV_AWS_8 = ["The server's disk isn't encrypted.", "Set `encrypted = true` for the disk."]
+CKV_AWS_17 = ["The database can be reached from the internet.", "Set `publicly_accessible = false`."]
+CKV_AWS_20 = ["Everyone on the internet can read this S3 bucket.", "Remove the public `acl` and block public access to the bucket."]
+CKV_AWS_23 = ["A firewall rule has no description, so nobody can tell why it is there.", "Add a `description`."]
+CKV_AWS_24 = ["SSH (port 22), the door for managing the server, is open to the whole internet.", "Allow only the IP addresses of your team."]
+CKV_AWS_25 = ["Remote desktop (port 3389) is open to the whole internet.", "Allow only the IP addresses of your team, or remove the rule."]
+CKV_AWS_53 = ["This S3 bucket isn't fully protected against becoming public by mistake.", "Set `block_public_acls = true`."]
+CKV_AWS_54 = ["This S3 bucket isn't fully protected against becoming public by mistake.", "Set `block_public_policy = true`."]
+CKV_AWS_55 = ["This S3 bucket isn't fully protected against becoming public by mistake.", "Set `ignore_public_acls = true`."]
+CKV_AWS_56 = ["This S3 bucket isn't fully protected against becoming public by mistake.", "Set `restrict_public_buckets = true`."]
+CKV_AWS_57 = ["Everyone on the internet can write to this S3 bucket.", "Remove the public `acl` and block public access to the bucket."]
+CKV_AWS_62 = ["This AWS policy gives full admin rights to everything.", "List only the actions and resources that are needed."]
+CKV_AWS_63 = ["This AWS policy allows every action, not only the ones that are needed.", "List only the actions that are needed."]
+CKV_AWS_79 = ["The server allows the old AWS metadata service (IMDSv1), which attackers can use to steal its AWS keys.", "Set `http_tokens = \"required\"` in `metadata_options`."]
+CKV_AWS_88 = ["This server has a public IP address, so the internet can reach it.", "Fine for a public web server. Otherwise set `associate_public_ip_address = false`."]
+CKV_AWS_126 = ["Detailed monitoring of this server is off.", "Set `monitoring = true` if you need it. It costs extra."]
+CKV_AWS_135 = ["This server doesn't use the faster connection to its disk.", "Set `ebs_optimized = true`."]
+CKV_AWS_144 = ["This S3 bucket has no copy in another AWS region.", "Add replication only if the data must survive the loss of a whole region."]
+CKV_DOCKER_2 = ["Docker can't tell whether this container still works.", "Add a `HEALTHCHECK` line to the Dockerfile."]
+CKV_DOCKER_3 = ["The container runs as root, which means full admin rights.", "Create a normal user in the Dockerfile and switch to it with `USER`."]
+CKV_GHA_7 = ["A person who starts this workflow by hand can type in values that change what it does.", "Remove the `inputs` if nobody needs them. Otherwise check each value before using it."]
+
+[semgrep]
+dangerous-subprocess-use-tainted-env-args = ["A command is built from an environment variable. Someone who can set that variable could run their own commands.", "Check the value first, and pass the command as a list without `shell=True`."]
+insecure-hash-algorithm-md5 = ["The code uses MD5, an old hash that attackers can break.", "Use `hashlib.sha256`. If this has nothing to do with security, add `usedforsecurity=False`."]
+insecure-hash-algorithm-sha1 = ["The code uses SHA1, an old hash that attackers can break.", "Use `hashlib.sha256`. If this has nothing to do with security, add `usedforsecurity=False`."]
+md5-used-as-password = ["A password seems to be stored with MD5, which attackers can break quickly.", "Use a hash made for passwords, such as `hashlib.scrypt`."]
+missing-user = ["The container runs as root, which means full admin rights.", "Create a normal user in the Dockerfile and switch to it with `USER`."]
+python-logger-credential-disclosure = ["A password or key may be written to the logs.", "Don't log the value."]
+wildcard-cors = ["Every website may call this API from a visitor's browser.", "List only your own websites in `allow_origins`."]
+
+[zizmor]
+artipacked = ["The repository's access token stays on disk after the checkout step, where it can leak.", "Add `persist-credentials: false` to the checkout step."]
+dangerous-triggers = ["This workflow starts in a way that can give code from outside the team access to the repository's secrets.", "Use `pull_request` if you can. Otherwise never run code from a pull request in this workflow."]
+excessive-permissions = ["This workflow has more rights than it needs.", "Add `permissions:` with only what the job needs."]
+self-repository = ["This line points to another file of this repository in a way that zizmor advises against.", "Write `$/` instead of `./` at the start of the path."]
+template-injection = ["Text from outside goes straight into a command, so someone could run their own commands in this workflow.", "Put the value in `env:` and use it as a quoted shell variable."]
+unpinned-uses = ["This workflow uses an action by a version name, which its owner can change later.", "Write the full commit SHA instead, with the version as a comment."]
