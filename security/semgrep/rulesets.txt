@@ -1,0 +1,7 @@
+# Downloaded from semgrep.dev at scan time. Semgrep's licence allows internal use
+# but not redistribution, so never copy these rules into the repository.
+p/python
+p/typescript
+p/react
+p/owasp-top-ten
+p/dockerfile

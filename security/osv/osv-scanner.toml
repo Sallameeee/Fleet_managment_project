@@ -1,0 +1,2 @@
+# Exceptions belong in security/exceptions.toml, where they need an owner and an
+# expiry date. Don't add [[IgnoredVulns]] here.

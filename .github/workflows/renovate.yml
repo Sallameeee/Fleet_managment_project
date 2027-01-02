@@ -1,0 +1,44 @@
+name: Dependency updates (Renovate)
+
+# Runs Renovate ourselves, so no GitHub App is needed. It does nothing until the
+# secret RENOVATE_TOKEN exists (security/documentation/setup.md). The built-in
+# token can't be used: pull requests it opens don't start the other workflows.
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+    steps:
+      - name: Is Renovate set up?
+        id: ready
+        run: |
+          if [ -n "$RENOVATE_TOKEN" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Renovate skipped::The secret RENOVATE_TOKEN is not set."
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+      - name: Look for updates and open pull requests
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          source security/tools.env
+          docker run --rm --env RENOVATE_TOKEN --env RENOVATE_PLATFORM=github \
+            --env RENOVATE_ONBOARDING=false --env RENOVATE_REQUIRE_CONFIG=required \
+            --env "RENOVATE_REPOSITORIES=$GITHUB_REPOSITORY" "$RENOVATE_IMAGE"

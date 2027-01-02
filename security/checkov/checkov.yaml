@@ -1,0 +1,5 @@
+framework: [terraform, dockerfile, github_actions]
+quiet: true
+compact: true
+download-external-modules: false
+skip-path: [fleet-dashboard/node_modules]

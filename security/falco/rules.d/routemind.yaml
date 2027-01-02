@@ -1,0 +1,43 @@
+# RouteMind rules, on top of Falco's standard set (shells in containers, reads of
+# /etc/shadow, privilege changes, and so on).
+
+- macro: routemind_api
+  condition: (container.id != host and container.image.repository endswith "fleet-management-backend")
+
+- list: routemind_api_programs
+  items: [python, python3, python3.12, uvicorn, sh, dash]
+
+- rule: Unexpected program in the RouteMind API container
+  desc: The API image only runs Python. Anything else suggests that someone runs commands in it.
+  condition: >
+    evt.type in (execve, execveat) and evt.arg.res=0
+    and routemind_api and not proc.name in (routemind_api_programs)
+  output: >
+    Unexpected program in the API container | program=%proc.name command=%proc.cmdline parent=%proc.pname
+    user=%user.name container=%container.name image=%container.image.repository
+  priority: WARNING
+  tags: [routemind, container, process, mitre_execution]
+
+- rule: RouteMind settings read by an unexpected program
+  desc: Files with server credentials, read by something other than Docker or an administrator's tools.
+  condition: >
+    evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f'
+    and container.id = host
+    and (fd.name = /root/.docker/config.json
+         or (fd.name startswith /opt/routemind/ and fd.name contains "/.env"))
+    and not proc.name in (docker, docker-compose, dockerd, aws)
+  output: >
+    Settings file read | file=%fd.name program=%proc.name command=%proc.cmdline
+    parent=%proc.pname user=%user.name
+  priority: WARNING
+  tags: [routemind, host, filesystem, mitre_credential_access]
+
+- rule: Outbound connection to the cloud metadata address from a container
+  desc: The AWS metadata address hands out the server's credentials. The app never needs it.
+  condition: >
+    evt.type = connect and container.id != host and fd.sip = "169.254.169.254"
+  output: >
+    Container contacted the cloud metadata address | program=%proc.name command=%proc.cmdline
+    container=%container.name image=%container.image.repository
+  priority: CRITICAL
+  tags: [routemind, container, network, mitre_credential_access]

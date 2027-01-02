@@ -1,0 +1,3 @@
+# ZAP refuses these hosts and everything below them. Add every production domain.
+fleet-managment-project.vercel.app
+fleetmanagmentproject-production-1bd7d791.up.railway.app

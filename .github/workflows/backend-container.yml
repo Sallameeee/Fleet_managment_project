@@ -14,13 +14,18 @@ permissions:
 jobs:
   build-test-push:
     runs-on: ubuntu-latest
+    outputs:
+      # Only the digest: GitHub drops outputs that contain a secret (the user name).
+      digest: ${{ steps.push.outputs.digest }}
     env:
       LOCAL_IMAGE: fleet-management-backend:ci
       DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/fleet-management-backend
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Build the container image
         working-directory: fleet-management
@@ -96,15 +101,60 @@ jobs:
 
       - name: Log in to Docker Hub
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Tag and push verified image
+        id: push
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           docker tag "$LOCAL_IMAGE" "$DOCKERHUB_IMAGE:latest"
           docker tag "$LOCAL_IMAGE" "$DOCKERHUB_IMAGE:sha-$GITHUB_SHA"
           docker push "$DOCKERHUB_IMAGE:latest"
           docker push "$DOCKERHUB_IMAGE:sha-$GITHUB_SHA"
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$LOCAL_IMAGE" \
+            | sed -n "s#^$DOCKERHUB_IMAGE@##p" | head -n 1)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  supply-chain:
+    # Signs exactly the image pushed above, and a signed list of its contents.
+    # Keyless: GitHub's own identity token is used, so there is no key to store.
+    # Until the repository variable SIGNING_ENFORCE is "true", a failure here is
+    # shown but doesn't stop the deployment.
+    name: Sign the image and its SBOM
+    needs: build-test-push
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    continue-on-error: ${{ vars.SIGNING_ENFORCE != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # keyless signing
+    env:
+      IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/fleet-management-backend@${{ needs.build-test-push.outputs.digest }}
+      DIGEST: ${{ needs.build-test-push.outputs.digest }}
+    steps:
+      - name: The push reported a digest
+        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Sign the image
+        run: cosign sign --yes "$IMAGE"
+      - name: List its contents (SBOM) and attach the signed list
+        run: |
+          docker pull --quiet "$IMAGE"
+          docker tag "$IMAGE" routemind-api:published
+          security/scripts/sbom.sh image routemind-api:published backend
+          cosign attest --yes --type cyclonedx --predicate security/reports/backend.cdx.json "$IMAGE"
+      - name: The signature can be verified
+        run: security/scripts/verify-image.sh "$IMAGE" "$GITHUB_REPOSITORY"

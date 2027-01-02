@@ -1,0 +1,95 @@
+name: "Security: pull request"
+
+# All scans of a pull request, and one comment that tells its author which
+# problems it adds. On main and on a schedule the other security-*.yml run.
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: security-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: ${{ matrix.tool }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [gitleaks, semgrep, osv, trivy, checkov, zizmor, actionlint]
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      tool: ${{ matrix.tool }}
+
+  gate:
+    name: gate tests and exceptions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s security/scripts -v
+      - name: Policy is valid and no exception has expired
+        run: python3 security/scripts/gate.py check
+
+  report:
+    # Red only when this pull request itself adds a problem that must be fixed.
+    name: Security report
+    needs: scan
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # download the results of the scans
+      pull-requests: write # the comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Write the report
+        id: report
+        run: |
+          mkdir results
+          gh run download "$GITHUB_RUN_ID" --pattern 'pr-report-*' --dir download || true
+          find download -name '*.json' -exec cp {} results/ \; || true
+          code=0
+          python3 security/scripts/pr_report.py comment results >body.md || code=$?
+          [[ -s body.md ]] || echo "## Security report: ⚠️ could not be written. Open the failed check." >body.md
+          sed -i '1i <!-- routemind-security-report -->' body.md
+          cat body.md >>"$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+      - name: Show it on the pull request
+        # A pull request from a fork gets a read-only token: its report is only
+        # on the summary page of this run.
+        if: github.event.pull_request.head.repo.fork == false
+        run: |
+          id="$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq '.[]
+            | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- routemind-security-report -->")))
+            | .id' | head -n 1)"
+          if [[ -n "$id" ]]; then
+            gh api --method PATCH "repos/$GH_REPO/issues/comments/$id" --field body=@body.md --silent
+          else
+            gh api --method POST "repos/$GH_REPO/issues/$PR/comments" --field body=@body.md --silent
+          fi
+      - name: Does this pull request add problems that must be fixed?
+        env:
+          CODE: ${{ steps.report.outputs.code }}
+        run: |
+          case "$CODE" in
+            0) echo "No." ;;
+            1) echo "::error title=Security report::This pull request adds problems that must be fixed. See the comment on it." ; exit 1 ;;
+            *) echo "::error title=Security report::Not every scan finished, so the report is not complete." ; exit 1 ;;
+          esac

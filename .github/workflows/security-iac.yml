@@ -1,0 +1,25 @@
+name: "Security: infrastructure"
+
+# Checkov on Terraform, the Dockerfile and the workflows. Needs no AWS access.
+# Pull requests are scanned by security-pr.yml.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "57 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-iac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checkov:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      tool: checkov
