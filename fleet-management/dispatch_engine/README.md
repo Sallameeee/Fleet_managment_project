@@ -36,6 +36,12 @@ shift (he sets off long before 8) and his last one the departure of the 8 PM shi
 (`arrival_after_end_min`). "8 or 9" is a pair: the wider choice is allowed, the narrower preferred. `end_exact` closes the
 extra hour at the end.
 
+A day driver's first hour is his first arrival. The departure one hour before it belongs to him too: he brings the people of 8 o'clock, then
+takes home those who finished at 7. So a morning departure with a `worth` below 1 (the last
+hours of the sheet before) may be 60 minutes earlier than `from_shift`. These trips prefer whoever they fit: the night driver until he ends, and the day driver one hour before his usual first
+arrival (`Weights.early_home`). They are not counted in the number of trips he usually has, so they cost him no later trip. The arrivals of
+7 to 11 weigh a little more than other trips (`Weights.morning_arrival`), so that the dawn does not take a driver away from them.
+
 A night driver has two duties in one plan day: the end of last night's and the start of tonight's. `windows_for_day` makes both.
 The first carries `running`: where he will be, from when, and how long he has worked. `plan.handoff` holds exactly this for the
 next day's input.

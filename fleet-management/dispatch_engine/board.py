@@ -13,7 +13,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .model import IN, DayInput, Driver, Window
+from .model import IN, OUT, DayInput, Driver, Trip, Window
 from .travel import Travel, known, trip_times
 
 EPS = 1e-6
@@ -21,6 +21,8 @@ NEAR_KM = 10.0                        # areas this far apart are neighbours, twi
 FAR_KM = 20.0                         # empty kilometres between two trips from which they are not near each other at all
 RUSH_H = 4.0                          # a busy hour is busy beside the hours around it: a full morning counts, whatever the evening is like
 NOON = 720
+MORNING = (420, 660)                  # the arrivals of 7 to 11
+DAWN = 60                             # a day driver whose first arrival is at 8 may take home those who finish at 7: he is there with the first group before they leave
 UNKNOWN_HOME_KM = 10.0                # a neutral distance: an unknown home neither helps nor hurts
 
 
@@ -115,7 +117,7 @@ class Board:
             for i in ids:
                 self.twin[i] = sum(1 << j for j in ids if j != i and not (i in self.lock and j in self.lock))    # a person gave him both: it is said, not undone
         self.points = [2 if any(zone[z].far for z in t.zones) else 1 for t in self.trips]
-        self.load = [p * min(1.0, t.worth) for p, t in zip(self.points, self.trips)]     # what it is in a driver's day: last night's late departures stand in no list of the company
+        self.load = [p if t.worth >= 1 else 0 for p, t in zip(self.points, self.trips)]     # what it is in a driver's day: last night's late departures are not in the number he usually has, so they cost him no later trip
 
         self.never = {(a.driver, a.zone) for a in day.areas if a.set == "never"}
         self.starts = sorted(set(self.o))
@@ -132,7 +134,7 @@ class Board:
         if w.hour_apart and not anyone:
             for i, a in enumerate(self.trips):
                 for j, t in enumerate(self.trips):
-                    if i != j and abs(t.shift_min - a.shift_min) <= 60:
+                    if i != j and abs(t.shift_min - a.shift_min) <= 60 and not (a.direction == IN and t.worth < 1 and a.shift_min - t.shift_min == DAWN):
                         self.step[i][j] += w.hour_apart * (0.25 if t.shift_min == a.shift_min else 0.5 + 0.5 * min(1.0, self.K[i][j] / FAR_KM))
 
         self.link()
@@ -266,7 +268,7 @@ class Board:
         bus = self.bus.get(s.bus) if s.bus else None
         if bus and bus.seats is not None and t.riders > bus.seats:
             return "seats"
-        if t.shift_min < w.from_shift[0]:
+        if t.shift_min < w.from_shift[0] - (DAWN if self.early_home(s, t) else 0):
             return "before_hours"
         if t.shift_min > self.last_shift(w, t.direction, wide=True):
             return "after_hours"
@@ -279,13 +281,20 @@ class Board:
     def edge_hours(self, s: Slot, i: int) -> bool:
         """The company wrote "8 or 9" and this trip needs the 8."""
         t, w = self.trips[i], s.window
-        return t.shift_min < w.from_shift[1] or t.shift_min > self.last_shift(w, t.direction, wide=False)
+        return t.shift_min < w.from_shift[1] - (DAWN if self.early_home(s, t) else 0) or t.shift_min > self.last_shift(w, t.direction, wide=False)
+
+    @staticmethod
+    def early_home(s: Slot, t: Trip) -> bool:
+        """A departure left over from the night before, for somebody whose day begins now. His first hour is the one of his first arrival, and the departure one
+        hour before it is his too."""
+        return t.worth < 1 and t.direction == OUT and t.shift_min < NOON and not s.running
 
     def _worth(self) -> None:
         """What leaving each trip open costs. The number of outside vehicles is decided by the hour with the most open trips,
-        so a trip there is worth a little more than one in a quiet hour."""
+        so a trip there is worth a little more than one in a quiet hour. So is an arrival of the morning, whose people wait to begin their work."""
         w = self.st.weights
-        self.worth = [w.uncovered_trip * t.worth * (w.far_trip if p > 1 else 1.0) for t, p in zip(self.trips, self.points)]
+        each = [t.worth * (w.morning_arrival if t.direction == IN and MORNING[0] <= t.shift_min <= MORNING[1] else 1.0) for t in self.trips]
+        self.worth = [w.uncovered_trip * x * (w.far_trip if p > 1 else 1.0) for x, p in zip(each, self.points)]
         if not w.busiest_hour or not self.n:
             return
         at = [((self.e[i] + self.l[i]) / 2, (self.e[i] + self.l[i]) / 2 + self.dur[i]) for i in range(self.n)]
@@ -295,10 +304,10 @@ class Board:
             return sum(a <= m < b for a, b in at) - sum(a <= m <= b for a, b in duty)
         mid = [(a + b) / 2 for a, b in at]
         load = [crowd(m) for m in mid]
-        for i, t in enumerate(self.trips):
+        for i in range(self.n):
             top = max(x for x, m in zip(load, mid) if abs(m - mid[i]) <= RUSH_H * 60)
             if top > 0:
-                self.worth[i] += w.busiest_hour * t.worth * max(0.0, 2 * load[i] / top - 1)
+                self.worth[i] += w.busiest_hour * each[i] * max(0.0, 2 * load[i] / top - 1)
 
     def _yesterday(self) -> None:
         w = self.st.weights
@@ -319,8 +328,8 @@ class Board:
 
     def _unusual(self, s: Slot, i: int) -> float:
         """A day driver's trip before the hour he usually starts at, or after the one he usually ends at. A night driver's hours say it already.
-        A trip left over from the night before (`worth` below 1) is no part of his day, whatever its hour: it counts as one hour more."""
-        w, u, t, old = self.st.weights, self.usual.get(s.driver.id), self.trips[i].shift_min, self.trips[i].worth < 1
+        A trip left over from the night before (`worth` below 1) is his when it ends one hour before his first arrival, and less so the further it is from that."""
+        w, u, t = self.st.weights, self.usual.get(s.driver.id), self.trips[i].shift_min
         if u is None or self.trips[i].other:
             return 0.0
         mine = 0.0
@@ -328,7 +337,12 @@ class Board:
             mine = w.morning_hour * u.sure_first * (1 - 2 * next((x for h, x in u.morning if h == t), 0.0))
         if s.running or s.window.goes_on:
             return mine
-        return mine + w.unusual_hour * (max(0.0, u.sure_first * (u.first_min - t), u.sure_last * (t - u.last_min)) / 60 + (u.sure_first if old else 0.0))
+        if self.early_home(s, self.trips[i]):
+            if t >= u.first_min + DAWN:                       # between two of his arrivals: he is at the site anyway
+                return 0.0
+            off = abs(t - (u.first_min - DAWN)) / 60
+            return u.sure_first * (w.unusual_hour * off - w.early_home * max(0.0, 1 - off))
+        return mine + w.unusual_hour * max(0.0, u.sure_first * (u.first_min - t), u.sure_last * (t - u.last_min)) / 60
 
     def _late(self, s: Slot, i: int) -> float:
         """His day begins with this trip, later than it usually does. Up to two hours count: on a day with little work nobody is held back by it."""

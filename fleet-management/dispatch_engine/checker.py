@@ -288,7 +288,8 @@ def check(day: dict, plan: dict) -> dict:
         b = b[1] if isinstance(b, (list, tuple)) else b
         for _st, i in rows:
             sh, late = trips[i]["shift_min"], 0 if win.get("end_exact") or trips[i]["direction"] == "out" else s["arrival_after_end_min"]
-            if sh < a:
+            # a day driver's first hour is that of his first arrival: a morning departure may be one hour before it
+            if sh < a - (60 if trips[i]["direction"] == "out" and sh < 720 and not win.get("running") else 0):
                 say("before_hours", driver=did, ids=[i], shift=sh, starts=a)
             if sh > b + late:
                 say("after_hours", driver=did, ids=[i], shift=sh, ends=b)

@@ -181,6 +181,7 @@ class Weights:
     uncovered_trip: float = 1000.0
     far_trip: float = 2.3             # an open trip to a far zone weighs this many times an ordinary one: it is that much more work
     busiest_hour: float = 250.0       # added to an open trip at the hour with the most trips for the drivers on duty, less at the hours around it
+    morning_arrival: float = 1.2      # an open arrival of 7 to 11 AM weighs this many times another trip: the company keeps its own drivers for these hours
     empty_km: float = 4.0
     waiting_min: float = 1.0
     over_soft_min: float = 10.0       # each minute above the soft length: 100 minutes weigh as much as one trip
@@ -192,6 +193,7 @@ class Weights:
     car_large_trip: float = 60.0      # a car driver with more riders than car_max_riders
     unusual_hour: float = 300.0       # a trip one hour before the hour a driver usually starts at, or after the one he usually ends at; twice as far, twice as much
     late_start: float = 300.0         # a day that begins one hour after the hour he usually starts at; counted up to two hours
+    early_home: float = 150.0         # a departure of the night before, one hour before a day driver's first arrival: this much better for him, and each hour away from it weighs like `unusual_hour`
     morning_hour: float = 300.0       # an arrival up to noon: this much better for the driver who has one at that hour every day, this much worse for one who never has
     unusual_trip: float = 400.0       # the first trip above the number he usually has; the second one twice as much, and so on
     hour_apart: float = 400.0         # two trips of one driver with one hour between their shifts, far from each other; half of it when they are near, a quarter when it is the same hour
