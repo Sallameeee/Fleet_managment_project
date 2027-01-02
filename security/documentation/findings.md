@@ -13,9 +13,13 @@ Critical and High vulnerabilities with no released fix fail too. Until a fix exi
 
 Every pull request gets one comment, "Security report", which updates after each push. It compares your branch with the branch you merge into:
 
-- **Must be fixed:** critical and high problems that your pull request adds. They turn the `Security report` check red.
-- **Smaller problems:** medium and low ones that you add. Good to fix, but they fail nothing.
-- **Old:** problems that were already there, as numbers only. They keep the separate scan checks (such as `osv / osv`) red, but not the `Security report` check.
+- **Serious:** critical and high problems. When your pull request adds one, the `Security report` check turns red. Fix it before you merge.
+- **Smaller:** medium and low ones. Good to fix, but they fail nothing.
+- **Was already there:** old problems, as numbers only, because everyone can read the comment. The serious ones keep the separate scan checks (such as `osv / osv`) red, but not the `Security report` check.
+
+For each new problem, the report says what is wrong, why it matters, where it is and how to fix it. The same problem in several places is one row. If a scanner's own text is hard to understand, add a simpler one for that rule to `security/plain-words.toml`.
+
+The summary page behind a red scan check counts all problems in the project, old and new.
 
 Problems are compared per rule and file, so moving or editing code doesn't make an old one yours. If you replace one problem with another of the same kind in the same file, the report doesn't notice, but the separate scan still does. A pull request from a fork has its report on the summary page of the run, because GitHub doesn't let it write comments.
 

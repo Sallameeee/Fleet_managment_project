@@ -73,6 +73,13 @@ class GateTest(unittest.TestCase):
     def test_report_mode_never_blocks_on_findings(self):
         self.assertEqual(self.run_gate(sarif(score=9.8), mode="report"), 0)
         self.assertIn("would block", self.out.getvalue())
+        self.assertNotIn("must be fixed", self.out.getvalue())
+
+    def test_summary_says_what_each_number_means(self):
+        self.run_gate(sarif(score=9.8))
+        self.assertIn("### API image (`trivy`): ❌ failed", self.out.getvalue())
+        self.assertIn("| 🔴 Critical | 1 | ❌ 1 must be fixed |", self.out.getvalue())
+        self.assertIn("| 🟠 High | 0 | Nothing found |", self.out.getvalue())
 
     def test_sarif_level_is_used_without_a_score(self):
         self.assertEqual(self.run_gate(sarif(level="error"), tool="semgrep"), 1)

@@ -24,6 +24,19 @@ ACTIONS = ("block", "track", "report")
 MODES = ("report", "enforce")
 LEVELS = {"error": "high", "warning": "medium", "note": "low", "none": "low"}
 REQUIRED = ("tool", "id", "owner", "reason", "expires")
+LABELS = {"critical": "🔴 Critical", "high": "🟠 High", "medium": "🟡 Medium", "low": "🔵 Low"}
+# Tool: its name for people, and what it looks for.
+CHECKS = {
+    "gitleaks": ("Passwords and keys", "Passwords and keys saved in the code or its history"),
+    "semgrep": ("Source code", "Unsafe code in the API, the dashboard and the scripts"),
+    "osv": ("Packages", "Packages we use that have known security holes"),
+    "trivy": ("API image", "Known security holes inside the Docker image of the API"),
+    "checkov": ("Docker, Terraform, workflow settings", "Unsafe settings of containers, servers and workflows"),
+    "zizmor": ("Workflow security", "GitHub workflows that an attacker could misuse"),
+    "actionlint": ("Workflow mistakes", "GitHub workflows that are written wrong"),
+    "zap": ("Running website", "Weak points that are visible from outside in the running app"),
+    "prowler": ("AWS account", "Unsafe settings in the AWS account"),
+}
 
 
 class GateError(Exception):
@@ -164,17 +177,23 @@ def decide(tool, findings, policy, exceptions):
 
 
 def summary(tool, findings, mode, blocking):
-    lines = [f"### {tool}: {len(findings)} findings", "",
-             "| Severity | Total | Block | Track | Report | Excepted |",
-             "|---|---|---|---|---|---|"]
+    name, looks_for = CHECKS.get(tool, (tool, ""))
+    fails = bool(blocking) and mode == "enforce"
+    lines = [f"### {name} (`{tool}`): {'❌ failed' if fails else '✅ passed'}", "", f"**What it looks for:** {looks_for}", "",
+             "| How serious | Found | What it means |", "|---|---|---|"]
     for sev in SEVERITIES:
         acts = [f["action"] for f in findings if f["severity"] == sev]
-        lines.append(f"| {sev} | {len(acts)} | " + " | ".join(
-            str(acts.count(a)) for a in ("block", "track", "report", "excepted")) + " |")
-    verdict = ("passed" if not blocking else
-               f"BLOCKED by {blocking} findings" if mode == "enforce" else
-               f"passed in report mode; {blocking} findings would block in enforce mode")
-    return "\n".join([*lines, "", f"**Result: {verdict}**", ""])
+        means = {"❌ {} must be fixed" if mode == "enforce" else "{} would block in enforce mode": acts.count("block"),
+                 "{} good to fix, but not blocking": acts.count("track") + acts.count("report"),
+                 "{} accepted for now in `security/exceptions.toml`": acts.count("excepted")}
+        lines.append(f"| {LABELS[sev]} | {len(acts)} | "
+                     f"{'<br>'.join(text.format(n) for text, n in means.items() if n) or 'Nothing found'} |")
+    if os.getenv("GITHUB_EVENT_NAME") == "pull_request":
+        lines += ["", "This counts **all** problems in the project, also the old ones. The **Security report** comment on "
+                  "the pull request shows only the ones that it adds."]
+    if findings:
+        lines += ["", "How to see and fix each one: `security/documentation/findings.md`"]
+    return "\n".join([*lines, ""])
 
 
 def main(argv=None, today=None):

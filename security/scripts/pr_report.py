@@ -21,25 +21,30 @@ import re
 import subprocess
 import sys
 import textwrap
+import tomllib
 import urllib.parse
 
 import gate
 
+# Check: what one of its problems is called, and why it matters.
 CHECKS = {
-    "gitleaks": "Passwords and keys",
-    "semgrep": "Source code",
-    "osv": "Packages",
-    "trivy": "API image",
-    "checkov": "Docker, Terraform, workflow settings",
-    "zizmor": "Workflow security",
-    "actionlint": "Workflow mistakes",
+    "gitleaks": ("Password or key in the code", "Everyone who can see the repository can read it and use it."),
+    "semgrep": ("Unsafe code", "Code like this can let an attacker read or change data."),
+    "osv": ("Package with a known security hole", "The hole is public, so attackers may know how to use it."),
+    "trivy": ("API image with a known security hole", "The hole is public, and the API runs inside this image."),
+    "checkov": ("Unsafe setting", "It can make a server, container or workflow easier to attack or less reliable."),
+    "zizmor": ("Unsafe workflow", "Workflows can hold keys and deploy the app, so attackers look for weak ones."),
+    "actionlint": ("Mistake in a workflow", "The workflow can fail, or do something you didn't plan."),
 }
-# For scanners whose report has no link to an explanation.
+PLAIN_WORDS = tomllib.loads((gate.ROOT / "plain-words.toml").read_text("utf-8"))
+# For scanners whose report has no link to an explanation: a list of all rules.
 DOCS = {
     "checkov": "https://www.checkov.io/5.Policy%20Index/all.html",
     "actionlint": "https://github.com/rhysd/actionlint/blob/main/docs/checks.md",
 }
+SERIOUS = ("critical", "high")
 MAX_ROWS = 30
+MAX_PLACES = 5
 
 
 def git(*args):
@@ -140,10 +145,10 @@ def compare(args):
         renames = {moved[i + 2]: moved[i + 1] for i in range(0, len(moved) - 2, 3)}
         new, fixed = split(args.tool, head, gate.read_findings(args.base_report, tool_policy), renames)
     ids = {id(f) for f in new}
-    old = collections.Counter("block" if f["action"] == "block" else "other"
+    old = collections.Counter("serious" if f["severity"] in SERIOUS else "smaller"
                               for f in head if id(f) not in ids and f["action"] != "excepted")
     args.out.write_text(json.dumps({
-        "tool": args.tool, "mode": mode, "fixed": fixed, "old_block": old["block"], "old_other": old["other"],
+        "tool": args.tool, "mode": mode, "fixed": fixed, "old_serious": old["serious"], "old_smaller": old["smaller"],
         "new": [describe(args.tool, f) for f in new if f["action"] != "excepted"]}, indent=1), "utf-8")
     print(f"{args.tool}: {len(new)} new, {fixed} fixed, {sum(old.values())} old")
     return 0
@@ -155,46 +160,81 @@ def md(text):
     return re.sub(r"([\\`*_\[\]|~])", r"\\\1", text).replace("@", "@<!-- -->")
 
 
+def explain(headline, text, why):
+    return f"**{headline}**<br>{text}<br><sub>Why it matters: {why}</sub>"
+
+
+def in_plain_words(tool, f):
+    """What is wrong and how to fix it, for a finding that isn't about a package."""
+    if tool in ("gitleaks", "trivy"):
+        return md(f["title"]), "Replace this secret first, then remove it: everyone can read the git history."
+    rule = re.split(r"[./]", f["id"])[-1]
+    name = f"[{md(rule)}]({f['link']})" if f["link"] else md(rule)
+    if words := PLAIN_WORDS.get(tool, {}).get(rule):
+        return words[0], f"{words[1]} (Rule: {name})"
+    return md(f["title"]), f"See the rule: {name}"
+
+
 def rows_of(report):
     """One row per finding; one per package, however many vulnerabilities it has."""
+    tool = report["tool"]
+    headline, why = CHECKS[tool]
     rows, packages = [], collections.defaultdict(list)
     for f in report["new"]:
         if "package" in f:
             packages[f["package"], f["version"], f["path"]].append(f)
-        else:
-            advice = ("Replace this secret first, then remove it: everyone can read the git history."
-                      if report["tool"] in ("gitleaks", "trivy") else
-                      f"See [{md(f['id'].rsplit('.', 1)[-1])}]({f['link']})" if f["link"] else f"See {md(f['id'])}")
-            rows.append({**f, "what": md(f["title"]), "advice": advice, "in_image": report["tool"] == "trivy"})
+            continue
+        if tool == "trivy":  # the only other thing it finds in an image
+            headline, why = "Password or key in the API image", "Everyone who can download the image can read it."
+        text, advice = in_plain_words(tool, f)
+        rows.append({**f, "what": explain(headline, text, why), "advice": advice, "in_image": tool == "trivy"})
+    headline, why = CHECKS[tool]
     for (name, version, path), found in packages.items():
         worst = min(found, key=lambda f: gate.SEVERITIES.index(f["severity"]))
         updates = {f["update"] for f in found if f["update"]}
         best = max(updates, key=number) if updates and all(map(number, updates)) else " / ".join(sorted(updates))
         some = "" if all(f["update"] for f in found) else " That leaves problems with no fix yet."
-        count = "1 known vulnerability" if len(found) == 1 else f"{len(found)} known vulnerabilities"
-        rows.append({**worst, "path": "" if report["tool"] == "trivy" else path, "line": 0,
+        text = (f"{md(name)} {md(version)} has {plural(len(found), 'known security problem')}, "
+                f"for example: {md(worst['title'])}")
+        rows.append({**worst, "path": "" if tool == "trivy" else path, "line": 0,
                      "action": "block" if any(f["action"] == "block" for f in found) else worst["action"],
-                     "what": f"**{md(name)} {md(version)}**: {count}, such as: {md(worst['title'])}",
+                     "what": explain(headline, text, why),
                      "advice": f"Update to {md(best)} or newer.{some}" if best else "No fixed version yet"})
     return rows
 
 
+def place_link(r, url):
+    if not r["path"] or r.get("in_image"):
+        return f"API image {md(r['path'])}".strip()
+    line = f"#L{r['line']}" if r["line"] else ""
+    name = md(r["path"]) + (f":{r['line']}" if r["line"] else "")
+    return f"[{name}]({url}/{urllib.parse.quote(r['path'])}{line})"
+
+
 def table(rows, url):
-    lines = ["| Severity | Problem | Where | What to do |", "|---|---|---|---|"]
-    for r in rows[:MAX_ROWS]:
-        where = f"API image {md(r['path'])}".strip()
-        if r["path"] and not r.get("in_image"):
-            line = f"#L{r['line']}" if r["line"] else ""
-            name = md(r["path"]) + (f":{r['line']}" if r["line"] else "")
-            where = f"[{name}]({url}/{urllib.parse.quote(r['path'])}{line})"
-        lines.append(f"| {r['severity'].capitalize()} | {r['what']} | {where} | {r['advice']} |")
-    if len(rows) > MAX_ROWS:
-        lines.append(f"\n…and {len(rows) - MAX_ROWS} more, under Security → Code scanning.")
+    """The same problem in several places is one row."""
+    same = collections.defaultdict(list)
+    for r in rows:
+        same[gate.LABELS[r["severity"]], r["what"], r["advice"]].append(place_link(r, url))
+    lines = ["| How serious | What is wrong | Where | How to fix it |", "|---|---|---|---|"]
+    for (label, what, advice), places in list(same.items())[:MAX_ROWS]:
+        where = "<br>".join(places[:MAX_PLACES])
+        if len(places) > MAX_PLACES:
+            where = f"{len(places)} places:<br>{where}<br>…and {len(places) - MAX_PLACES} more"
+        lines.append(f"| {label} | {what} | {where} | {advice} |")
+    if len(same) > MAX_ROWS:
+        lines.append(f"\n…and {len(same) - MAX_ROWS} more, under Security → Code scanning.")
     return lines
 
 
 def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def count(serious, smaller, mark=""):
+    """A table cell, such as "11 serious, 19 smaller"."""
+    parts = [f"{mark}**{serious} serious**"] * bool(serious) + [f"{smaller} smaller"] * bool(smaller)
+    return ", ".join(parts) or "None"
 
 
 def comment(folder, url, sha):
@@ -212,36 +252,43 @@ def comment(folder, url, sha):
     minor = [r for r in rows if not r["fails"]]
     fixed = sum(r["fixed"] for r in reports.values())
 
-    title = (f"❌ {plural(len(must), 'problem')} to fix" if must else
-             "⚠️ not complete" if missing else "✅ nothing to fix")
+    allowed = sum(r["severity"] in SERIOUS for r in minor)
+    title = (f"❌ {plural(len(must), 'serious problem')} to fix" if must else "⚠️ not complete" if missing else
+             f"⚠️ {plural(allowed, 'serious problem')} added, not blocking" if allowed else "✅ no new serious problems")
     lines = [f"## Security report: {title}", ""]
     if missing:
-        lines += [f"**Could not check:** {', '.join(CHECKS[t] for t in missing)}. Open the failed check for the "
+        lines += [f"**Could not check:** {', '.join(gate.CHECKS[t][0] for t in missing)}. Open the failed check for the "
                   "reason. This report says nothing about them.", ""]
     if must:
-        lines += ["### Added by this pull request: must be fixed", "", *table(must, url), ""]
-    elif not missing:
-        lines += ["This pull request adds no critical or high problems.", ""]
+        lines += ["### Fix these before you merge", "", "This pull request adds them.", "", *table(must, url), ""]
+    elif not missing and not allowed:
+        lines += ["This pull request adds no serious security problems.", ""]
     if minor:
-        lines += [f"<details><summary>{plural(len(minor), 'smaller problem')} added, good to fix</summary>", "",
+        kind = "problem" if allowed else "smaller problem"
+        lines += [f"<details><summary>{plural(len(minor), kind)} added: good to fix, but not blocking</summary>", "",
                   *table(minor, url), "", "</details>", ""]
     if fixed:
         lines += [f"🎉 This pull request also removes {plural(fixed, 'old problem')}.", ""]
-    lines += ["### All checks", "", "| Check | New, must fix | New, smaller | Old, must fix | Old, smaller |",
-              "|---|---|---|---|---|"]
-    for tool, name in CHECKS.items():
+    lines += ["### What we checked", "", "| Check | What it looks for | Added by this pull request | Was already there |",
+              "|---|---|---|---|"]
+    for tool in CHECKS:
+        name, looks_for = gate.CHECKS[tool]
         if tool in missing:
-            lines.append(f"| {name} (`{tool}`) | ⚠️ not checked | | | |")
+            lines.append(f"| **{name}** (`{tool}`) | {looks_for} | ⚠️ Not checked | ⚠️ Not checked |")
             continue
         rep = reports[tool]
         added = rows_of(rep)
-        block = sum(r["action"] == "block" for r in added)
-        lines.append(f"| {name} (`{tool}`) | {block} | {len(added) - block} "
-                     f"| {rep['old_block']} | {rep['old_other']} |")
-    lines += ["", "**Old** problems were there before this pull request. They keep the separate scan checks red, but "
-              "not the `Security report` check.", "",
+        serious = sum(r["severity"] in SERIOUS for r in added)
+        lines.append(f"| **{name}** (`{tool}`) | {looks_for} | {count(serious, len(added) - serious, '❌ ')} "
+                     f"| {count(rep['old_serious'], rep['old_smaller'])} |")
+    lines += ["", "- **Serious** (critical or high): an attacker could do real damage with it. A new one must be fixed "
+              "before merging.",
+              "- **Smaller** (medium or low): good to fix, but it stops nothing.",
+              "- **Was already there**: old problems, not caused by this pull request. The serious ones turn the separate "
+              "scan checks red, but not this report. "
+              f"[How to see and fix them]({url}/security/documentation/findings.md#fixing)", "",
               f"<sub>Checked commit {sha[:7]}. This comment updates after each push. "
-              f"[Fixing problems and false alarms]({url}/security/documentation/findings.md)</sub>", ""]
+              f"[Is a result wrong?]({url}/security/documentation/findings.md#false-alarms)</sub>", ""]
     return "\n".join(lines), 1 if must else 2 if missing else 0
 
 
