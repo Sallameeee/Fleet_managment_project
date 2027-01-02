@@ -1,0 +1,12 @@
+engine:
+  kind: modern_ebpf
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+priority: notice
+stdout_output:
+  enabled: true
+syslog_output:
+  enabled: false
+webserver:
+  enabled: false

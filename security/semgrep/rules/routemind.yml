@@ -1,0 +1,22 @@
+rules:
+  - id: routemind-secret-literal-fallback
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A signing secret falls back to a value written in the source. If the
+      setting is missing, anyone who can read the code can forge tokens. Refuse
+      to start instead.
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+    patterns:
+      - pattern-either:
+          - pattern: os.getenv($NAME, "$VALUE")
+          - pattern: os.environ.get($NAME, "$VALUE")
+          - pattern: os.getenv($NAME) or ... or "$VALUE"
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(SECRET|PRIVATE_KEY|SERVICE_KEY|PASSWORD).*
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: .+

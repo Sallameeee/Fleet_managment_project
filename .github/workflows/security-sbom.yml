@@ -1,0 +1,57 @@
+name: "Security: SBOM"
+
+# Syft inventories in CycloneDX and SPDX. Publishing a GitHub release attaches them
+# to it. The inventory of each published image is also signed and stored next to
+# the image by backend-container.yml.
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-sbom-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Build the API image
+        run: docker build --quiet --tag routemind-api:sbom fleet-management
+      - name: Make the inventories
+        run: |
+          security/scripts/sbom.sh image routemind-api:sbom backend
+          security/scripts/sbom.sh source fleet-dashboard dashboard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: security/reports/*.json
+          if-no-files-found: error
+          retention-days: 90
+
+  attach-to-release:
+    if: github.event_name == 'release'
+    needs: sbom
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # add files to the release
+    steps:
+      - name: Attach the inventories to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "sbom-$GITHUB_SHA" --dir sbom
+          gh release upload "$TAG" sbom/*.json --clobber

@@ -1,0 +1,31 @@
+# Falco on ONE Linux server that runs Docker. Read README.md first.
+#   docker compose up -d
+# No ports are opened. Alerts are JSON lines in `docker compose logs falco`.
+name: security-falco
+
+services:
+  falco:
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    restart: unless-stopped
+    # The modern eBPF driver needs these three rights, not full --privileged.
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, SYS_RESOURCE, SYS_PTRACE]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 512m
+    cpus: 0.5
+    volumes:
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Names the container in each alert. Access to this socket is as powerful as
+      # root, and ":ro" doesn't change that: keep this file writable by root only.
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      # Single files: mounting the folders would hide settings that ship in the image.
+      - ./config.d/routemind.yaml:/etc/falco/config.d/routemind.yaml:ro
+      - ./rules.d/routemind.yaml:/etc/falco/rules.d/routemind.yaml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

@@ -1,0 +1,55 @@
+# Security gate policy, read by security/scripts/gate.py.
+#
+# mode: "report"  = show findings, never fail the build because of them
+#       "enforce" = fail the build when a finding's action is "block"
+# A scanner that could not run, or an invalid/expired exception, fails in both modes.
+mode = "report"
+
+# What to do per severity: "block", "track" or "report".
+[actions]
+critical = "block"
+high = "block"
+medium = "track"
+low = "report"
+
+[settings]
+# Critical/High vulnerabilities with no released fix: nobody can act on them yet.
+unfixed = "track"
+# An exception may not be valid for longer than this.
+max_exception_days = 180
+
+# Per tool: `mode` overrides the global mode, `default` is the severity used when
+# the tool reports none, `severity` overrides single rules (exact rule IDs).
+[tools.gitleaks]
+default = "critical"
+
+[tools.actionlint]
+default = "low"
+
+# Checkov's free version gives no severities, so they are decided here.
+[tools.checkov]
+default = "medium"
+
+[tools.checkov.severity]
+# Public data or full admin rights
+CKV_AWS_17 = "critical"   # database reachable from the internet
+CKV_AWS_20 = "critical"   # bucket readable by everyone
+CKV_AWS_57 = "critical"   # bucket writable by everyone
+CKV_AWS_62 = "critical"   # IAM policy allowing *:*
+CKV_AWS_63 = "critical"   # IAM policy allowing all actions
+# Real weaknesses on this kind of server
+CKV_AWS_8 = "high"        # disk not encrypted
+CKV_AWS_24 = "high"       # SSH open to the internet
+CKV_AWS_25 = "high"       # RDP open to the internet
+CKV_AWS_53 = "high"       # S3 public access block missing
+CKV_AWS_54 = "high"
+CKV_AWS_55 = "high"
+CKV_AWS_56 = "high"
+CKV_AWS_79 = "high"       # old EC2 metadata service allowed
+CKV_DOCKER_3 = "high"     # container runs as root
+# Expected for one public web server, or a cost choice
+CKV_AWS_88 = "low"        # public IP
+CKV_AWS_126 = "low"       # detailed monitoring
+CKV_AWS_135 = "low"       # EBS optimised
+CKV_AWS_144 = "low"       # cross-region replication
+CKV_DOCKER_2 = "low"      # HEALTHCHECK in the image

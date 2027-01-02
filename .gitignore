@@ -16,3 +16,6 @@ docs/*-import-report.md
 
 # Everything that names a client, its drivers or its people: reports and screenshots (local only, never commit)
 docs/private/
+
+# Security scan reports (security/scripts)
+security/reports/

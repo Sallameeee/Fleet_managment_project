@@ -1,0 +1,4 @@
+scan:
+  scanners: [vuln, secret]
+severity: [UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL]
+timeout: 10m

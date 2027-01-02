@@ -1,0 +1,14 @@
+title = "RouteMind secret scanning"
+
+[extend]
+useDefault = true
+
+# Supabase's new-style secret keys give full database access.
+[[rules]]
+id = "supabase-secret-key"
+description = "Supabase secret API key"
+regex = '''\bsb_secret_[A-Za-z0-9_-]{20,}'''
+keywords = ["sb_secret_"]
+
+# Accept a false positive by adding its fingerprint to .gitleaksignore, one per
+# line. Don't add broad path allowlists: history is scanned too.

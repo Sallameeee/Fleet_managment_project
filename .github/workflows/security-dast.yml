@@ -1,0 +1,86 @@
+name: "Security: web application (ZAP)"
+
+# Weekly: a passive scan of this code in throwaway containers on a closed network.
+# The staging scan starts by itself once the repository variable STAGING_URL is set.
+# Active (attack) scans run only when a person starts them with "active" ticked.
+# Production hosts are refused: security/zap/production-hosts.txt.
+on:
+  schedule:
+    - cron: "27 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to scan
+        type: choice
+        options: [local, staging]
+        default: local
+      active:
+        description: Send attack requests (never for production)
+        type: boolean
+        default: false
+      confirm_host:
+        description: "Active scan of staging only: type the staging host name"
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: security-dast
+  cancel-in-progress: false
+
+env:
+  ACTIVE: ${{ inputs.active && '--active' || '' }}
+
+jobs:
+  local:
+    if: github.event_name == 'schedule' || inputs.target == 'local'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Scan the app in throwaway containers
+        run: security/scripts/zap.sh local "$ACTIVE"
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-local
+          path: security/reports/zap-*
+          retention-days: 30
+
+  staging:
+    if: vars.STAGING_URL != '' && (github.event_name == 'schedule' || inputs.target == 'staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      STAGING_URL: ${{ vars.STAGING_URL }}
+      STAGING_API_URL: ${{ vars.STAGING_API_URL }}
+      CONFIRM_HOST: ${{ inputs.confirm_host }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Scan staging
+        run: security/scripts/zap.sh staging "$ACTIVE"
+      - name: Is the repository private?
+        id: repo
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" >> "$GITHUB_OUTPUT"
+      - name: Keep the reports
+        # Artifacts of a public repository can be downloaded by anyone signed in
+        # to GitHub, so weaknesses of a real server are kept only when private.
+        if: always() && steps.repo.outputs.private == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-staging
+          path: security/reports/zap-*
+          retention-days: 30

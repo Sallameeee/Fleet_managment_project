@@ -1,0 +1,31 @@
+# Handling findings
+
+| Severity | In enforce mode | Suggested time to fix |
+|---|---|---|
+| Critical | Blocks | 2 days |
+| High | Blocks, unless excepted | 7 days |
+| Medium | Tracked in code scanning | 30 days |
+| Low | Shown | When convenient |
+
+Critical and High vulnerabilities with no released fix are tracked instead of blocking. The fix times are a starting point for the team to agree on.
+
+## Fixing
+
+1. Open Security → Code scanning, or run the tool with `DETAILS=1`.
+2. Fix the cause:
+   - **Dashboard package:** `npm update <name>` in `fleet-dashboard`, then `npm run build` and a look at the app. For a package inside another package, update the outer one.
+   - **Python or system package:** rebuild the image. If it stays, raise the version in `requirements.txt` or the base image.
+   - **Code, Terraform, workflow:** follow the rule's link in the finding.
+   - **Secret:** replace it first, see [secret-rotation.md](secret-rotation.md). Deleting the line isn't enough.
+3. Run the same scan again before pushing.
+
+## False alarms
+
+Check that it really is one, and have a second person agree for Critical and High. Then use the narrowest option:
+
+1. **One place in the code:** `# nosemgrep: <rule-id>` with the reason, on that line.
+2. **One secret:** add its fingerprint from the Gitleaks report to `.gitleaksignore`.
+3. **Anything else:** an entry in `security/exceptions.toml` with a `path`.
+4. Dismiss the alert in code scanning with the same reason. The two lists aren't connected.
+
+Don't switch off a whole rule or folder because of one false alarm.

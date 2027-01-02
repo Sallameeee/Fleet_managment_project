@@ -1,0 +1,11 @@
+# Accepted findings. Process: security/documentation/exceptions.md
+# Every entry needs all fields below except `path`. Once `expires` has passed,
+# the build fails until the entry is removed or reviewed again.
+#
+# [[exception]]
+# tool = "trivy"                 # secrets=gitleaks, or the scanner's name
+# id = "CVE-2026-12345"          # rule or vulnerability ID, exactly as reported
+# path = "fleet-management/*"    # optional: only matching files
+# owner = "github-username"
+# reason = "The vulnerable function is never called; checked in PR #123."
+# expires = 2027-03-31

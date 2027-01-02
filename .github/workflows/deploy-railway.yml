@@ -17,14 +17,43 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    # Never deploy a failed CI run. A manual dispatch is an explicit redeploy.
+  verify-image:
+    # Was the image Railway is about to pull built and signed by our own workflow
+    # on main? Separate from the deploy job, so it never sees the Railway token.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        (github.event.workflow_run.head_branch == 'main' ||
         github.event.workflow_run.head_branch == 'CI'))
+    continue-on-error: ${{ vars.SIGNING_ENFORCE != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/fleet-management-backend:latest
+    steps:
+      # After a CI run this is the default branch, never the code of a pull request.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Verify the signature of the image to deploy
+        run: security/scripts/verify-image.sh "$IMAGE" "$GITHUB_REPOSITORY"
+
+  deploy:
+    needs: verify-image
+    # Never deploy a failed CI run. A manual dispatch is an explicit redeploy.
+    # An image without a valid signature stops here once SIGNING_ENFORCE is "true".
+    if: >-
+      !cancelled() &&
+      (needs.verify-image.result == 'success' ||
+       (needs.verify-image.result == 'failure' && vars.SIGNING_ENFORCE != 'true'))
     runs-on: ubuntu-latest
     env:
       # A Railway PROJECT token: it scopes every CLI call to the project +
