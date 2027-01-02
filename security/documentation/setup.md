@@ -1,10 +1,10 @@
 # Setup
 
-The scans on pull requests, on `main` and on a schedule work without any setup. Schedules and the "Run workflow" button appear once these files are on `main`. The steps below switch on the rest. They need an administrator of the GitHub repository.
+The scans on pull requests, and of `main` on a schedule, work without any setup. A merge starts no second scan. Schedules and the "Run workflow" button appear once these files are on `main`. The steps below switch on the rest. They need an administrator of the GitHub repository.
 
 ## 1. Make the checks count
 
-1. **Code scanning:** nothing to install. After the first run on `main`, findings are under Security → Code scanning.
+1. **Code scanning:** nothing to install. After the first scheduled scan, the findings of `main` are under Security → Code scanning.
 2. **Protect `main`** (Settings → Rules → Rulesets): require a pull request and block force pushes.
 3. **Clear or accept the findings** that fail the checks. Each run's summary shows how many are left.
 4. **Enforcement is on:** `mode = "enforce"` in `security/policy.toml`. To let one tool only report for a while, add `mode = "report"` under its section, such as `[tools.trivy]`.

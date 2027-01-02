@@ -1,7 +1,7 @@
 name: "Security: pull request"
 
 # All scans of a pull request, and one comment that tells its author which
-# problems it adds. On main and on a schedule the other security-*.yml run.
+# problems it adds. The other security-*.yml scan main on a schedule.
 on:
   pull_request:
 
