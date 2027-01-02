@@ -4,7 +4,8 @@
 #   AWS_REGION=eu-north-1 security/scripts/prowler.sh
 #
 # Credentials come from the environment (AWS_ACCESS_KEY_ID and so on). Use a
-# role with only SecurityAudit and ViewOnlyAccess. Prints counts; the full
+# role with only SecurityAudit and ViewOnlyAccess. Prints counts and applies
+# security/policy.toml; DETAILS=1 lists each finding. The full
 # report goes to $REPORT_DIR (security/reports) and describes real weaknesses,
 # so don't publish it.
 set -euo pipefail
@@ -31,11 +32,6 @@ if [[ "$rc" != 0 && "$rc" != 3 ]] || [[ ! -s "$WORK/out/prowler.ocsf.json" ]]; t
   exit 2
 fi
 cp "$WORK"/out/prowler.* "$OUT/"
-python3 - "$OUT/prowler.ocsf.json" <<'PY' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-import collections, json, sys
-rows = json.load(open(sys.argv[1], encoding="utf-8"))
-failed = collections.Counter(r["severity"] for r in rows if r.get("status_code") == "FAIL")
-print("### prowler\n\n| Severity | Failed checks |\n|---|---|")
-for sev in ("Critical", "High", "Medium", "Low"):
-    print(f"| {sev} | {failed[sev]} |")
-PY
+args=()
+if [[ "${DETAILS:-0}" == 1 ]]; then args+=(--details); fi
+python3 security/scripts/gate.py scan prowler "$OUT/prowler.ocsf.json" "${args[@]}"

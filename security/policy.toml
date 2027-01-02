@@ -24,8 +24,13 @@ max_exception_days = 180
 [tools.gitleaks]
 default = "critical"
 
+# It gives no severities: a broken workflow is serious, a shell style hint is not.
 [tools.actionlint]
-default = "low"
+default = "high"
+
+[tools.actionlint.severity]
+shellcheck = "low"
+pyflakes = "low"
 
 # Checkov's free version gives no severities, so they are decided here.
 [tools.checkov]

@@ -105,6 +105,16 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate({"@programName": "ZAP", "site": [{"alerts": [alert]}]}, tool="zap"), 0)
         self.assertEqual(self.run_gate({"@programName": "ZAP", "site": []}, tool="zap", mode="report"), 2)
 
+    def test_prowler_report(self):
+        row = {"status_code": "FAIL", "severity": "High", "metadata": {"event_code": "s3_public"},
+               "resources": [{"uid": "arn:aws:s3:::a"}], "status_detail": "x"}
+        self.assertEqual(self.run_gate([row], tool="prowler"), 1)
+        self.assertEqual(self.run_gate([{**row, "status_code": "PASS"}], tool="prowler"), 0)
+        self.assertEqual(self.run_gate([{**row, "severity": "Medium"}], tool="prowler"), 0)
+        self.assertEqual(self.run_gate([{**row, "severity": "Informational"}], tool="prowler"), 0)
+        self.assertEqual(self.run_gate([{**row, "severity": "Odd"}], tool="prowler", mode="report"), 2)
+        self.assertEqual(self.run_gate([], tool="prowler", mode="report"), 2)
+
     def test_exception_applies_to_its_tool_id_and_path_only(self):
         ok = EXCEPTION.format(expires="2027-03-01", extra='path = "app/*"')
         self.assertEqual(self.run_gate(sarif(score=9.8), exceptions=ok), 0)

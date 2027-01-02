@@ -100,9 +100,23 @@ def zap_findings(sites):
             for site in sites for a in site["alerts"]]
 
 
+def prowler_findings(rows):
+    if not rows:
+        raise ValueError("Prowler checked nothing")
+    return [{"id": r["metadata"]["event_code"], "line": 0, "unfixed": False,
+             "severity": {"informational": "low"}.get(r["severity"].lower(), r["severity"].lower()),
+             "path": (r.get("resources") or [{}])[0].get("uid", ""), "text": r.get("status_detail") or ""}
+            for r in rows if r["status_code"] == "FAIL"]
+
+
 def read_findings(report, tool_policy):
     try:
         data = json.loads(report.read_text("utf-8"))
+        if isinstance(data, list):  # Prowler's OCSF format
+            findings = prowler_findings(data)
+            if unknown := {f["severity"] for f in findings} - set(SEVERITIES):
+                raise ValueError(f"unknown severity {sorted(unknown)}")
+            return findings
         if "@programName" in data:  # ZAP's own JSON format
             if not data["site"]:
                 raise ValueError("ZAP reached no site")
