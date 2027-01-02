@@ -15,7 +15,7 @@ import { PlaceSearch } from "./places";
 import { TrackerFact } from "./itrack";
 import { DriverRating } from "./rating";
 import { paceOfTrip, paceText } from "./pace";
-import { useGet, useTransport } from "./store";
+import { OwnNames, useGet, useTransport } from "./store";
 import { DirMark, LEAVE, LICENCE, agree, fleet, hoursText, linesN, offText, tripsN } from "./words";
 
 type Kind = "driver" | "vehicle";
@@ -37,7 +37,11 @@ export function expiry(d: string | null | undefined, tx: (e: string, a: string) 
   return { tone: days < 0 ? "bad" : days <= 30 ? "warn" : "none", text: days < 0 ? tx(`Expired ${s}`, `انتهت ${s}`) : s };
 }
 
-export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id: string; onClose: () => void; onMessage?: () => void }) {
+export function PersonDrawer(p: { kind: Kind; id: string; onClose: () => void; onMessage?: () => void }) {
+  return <OwnNames><Person {...p} /></OwnNames>;
+}
+
+function Person({ kind, id, onClose, onMessage }: { kind: Kind; id: string; onClose: () => void; onMessage?: () => void }) {
   const { tx, lang } = useT();
   const { refs, me, reload } = useTransport();
   const toast = useToast();
@@ -141,12 +145,37 @@ export function PersonDrawer({ kind, id, onClose, onMessage }: { kind: Kind; id:
   );
 }
 
+/** The written hours of a driver, and the ones he really had. */
+export type Gap = { driver: string; start: number | null; end: number | null; was_start: [number, number]; was_end: [number, number]; day: string; days: number };
+/** Both, and the two answers: the real hours with one press, or leave them. Nothing changes without it. */
+export function HoursGap({ g, can, onDone }: { g: Gap; can: boolean; onDone: () => void }) {
+  const { tx, lang } = useT();
+  const { reload } = useTransport();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const late = g.start != null && g.start > g.was_start[1], on = dayName(g.day, lang, { weekday: "long", day: "numeric", month: "long" });
+  const answer = async (take: boolean) => {
+    setBusy(true);
+    try { await act(`/learned/driver/${g.driver}/hours`, { take }, "PUT"); await reload(); onDone(); if (take) toast.success(tx("His hours were changed", "تغيّرت مواعيده")); } catch (e) { toast.error((e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <div className="py-1.5 text-[14px]">
+      {g.start != null && <p className="text-body">{late ? tx(`Written to start at ${clock(g.was_start[0], "en")}, but on the last days known his first arrival was never before ${clock(g.start, "en")}.`, `مكتوب أنه يبدأ ${clock(g.was_start[0], lang)}، لكن أول حضور له في الأيام المحفوظة لم يكن قبل ${clock(g.start, lang)}.`)
+        : tx(`Written to start at ${clock(g.was_start[0], "en")}, but on ${on} his first arrival was at ${clock(g.start, "en")}.`, `مكتوب أنه يبدأ ${clock(g.was_start[0], lang)}، لكن أول حضور له ${on} كان ${clock(g.start, lang)}.`)}</p>}
+      {g.end != null && <p className="text-body">{tx(`Written to end at ${clock(g.was_end[1], "en")}, but his last trip went on until ${clock(g.end, "en")}.`, `مكتوب أنه ينتهي ${clock(g.was_end[1], lang)}، لكن آخر رحلة له كانت ${clock(g.end, lang)}.`)}</p>}
+      {can && <div className="mt-2.5 flex flex-wrap gap-2"><button type="button" className="btn btn-line btn-sm" disabled={busy} onClick={() => void answer(true)}>{g.start != null && g.end != null ? tx(`Write ${clock(g.start, "en")} to ${clock(g.end, "en")}`, `اكتبها من ${clock(g.start, lang)} إلى ${clock(g.end, lang)}`) : g.start != null ? tx(`Write ${clock(g.start, "en")}`, `اكتب أنه يبدأ ${clock(g.start, lang)}`) : tx(`Write ${clock(g.end!, "en")}`, `اكتب أنه ينتهي ${clock(g.end!, lang)}`)}</button>
+        <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => void answer(false)}>{tx("Leave them", "اتركها كما هي")}</button></div>}
+    </div>
+  );
+}
+
 /** Where he usually goes, learned from the days before, and the last word: a person's. */
 function Areas({ d, can }: { d: Driver; can: boolean }) {
   const { tx, lang } = useT();
   const { refs, reload } = useTransport();
   const toast = useToast();
-  const known = useGet<{ days: number; areas: { zone: string; trips: number; share: number }[] }>(`/learned/driver/${d.id}`);
+  const known = useGet<{ days: number; gap?: Gap | null; areas: { zone: string; trips: number; share: number }[] }>(`/learned/driver/${d.id}`);
   const [mine, setMine] = useState<Record<string, "own" | "never">>(d.areas ?? {});
   const [full, setFull] = useState(false);
   const put = async (zone: string, v: string) => {
@@ -159,7 +188,8 @@ function Areas({ d, can }: { d: Driver; can: boolean }) {
   ids.sort((a, b) => rank(b) - rank(a) || n(b) - n(a));
   const times = (k: number) => (lang === "ar" ? (k === 1 ? "راحها مرة واحدة" : k === 2 ? "راحها مرتين" : `راحها ${num(k, lang)} ${agree(k, "", "", "مرات", "مرة")}`) : `been there ${k === 1 ? "once" : `${k} times`}`);
   const show = full ? ids : ids.slice(0, 6), others = (refs.raw.zones ?? []).filter((z) => !z.archived_at && !ids.includes(z.id));
-  return (
+  return (<>
+    {known.data?.gap && <Block title={tx("His hours", "مواعيده")}><HoursGap g={known.data.gap} can={can} onDone={() => void known.reload()} /></Block>}
     <Block title={tx("Areas", "مناطقه")} action={known.data?.days ? <span className="text-[13px] text-muted">{tx(`from ${known.data.days} ${known.data.days === 1 ? "day" : "days"}`, `من ${known.data.days === 1 ? "يوم واحد" : known.data.days === 2 ? "يومين" : `${num(known.data.days, lang)} ${agree(known.data.days, "", "", "أيام", "يومًا")}`}`)}</span> : null}>
       {!known.data && !known.error ? <Sk w="60%" className="my-3" /> : !ids.length ? <p className="py-2 text-[13px] text-muted">{tx("Nothing is known yet.", "لا نعرف شيئًا بعد.")}</p>
         : <ul className="divide-y divide-line">{show.map((z) => <li key={z} className="flex items-center gap-3 py-2 text-[13.5px]">
@@ -174,7 +204,7 @@ function Areas({ d, can }: { d: Driver; can: boolean }) {
         {can && others.length > 0 && <select className="field field-sm !w-[170px]" value="" aria-label={tx("Add an area", "أضف منطقة")} onChange={(e) => e.target.value && void put(e.target.value, "own")}><option value="">{tx("Add an area", "أضف منطقة")}</option>
           {refs.sites.map((s) => { const zs = others.filter((z) => z.site_id === s.id); return zs.length ? <optgroup key={s.id} label={s.name}>{zs.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</optgroup> : null; })}</select>}
       </div>
-    </Block>
+    </Block></>
   );
 }
 

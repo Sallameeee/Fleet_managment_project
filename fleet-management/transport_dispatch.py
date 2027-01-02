@@ -246,7 +246,7 @@ def build(org_id: str, day: date, *, keep: str = "given", now: Optional[int] = N
         if p["status"] == "removed":
             continue
         wins = _windows(refs, p, day, night, cut, turn, base)
-        x = {"id": did, "name": p["name"] or "", "bus": bus_of[did], "car_only": bool(p.get("private_car")), "home": _point({"lat": p.get("home_lat"), "lng": p.get("home_lng")}),
+        x = {"id": did, "name": refs.name_on(did, day), "bus": bus_of[did], "car_only": bool(p.get("private_car")), "home": _point({"lat": p.get("home_lat"), "lng": p.get("home_lng")}),
              "absent": did in absent, "away": [[part_d[did], None]] if did in part_d else [], "windows": wins, "only_given": _hours(p) is None}
         if x["home"]:
             x["home"]["name"] = p.get("home_name") or ""
@@ -686,6 +686,18 @@ def of_day(org_id: str, day: date) -> list:
     return tc.rows(supabase.table("tr_dispatch").select(HEAD).eq("org_id", org_id).eq("plan_date", day.isoformat()).order("created_at", desc=True).limit(50))
 
 
+def before_asking(org_id: str, day: date) -> dict:
+    """What a person should know before asking for a plan. late: {n, of}, the trips of this running day that a plan would leave out because
+    their time has passed; hours: the drivers whose written hours are far from the ones they really had."""
+    now, over = clock(org_id, day)
+    refs, cfg = tc.refs(org_id), tc.settings(org_id)["sheet"]
+    here, rows = scope(refs), [r for r in tp.get_day(org_id, day).rows.values() if rules.live(r)]
+    open_ = [r for r in rows if r.get("site_id") and (here is None or r["site_id"] in here) and not r.get("driver_id") and not r.get("outside")]
+    latest = lambda r: r["depart_min"] + (cfg["leave_within_min"] if r["direction"] == "out" else 0)                # noqa: E731
+    late = 0 if now is None or over else sum(latest(r) < now + NOTICE_MIN for r in open_)
+    return {"late": {"n": late, "of": len(open_)} if late else None, "hours": [] if over or not refs.sites else learn.gaps(refs, day)}
+
+
 def _read(org_id: str, pid: str, cols: str = "*") -> dict:
     r = tc.rows(supabase.table("tr_dispatch").select(cols).eq("org_id", org_id).eq("id", pid).limit(1))
     tc.need(bool(r), 404, "This plan does not exist.")
@@ -709,6 +721,10 @@ def _full(org_id: str, day: date, r: dict) -> dict:
     out = {**{k: v for k, v in r.items() if k not in x}, "changes": moves(x["was"], x["input"], r["plan"]), "outside": _outside(x["input"])}
     if r["kind"] == "day":
         out["steps"] = tc.rows(supabase.table("tr_dispatch_steps").select("n, ask, created_at, created_by_name").eq("dispatch_id", r["id"]).order("n"))
+    there = tp.get_day(org_id, day).rows
+    if x["was"] and not any(i in there and rules.live(there[i]) for i in x["was"]):
+        return {**out, "gone": True, "usable": {"ok": False, "code": "gone", "ar": "حُذف شيت هذه الخطة أو رُفع مكانه شيت آخر، فلا يمكن عرض رحلاتها.",
+                                                "en": "The sheet of this plan was removed or replaced, so its trips cannot be shown."}}
     if not r["applied_at"] or r["undone_at"]:
         out["usable"] = _usable(org_id, day, r, out["changes"], fresh=False)
     return out

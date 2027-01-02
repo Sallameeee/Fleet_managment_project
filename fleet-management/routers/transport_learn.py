@@ -52,6 +52,16 @@ def learned_drop(day: str, site: str, user: dict = Depends(tc.editor)):
     return learn.drop(tc.refs(user["org_id"]), user, _uuid(site), _day(day))
 
 
+class HoursIn(BaseModel):
+    take: bool                                               # the real hours, or the written ones as they are
+
+
+@router.put("/driver/{did}/hours")
+def learned_hours(did: str, body: HoursIn, user: dict = Depends(tc.editor)):
+    """The hours a driver really had, written for him because a person said so; or left aside, and not shown again."""
+    return learn.set_hours(tc.refs(user["org_id"], fresh=True), _uuid(did), body.take)
+
+
 @router.get("/driver/{did}")
 def learned_driver(did: str, user: dict = Depends(tc.caller)):
     return learn.of_driver(tc.refs(user["org_id"]), _uuid(did))

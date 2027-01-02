@@ -137,6 +137,7 @@ def known(refs: tc.Refs, day: date) -> list:
     got = [(r["other_name"], r["day"], r["zone_ids"]) for r in learn.lists(refs.org_id) if r.get("other_name")]
     got += [(r["name"], r["plan_date"], r["zone_ids"]) for r in tc.all_rows(lambda: supabase.table("tr_hired").select("name, plan_date, zone_ids").eq("org_id", refs.org_id)
                                                                          .not_.is_("name", "null").neq("plan_date", day.isoformat()).order("plan_date").order("n"))]
+    got += [(s["name"], d, []) for (_i, d), s in refs.stand_ins.items() if d != day.isoformat()]
     out: dict = {}
     for name, d, zones in got:
         k = tc.norm(name)
@@ -170,6 +171,8 @@ def name(org_id: str, day: date, n: int, user: dict, text: Optional[str]) -> dic
     text = tc.clean(text)[:60] or None
     if text:
         k = tc.norm(text)
+        if any(tc.norm(s["name"]) == k for (_i, d), s in refs.stand_ins.items() if d == day.isoformat()):
+            raise tc.bad("هذا الاسم يعمل مكان أحد السائقين في اليوم نفسه.", "This person works in a driver's place on this day.", 409)
         if any(o["n"] != n and tc.norm(o["name"]) == k for o in have if o["name"]):
             raise tc.bad("هذا الاسم مكتوب على سيارة أخرى في اليوم نفسه.", "This name is already on another vehicle of this day.", 409)
         if any(k == tc.norm(w) for d in refs.drivers.values() if d["status"] != "removed" for w in [d["name"], *(d.get("name_aliases") or [])]):

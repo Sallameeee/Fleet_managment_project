@@ -23,7 +23,7 @@ import { PublishDialog } from "./plan-publish";
 import { DriverMessage, ExtraDialog, HistoryDrawer } from "./plan-tools";
 import { AnswerDialog, UploadDialog, hourText, type Import } from "./sheet";
 import { StopList, useStations, type TripStops } from "./stations";
-import { useGet, useInsights, usePlan, useTransport, type Plan } from "./store";
+import { NamesOn, useGet, useInsights, usePlan, useTransport, type Plan } from "./store";
 import { agree, dirWord, driversN, fleet, issueText, issueTone, peopleN, rowsN, tripsN } from "./words";
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
@@ -34,6 +34,11 @@ const kindOf = (r: Row, few: number) => r.vehicle_kind ?? (r.expected != null &&
 type Open = null | "upload" | "add" | "copy" | "learn" | "history" | "publish" | "line" | "answer" | { trip: string } | { undo: Import } | { person: ["driver" | "vehicle", string] } | { message: string };
 
 export function SheetPlan() {
+  const { refs } = useTransport(), want = useSearchParams().get("day") ?? "";
+  return <NamesOn day={/^\d{4}-\d{2}-\d{2}$/.test(want) ? want : workday(refs, 1)}><SheetDay /></NamesOn>;
+}
+
+function SheetDay() {
   const { tx, lang } = useT();
   const { refs, me } = useTransport();
   const toast = useToast();

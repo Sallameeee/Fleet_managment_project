@@ -17,14 +17,16 @@ import { after, driversN, fleet, outsideN, tripsN } from "./words";
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 
 type Note = { text: string; mark: string; trips: number; state: "wait" | "changed" | "ready" | "sent"; again: boolean; copied_at: string | null; opened_at: string | null; sent_at: string | null; wa: string | null };
-export type GroupText = Note & { site: string; bare: number; bare_later: number; outside: number; unnamed: number; unnamed_trips: number };
-export type DriverText = Note & { driver: string; name: string; bus: string | null; from: number | null; hired?: boolean; phone: boolean };
-export type Texts = { day: string; groups: GroupText[]; drivers: DriverText[]; confirmed_at: string | null; confirmed_by: string | null; open: number; assigned: boolean };
+export type GroupText = Note & { key: string; site: string; sheet: string; dawn: boolean; bare: number; later: number; outside: number; unnamed: number; unnamed_trips: number };
+export type DriverText = Note & { driver: string; name: string; bus: string | null; from: number | null; hired?: boolean; for?: string | null; phone: boolean };
+export type Texts = { day: string; groups: GroupText[]; no_dawn: string[]; drivers: DriverText[]; confirmed_at: string | null; confirmed_by: string | null; open: number; assigned: boolean };
 type Any = GroupText | DriverText;
 /** The texts of a day as useGet holds them: read, and put back changed after a step. */
 export type Held = { data: Texts | null; error: string | null; loading: boolean; reload: () => Promise<void>; put: (d: Texts) => void };
 
-const keyOf = (x: Any) => ("driver" in x ? x.driver : x.site);
+const keyOf = (x: Any) => ("driver" in x ? x.driver : x.key);
+/** What a list is called: the day's own, or the early departures of the sheet before it. */
+const listName = (g: GroupText, site: string | undefined, tx: (e: string, a: string) => string) => (g.dawn ? tx(`Departures, ${site ?? ""}`, `انصرافات ${site ?? ""}`) : tx("The group list", "قائمة الجروب"));
 /** He may hold an old text, or his confirmed trips changed: he has to hear it again. */
 export const stale = (x: Note) => x.state === "changed" || x.again;
 /** The line above a plan whose messages are old: some wait for a new confirmation, or only to be sent again. */
@@ -153,17 +155,17 @@ export function Messages({ day, held, onClose, start = null }: { day: string; he
   const { refs } = useTransport();
   const [at, setAt] = useState<string | null>(start);
   const d = held.data;
-  const one = d ? d.drivers.find((x) => x.driver === at) ?? d.groups.find((x) => x.site === at) ?? null : null;
+  const one = d ? d.drivers.find((x) => x.driver === at) ?? d.groups.find((x) => x.key === at) ?? null : null;
   // the sheet's early departures are in the next plan day: they get their drivers with it
   const cut = refs.raw.settings.sheet?.cutoff_min ?? 180, next = dayName(addDays(day, 1), lang, { weekday: "long" });
-  const later = (g: GroupText) => g.bare_later > 0 && tx(`, ${g.bare_later === g.bare ? "all" : num(g.bare_later, "en")} of them after ${clock(cut, "en")}, shared out with ${next}'s plan`, `، ${g.bare_later === g.bare ? "كلها" : `منها ${num(g.bare_later, lang)}`} بعد ${clock(cut, lang)} وتُوزَّع مع خطة ${next}`);
+  const later = (g: GroupText) => g.later > 0 && <span className="block">{tx(`${tripsN(g.later, "en")} after ${clock(cut, "en")} get their names with ${next}'s plan`, `${tripsN(g.later, lang)} بعد ${clock(cut, lang)} تأخذ أسماءها مع توزيع ${next}`)}</span>;
   const cars = (g: GroupText) => tx(`${num(g.unnamed, "en")} outside vehicle${g.unnamed === 1 ? "" : "s"} without a name yet (${tripsN(g.unnamed_trips, "en")})`, `${outsideN(g.unnamed, lang)} بلا اسم حتى الآن (${tripsN(g.unnamed_trips, lang)})`);
-  const bare = (g: GroupText) => (g.bare + g.unnamed > 0 ? <>{g.unnamed > 0 && <span className="block">{cars(g)}</span>}{g.bare > 0 && <span className="block">{tx(`${tripsN(g.bare, "en")} without a driver`, `${tripsN(g.bare, lang)} بلا سائق`)}{later(g)}</span>}</> : tx("Every trip has a name", "لكل رحلة اسم"));
+  const bare = (g: GroupText) => (g.bare + g.unnamed + g.later > 0 ? <>{g.unnamed > 0 && <span className="block">{cars(g)}</span>}{g.bare > 0 && <span className="block">{tx(`${tripsN(g.bare, "en")} without a driver`, `${tripsN(g.bare, lang)} بلا سائق`)}</span>}{later(g)}</> : tx("Every trip has a name", "لكل رحلة اسم"));
   const draft = (x: Any) => x.state === "wait" || x.state === "changed";
   const line = (x: DriverText) => (
     <li key={x.driver} className="tr-item !gap-3">
       <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setAt(x.driver)}>
-        <span className="block truncate text-[14.5px] text-fg hover:underline"><bdi>{x.name}</bdi></span>
+        <span className="block truncate text-[14.5px] text-fg hover:underline"><bdi>{x.name}</bdi>{x.for && <span className="text-muted"> {tx("for", "مكان")} <bdi>{x.for}</bdi></span>}</span>
         {x.state === "ready" || x.state === "sent" || x.state === "changed" ? <span className="block text-[13px]"><State x={x} /></span> : null}
         {(x.state === "wait" || x.state === "ready" && !x.again && !x.opened_at && !x.copied_at) && <span className="block truncate text-[13px] text-muted">{tripsN(x.trips, lang)}{x.hired && <>{sep(lang)}{tx("from outside", "من الخارج")}</>}{x.bus && <>{sep(lang)}{tx("bus", fleet(refs).bus)} <bdi className="tnum">{x.bus}</bdi></>}</span>}
         {!x.phone && x.state !== "sent" && <span className="block text-[13px] text-warn">{draft(x) ? tx("No phone number", "لا يوجد رقم هاتف") : tx("No phone number: copy the message", "لا يوجد رقم هاتف: انسخ الرسالة")}</span>}
@@ -174,7 +176,7 @@ export function Messages({ day, held, onClose, start = null }: { day: string; he
   if (one) {
     const driver = "driver" in one, back = () => (start ? onClose() : setAt(null));
     return (
-      <Drawer open onClose={onClose} width={500} title={<>{!start && <button type="button" className="btn btn-icon btn-sm -ms-1.5 me-1.5 align-middle" aria-label={tx("Back to the messages", "رجوع إلى الرسائل")} onClick={back}><Ic n="back" size={16} flip /></button>}<bdi>{driver ? one.name : tx("The group list", "قائمة الجروب")}</bdi>
+      <Drawer open onClose={onClose} width={500} title={<>{!start && <button type="button" className="btn btn-icon btn-sm -ms-1.5 me-1.5 align-middle" aria-label={tx("Back to the messages", "رجوع إلى الرسائل")} onClick={back}><Ic n="back" size={16} flip /></button>}<bdi>{driver ? one.name : listName(one, refs.site.get(one.site)?.name, tx)}</bdi>{driver && one.for && <span className="font-normal text-muted"> {tx("for", "مكان")} <bdi>{one.for}</bdi></span>}
         <span className="block text-[13.5px] font-normal"><State x={one} /></span></>}
         footer={<div className="flex flex-wrap items-center gap-x-4 gap-y-2">{!driver && <><Legend /><span className="w-full text-[13.5px] text-muted">{bare(one)}</span></>}{driver && !one.phone && <span className="w-full text-[13.5px] text-warn">{tx("No phone number is saved for this driver, so WhatsApp cannot open on his chat. Copy the message.", "لا يوجد رقم هاتف مسجل لهذا السائق، فلا يمكن فتح محادثته في واتساب. انسخ الرسالة.")}</span>}
           {draft(one) ? <span className="text-[13.5px] text-muted">{tx("Not confirmed yet: this text is only for reading.", "غير مؤكَّدة بعد: هذا النص للقراءة فقط.")} {!start && <button type="button" className="link" onClick={back}>{tx("Back to confirm", "رجوع للتأكيد")}</button>}</span> : <Send x={one} day={day} held={held} />}</div>}>
@@ -188,12 +190,13 @@ export function Messages({ day, held, onClose, start = null }: { day: string; he
       {held.error && !d ? <ErrorNote onRetry={() => void held.reload()}>{held.error}</ErrorNote> : !d ? <div className="space-y-4">{[1, 2, 3, 4].map((i) => <Sk key={i} w={`${90 - i * 6}%`} h={36} />)}</div> : <>
         <Gate d={d} day={day} held={held} />
         {d.groups.map((g) => (
-          <section key={g.site} className="mb-8">
-            <h3 className="t-sec">{tx("The group list", "قائمة الجروب")}{d.groups.length > 1 && <span className="text-muted">{sep(lang)}{refs.site.get(g.site)?.name}</span>}</h3>
+          <section key={g.key} className="mb-8">
+            <h3 className="t-sec">{listName(g, refs.site.get(g.site)?.name, tx)}{g.dawn ? <span className="font-normal text-muted">{sep(lang)}{tx(`the sheet of ${dayName(g.sheet, "en", { weekday: "long" })}`, `شيت ${dayName(g.sheet, lang, { weekday: "long" })}`)}</span> : new Set(d.groups.map((x) => x.site)).size > 1 && <span className="text-muted">{sep(lang)}{refs.site.get(g.site)?.name}</span>}</h3>
             <p className="mb-2 mt-1 text-[14px] text-muted">{bare(g)}</p>
             <Legend />
-            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2"><Send x={g} day={day} held={held} /><button className={cx("btn", draft(g) ? "btn-line" : "btn-quiet")} onClick={() => setAt(g.site)}>{tx("Read it", "اقرأها")}</button><span className="w-full text-[13px]"><State x={g} /></span></div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2"><Send x={g} day={day} held={held} /><button className={cx("btn", draft(g) ? "btn-line" : "btn-quiet")} onClick={() => setAt(g.key)}>{tx("Read it", "اقرأها")}</button><span className="w-full text-[13px]"><State x={g} /></span></div>
           </section>))}
+        {(d.no_dawn ?? []).map((i) => <p key={i} className="mb-8 max-w-[60ch] text-[14px] text-muted">{tx(`There is no second list for ${refs.site.get(i)?.name ?? ""}: the sheet of ${dayName(addDays(day, -1), "en")}, which holds this morning's early departures, is not in the system.`, `لا توجد قائمة انصرافات ${refs.site.get(i)?.name ?? ""}: شيت ${dayName(addDays(day, -1), lang)}، وفيه انصرافات فجر هذا اليوم، غير موجود في النظام.`)}</p>)}
         <Part title={tx("Tell them again", "أبلغهم من جديد")} xs={again} />
         <Part title={to.some((x) => x.state === "ready") ? tx("Ready to send", "جاهزة للإرسال") : tx("The drivers", "السائقون")} xs={to} />
         <Part title={tx("Sent", "أُرسلت")} xs={sent} />

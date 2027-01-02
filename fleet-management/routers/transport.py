@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 import transport_core as tc
 import transport_import as imp
+import transport_learn as learn
 import transport_lines as tl
 import transport_msgs as msgs
 import transport_paste as paste
@@ -95,7 +96,7 @@ def refs_out(r: tc.Refs, money: bool) -> dict:
                      "off": r.driver_off(d["id"], today) if d["status"] != "removed" else None} for d in r.drivers.values()],
         "vehicles": [{**{k: v for k, v in v_.items() if k not in ("org_id", "vehicle_id")}, "off": r.vehicle_off(v_["id"], today) if v_["status"] != "removed" else None}
                      for v_ in r.vehicles.values()],
-        "absences": r.absences, "holidays": r.holidays, "prefs": r.prefs,
+        "absences": r.absences, "stand_ins": [{"driver_id": i, "day": d, "name": s["name"], "created_at": s["created_at"]} for (i, d), s in r.stand_ins.items() if d >= (today - timedelta(days=31)).isoformat()], "holidays": r.holidays, "prefs": r.prefs,
         "sites": [{k: v for k, v in s.items() if k not in ("org_id", "created_by", "created_at")} for s in r.sites.values() if not s.get("archived_at")],
         "zones": [{k: v for k, v in z.items() if k not in ("org_id", "created_by", "created_at")} for z in r.zones.values()],
     }
@@ -426,6 +427,38 @@ def absence_add(body: AbsenceIn, user: dict = Depends(tc.editor)):
     _replan(user["org_id"])
     r = tc.refs(user["org_id"])
     return {"ids": [x["id"] for x in rows], "holds": {i: people.holds(r, body.kind, i) for i in ids[:20]}}
+
+
+class StandInIn(BaseModel):
+    day: date
+    driver: str
+    name: Optional[str] = Field(None, max_length=60)         # empty = nobody any more
+
+
+@router.put("/stand-ins")
+def stand_in(body: StandInIn, user: dict = Depends(tc.editor)):
+    """Who works in a driver's place on one day: with his bus, his hours and his usual day, under his own name."""
+    org, r = user["org_id"], tc.refs(user["org_id"], fresh=True)
+    d = r.drivers.get(body.driver)
+    tc.need(d is not None and d["status"] == "active", 404, "Driver not found.")
+    if body.day < tc.today() - timedelta(days=1):
+        raise tc.bad("انتهى هذا اليوم.", "This day is over.", 409)
+    name = (tc.clean(body.name) or "")[:60].strip()
+    if name:
+        k, day = tc.norm(name), body.day.isoformat()
+        tc.need(bool(k), 422, "Write a name.")
+        if any(k == tc.norm(w) for x in r.drivers.values() if x["status"] != "removed" for w in [x["name"], *(x.get("name_aliases") or [])]):
+            raise tc.bad("هذا الاسم لأحد سائقي الشركة، وله رحلاته في اليوم نفسه. اكتب اسم شخص آخر.", "This is one of the company's own drivers, who has a day of their own. Write somebody else.", 409)
+        if any(i != body.driver and x == day and tc.norm(s["name"]) == k for (i, x), s in r.stand_ins.items()) \
+                or any(tc.norm(v["name"]) == k for v in tc.rows(supabase.table("tr_hired").select("name").eq("org_id", org).eq("plan_date", day).not_.is_("name", "null"))):
+            raise tc.bad("هذا الاسم مكتوب في مكان آخر في اليوم نفسه.", "This name already has other work on this day.", 409)
+    supabase.table("tr_stand_ins").delete().eq("org_id", org).eq("plan_date", body.day.isoformat()).eq("driver_id", body.driver).execute()
+    if name:
+        supabase.table("tr_stand_ins").insert({"org_id": org, "plan_date": body.day.isoformat(), "driver_id": body.driver, "name": name, "created_by": user["id"], "created_by_name": user.get("name")}).execute()
+    tc.forget(org)
+    learn.forget(org)
+    _replan(org)
+    return {"ok": True, "name": name or None}
 
 
 @router.delete("/absences/{aid}")

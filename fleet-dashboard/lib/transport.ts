@@ -21,12 +21,14 @@ export type Site = { id: string; name: string; words: string[]; lat: number | nu
 export type Zone = { id: string; site_id: string; name: string; aliases: string[]; lat: number | null; lng: number | null; approx: boolean; always_with: string[]; fits_with: string[]; reserved?: boolean; reserved_name?: string | null; archived_at?: string | null };
 export type SheetRules = { seats: number; bus_from: number; before_min: number; leave_within_min: number; cutoff_min: number; stop_min: number };
 export type Bus = { id: string; no: string; plate: string | null; seats: number | null; model?: string | null; ownership?: string | null; contractor?: string | null; status: "active" | "maintenance" | "out" | "removed"; status_note?: string | null; licence_expiry?: string | null; off: Off };
-export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; from_min?: number | null; reason: string | null; note: string | null };
+export type Absence = { id: string; kind: "driver" | "vehicle"; subject_id: string; from_date: string; to_date: string | null; from_min?: number | null; reason: string | null; note: string | null; created_at?: string };
+/** Who works in a driver's place on one day. */
+export type StandIn = { driver_id: string; day: string; name: string; created_at: string };
 export type Holiday = { id: string; day: string; name: string; client_id: string | null };
 export type Pref = { id: string; kind: "prefer" | "avoid" | "never" | "note"; driver_id: string | null; vehicle_id: string | null; client_id: string | null; line_id: string | null; note: string | null; created_by_name?: string | null; created_at?: string };
 export type DispatchRules = { soft_hours: number; hard_hours: number; handover_min: number; margin_min: number; drive_pct: number; car_riders?: number; hard_gap_min?: number; sites?: string[] };
 export type Settings = { turnaround_min: number; rest_hours: number; day_hours: number; late_min: number; unconfirmed_min: number; prepare_hour: number; confirm_required: boolean; whatsapp: { on_publish: boolean; only_unconfirmed: boolean; remind_min: number }; device_silent_min: number; office_phone: string | null; currency: string; sheet: SheetRules; dispatch?: DispatchRules };
-export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
+export type RefsRaw = { version: string | number; org: { name: string; is_demo: boolean }; settings: Settings; clients: Client[]; shifts: Shift[]; lines: Line[]; runs: Run[]; drivers: Driver[]; vehicles: Bus[]; absences: Absence[]; stand_ins?: StandIn[]; holidays: Holiday[]; prefs: Pref[]; sites?: Site[]; zones?: Zone[] };
 
 export type Issue = { code: string; sev: "stop" | "empty" | "warn"; ok?: boolean; other?: string; gap?: number; need?: number; known?: boolean; usual?: string | null; why?: string; until?: string | null; reason?: string | null; note?: string | null; seats?: number; want?: number; expected?: number | null; type?: string; on?: string; hours?: number; side?: string };
 export type Cover = { kind: "driver" | "swap" | "merged" | "helper"; from_driver_id?: string | null; reason?: string; by?: string; at?: string; ready_at?: string; merge_id?: string; for_line_id?: string; for_name?: string; late_min?: number };
@@ -173,14 +175,20 @@ export class Refs {
   get lines() { return this.raw.lines.filter((l) => l.active); }
   get clients() { return this.raw.clients.filter((c) => c.active && !c.archived); }
   /** The absence that covers the whole of that day; with a minute, also one that has begun by then. */
-  absence(kind: "driver" | "vehicle", id: string, day: string, minute = 0): Absence | undefined {
-    return this.raw.absences.find((a) => a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day) && (a.from_min == null || a.from_date < day || minute > a.from_min));
+  absence(kind: "driver" | "vehicle", id: string, day: string, minute = 0, after?: string): Absence | undefined {
+    return this.raw.absences.find((a) => (!after || (a.created_at ?? "") > after) && a.kind === kind && a.subject_id === id && a.from_date <= day && (!a.to_date || a.to_date >= day) && (a.from_min == null || a.from_date < day || minute > a.from_min));
+  }
+  standIn(id: string | null | undefined, day: string): StandIn | undefined { return (this.raw.stand_ins ?? []).find((s) => s.driver_id === id && s.day === day); }
+  /** The same names as they are on one day: a driver whose place somebody took is called by both names. */
+  on(day: string, name: (who: string, place: string) => string): Refs {
+    const by = new Map((this.raw.stand_ins ?? []).filter((s) => s.day === day).map((s) => [s.driver_id, s.name]));
+    return by.size ? new Refs({ ...this.raw, drivers: this.raw.drivers.map((d) => (by.has(d.id) ? { ...d, name: name(by.get(d.id)!, d.name) } : d)) }) : this;
   }
   driverOff(id: string | null | undefined, day: string, minute?: number): Off {
     const d = id ? this.driver.get(id) : undefined;
     if (!d || d.status === "removed") return { why: "left" };
     if (d.status === "suspended") return { why: "suspended", note: d.status_note };
-    const a = this.absence("driver", d.id, day, minute);
+    const s = this.standIn(d.id, day), a = this.absence("driver", d.id, day, minute, s?.created_at);       // somebody in his place makes up for what was written before
     return a ? { why: "leave", until: a.to_date, from_min: a.from_date === day ? a.from_min : null, reason: a.reason, note: a.note } : null;
   }
   busOff(id: string | null | undefined, day: string, minute?: number): Off {

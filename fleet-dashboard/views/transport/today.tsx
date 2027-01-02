@@ -11,7 +11,7 @@ import { Bus as Plate, Dot, Empty, ErrorNote, Ic, Menu, PageHeader, SearchBox, S
 import { useT } from "@/lib/i18n";
 import { fmtTime } from "@/lib/time";
 import { useToast } from "@/lib/toast";
-import { act, clock, dayName, fold, match, type Attention, type LiveState, type Row, type Tally } from "@/lib/transport";
+import { act, clock, dayName, fold, match, today, type Attention, type LiveState, type Row, type Tally } from "@/lib/transport";
 import { CoverSheet, useRoad } from "@/components/transport/cover";
 import { BusCard, attentionText, stateText, useBuses, useLiveDay, type LiveDay } from "@/components/transport/live";
 import { Filters, Pick } from "@/components/transport/filters";
@@ -19,7 +19,7 @@ import FleetMap, { type Fit } from "@/components/transport/map";
 import { PersonDrawer } from "@/components/transport/person";
 import { DriverMessage } from "@/components/transport/plan-tools";
 import { SetupGuide, SetupLine, useSetup } from "@/components/transport/setup";
-import { useTransport } from "@/components/transport/store";
+import { NamesOn, useTransport } from "@/components/transport/store";
 import { agree, DirMark, fleet, LineName, linesN, tripsN, untilText } from "@/components/transport/words";
 
 type State = "all" | "need" | "running" | "late" | "upcoming" | "done" | "missed";
@@ -38,6 +38,10 @@ const inState = (r: Row, s: LiveState | undefined, f: State): boolean => {
 };
 
 export default function TodayPage() {
+  return <NamesOn day={today()}><Today /></NamesOn>;
+}
+
+function Today() {
   const { tx, lang } = useT();
   const day = useLiveDay();
   const { live, rows, byId } = day;

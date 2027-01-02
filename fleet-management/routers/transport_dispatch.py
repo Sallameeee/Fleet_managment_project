@@ -31,7 +31,7 @@ def plan_ask(day: str, body: PlanIn, request: Request, user: dict = Depends(tc.e
 
 @router.get("/{day}")
 def plans_of_day(day: str, request: Request, user: dict = Depends(tc.caller)):
-    return packed(request, {"plans": td.of_day(user["org_id"], _day(day))})
+    return packed(request, {"plans": td.of_day(user["org_id"], _day(day)), **td.before_asking(user["org_id"], _day(day))})
 
 
 @router.get("/{day}/live")

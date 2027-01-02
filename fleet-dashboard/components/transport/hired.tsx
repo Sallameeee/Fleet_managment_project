@@ -13,7 +13,7 @@ import { useGet } from "./store";
 import { fleet, peopleN, tripsN } from "./words";
 
 type Car = Proposal["external"]["vehicles"][number];
-type Known = { name: string; days: number; zones: { zone: string; n: number }[] };
+export type Known = { name: string; days: number; zones: { zone: string; n: number }[] };
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 
 export function Outsiders({ cars: got, refs, rowOf, day, can, onTrip, onDone }: { cars: Car[]; refs: Refs; rowOf: (id: string) => Row | undefined; day: string; can: boolean; onTrip: (trip: string) => void; onDone: () => Promise<void> }) {
@@ -55,7 +55,7 @@ export function Outsiders({ cars: got, refs, rowOf, day, can, onTrip, onDone }: 
                 </button>
                 {can && <Popover width={330} trigger={({ open: on, toggle, ref }) => (
                   <button ref={ref} type="button" aria-haspopup="listbox" aria-expanded={on} onClick={toggle} className={cx("btn btn-sm shrink-0", c.name ? "btn-quiet" : "btn-line")}>{c.name ? tx("Change the name", "غيّر الاسم") : tx("Write the name", "اكتب الاسم")}</button>)}>
-                  {(close) => <Pick car={c} refs={refs} rowOf={rowOf} all={(names.data?.names ?? []).filter((k) => !used.has(fold(k.name)))} onPick={(name) => { close(); write(n, name); }} />}
+                  {(close) => <PickName car={c} refs={refs} rowOf={rowOf} all={(names.data?.names ?? []).filter((k) => !used.has(fold(k.name)))} onPick={(name) => { close(); write(n, name); }} />}
                 </Popover>}
               </div>
               {at && <ul className="pb-3">{c.trips.map((t) => { const r = rowOf(t.trip); return (
@@ -69,7 +69,7 @@ export function Outsiders({ cars: got, refs, rowOf, day, can, onTrip, onDone }: 
 }
 
 /** Type a name, or pick somebody who went there before. */
-function Pick({ car, refs, rowOf, all, onPick }: { car: Car; refs: Refs; rowOf: (id: string) => Row | undefined; all: Known[]; onPick: (name: string | null) => void }) {
+export function PickName({ car, refs, rowOf, all, onPick }: { car: Pick<Car, "trips" | "name">; refs: Refs; rowOf: (id: string) => Row | undefined; all: Known[]; onPick: (name: string | null) => void }) {
   const { tx, lang } = useT();
   const [q, setQ] = useState(""), [at, setAt] = useState(-1);
   const zones = car.trips.flatMap((t) => rowOf(t.trip)?.zone_ids ?? []), here = new Set(zones);

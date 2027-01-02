@@ -58,8 +58,8 @@ DEFAULTS: dict = {
                  "handover_min": 15,   # between two drivers of one bus
                  "margin_min": 0,      # kept free between two trips, on top of the drive and turnaround_min
                  "car_riders": 2,      # one of our drivers with a private car takes up to this many people, and rather no more than fill a car
-                 "early_pct": 30,      # what a departure after the cutoff of last night's sheet weighs against a trip of the day itself: companies
-                                       # leave those to others and keep their drivers for the morning (100 = the same as any trip)
+                 "early_pct": 15,      # what a departure after the cutoff of last night's sheet weighs against a trip of the day itself: companies
+                                       # keep their drivers for the morning, and give them those only where they fit (100 = the same as any trip)
                  "hard_gap_min": 60,   # two trips the same way, this close and in the crowded hours: the second gets the company's mark for a hard one (0 = never)
                  "drive_pct": 100,     # 110 = every drive is taken to be a tenth slower
                  "sites": []},         # the work sites whose trips are handed out ([] = all of them)
@@ -370,6 +370,7 @@ class Refs:
             prefs=lambda: all_rows(lambda: t("tr_prefs").select("*").eq("org_id", org_id).order("created_at").order("id")),
             overrides=lambda: all_rows(lambda: t("tr_overrides").select("*").eq("org_id", org_id).is_("cancelled_at", "null")
                                        .gte("to_date", d0).order("created_at").order("id")),
+            stand_ins=lambda: all_rows(lambda: t("tr_stand_ins").select("plan_date, driver_id, name, created_at").eq("org_id", org_id).order("plan_date").order("driver_id")),
         )
         self.org_id = org_id
         self.org = (got["org"] or [{}])[0]
@@ -395,6 +396,7 @@ class Refs:
             self.vehicles[v["id"]] = {**i, "id": v["id"], "no": v["bus_number"], "plate": v.get("plate_number"), "seats": v.get("capacity"),
                                       "status": i.get("status") or ("active" if v.get("is_active") else "out")}
         self.absences = got["absences"]
+        self.stand_ins = {(s["driver_id"], s["plan_date"]): s for s in got["stand_ins"]}
         self.holidays = got["holidays"]
         self.sites = {s["id"]: s for s in got["sites"]}
         self.zones = {z["id"]: z for z in got["zones"]}
@@ -409,9 +411,10 @@ class Refs:
 
     # -- availability on a day --
     def absence(self, kind: str, sid: Optional[str], day: date, minute: Optional[float] = None) -> Optional[dict]:
-        """The absence that covers the whole of that day; with a minute, also one that has begun by then."""
+        """The absence that covers the whole of that day; with a minute, also one that has begun by then. Somebody in his place makes up for
+        it, unless it was written after that: then this person is off too."""
         d, found = day.isoformat(), None
-        for a in self.absences:
+        for a in self._off(kind, sid, d):
             if a["kind"] == kind and a["subject_id"] == sid and a["from_date"] <= d and (a["to_date"] is None or a["to_date"] >= d):
                 since = a.get("from_min") if a["from_date"] == d else None
                 if since is None:
@@ -420,10 +423,23 @@ class Refs:
                     found = a
         return found
 
+    def _off(self, kind: str, sid: Optional[str], d: str) -> list:
+        s = self.stand_ins.get((sid, d)) if kind == "driver" else None
+        return [a for a in self.absences if a["created_at"] > s["created_at"]] if s else self.absences
+
+    def stand_in(self, did: Optional[str], day: date) -> Optional[str]:
+        """Who works in this driver's place that day."""
+        s = self.stand_ins.get((did, day.isoformat()))
+        return s["name"] if s else None
+
+    def name_on(self, did: Optional[str], day: date) -> str:
+        """The name of whoever drives this driver's trips that day."""
+        return self.stand_in(did, day) or (self.drivers.get(did) or {}).get("name") or ""
+
     def off_since(self, kind: str, sid: Optional[str], day: date) -> Optional[int]:
         """The minute of that day from which somebody is off, when he works before it."""
         d = day.isoformat()
-        return min((a["from_min"] for a in self.absences if a["kind"] == kind and a["subject_id"] == sid and a["from_date"] == d and a.get("from_min") is not None), default=None)
+        return min((a["from_min"] for a in self._off(kind, sid, d) if a["kind"] == kind and a["subject_id"] == sid and a["from_date"] == d and a.get("from_min") is not None), default=None)
 
     def driver_off(self, did: Optional[str], day: date, minute: Optional[float] = None) -> Optional[dict]:
         """Why a driver cannot work that day (or at that minute of it): {why, until, note} or None."""

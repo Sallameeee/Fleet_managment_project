@@ -130,3 +130,14 @@ No migration. Everything is kept in tables that already exist.
   confirms the day, and the server refuses it too. States: waiting, ready, sent, changed. "Sent" is only what the office marks. If a confirmed text
   changes, that driver must be confirmed and told again. All steps are rows of `tr_messages`. The system itself sends nothing.
 - The group list keeps its format: the same text as before on every real day that was compared.
+
+## The night as a whole: dawn list, stand-ins, real hours (2027-01-02)
+- A sheet's departures of 3 to 8 AM happen the next morning, so they get their names with the next day's plan. After that plan is made there
+  are two group lists: the day's own, and the departures of the sheet before (`transport_texts.lists`, key `dawn:<site id>` in `tr_messages`).
+  One confirmation covers both. When the sheet before is missing, one line says so and there is no second list.
+- Somebody in place of a driver, for one day: `tr_stand_ins` (migration 076), `PUT /transport/stand-ins`. The driver's id stays on the trips, and
+  only the name shown that day changes (`Refs.name_on`; on the pages `NamesOn` and `OwnNames`). There is no phone for him, so his message is
+  copied, never opened in WhatsApp. That day is not learned as the driver's own.
+- Written hours far from the real ones (two hours or more) are shown in the driver's page and before the plan is made. A person takes the real
+  ones or leaves them; `tr_drivers.hours_left` remembers that they were left.
+- A plan whose trips no longer exist says that its sheet was removed. Trips whose time has passed are counted before a plan is made.

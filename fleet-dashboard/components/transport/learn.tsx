@@ -13,7 +13,7 @@ import { useGet, useTransport } from "./store";
 import { agree, driversN } from "./words";
 
 type Line = { n: number; text: string; at: [Dir, number] | null; zones: string[]; driver: string | null; said: string; ask?: string[]; ask_place?: string; ask_line?: boolean };
-type Read = { lines: Line[]; understood: number; ours: number; asks: Line[]; others: { said: string; n: number; text: string }[]; hours: [Dir, number][]; no_hour: string[]; other_date: string[]; skipped: number; replaces: number };
+type Read = { lines: Line[]; understood: number; ours: number; asks: Line[]; others: { said: string; n: number; text: string }[]; hours: [Dir, number][]; no_hour: string[]; other_date: string[]; skipped: number; replaces: number; instead?: { said: string; of: string }[] };
 type FixIn = { kind: "driver" | "place" | "line"; said: string; driver?: string | null; zones?: string[]; skip?: boolean };
 export type LearnedDay = { day: string; site_id: string; site: string; lines: number; ours: number; drivers: number; arrivals: number; departures: number };
 
@@ -101,6 +101,7 @@ export function LearnDialog({ onClose }: { onClose: () => void }) {
       {data && <div className={cx("mt-4 transition-opacity", busy === "read" && "opacity-60")} aria-live="polite">
         <p className="t-lead">{tx(`${num(data.understood, "en")} of ${linesOf(data.lines.length, "en")} understood`, `فهم النظام ${num(data.understood, lang)} من ${linesOf(data.lines.length, lang)}`)}{sep(lang)}{tx(`${num(data.ours, "en")} with our drivers`, `منها ${num(data.ours, lang)} مع سائقينا`)}</p>
         {data.other_date.length > 0 && <p className="note note-warn mt-3"><Ic n="warn" size={17} className="mt-px" /><span>{tx(`The list says ${dayName(data.other_date[0], "en")}.`, `مكتوب في القائمة ${dayName(data.other_date[0], lang)}.`)} <button type="button" className="link" onClick={() => setDay(data.other_date[0])}>{tx("Use that day", "اختر هذا اليوم")}</button></span></p>}
+        {(data.instead ?? []).map((w) => <p key={w.said + w.of} className="mt-2 text-[13.5px] text-muted">{tx(`${w.said} worked in place of ${w.of}, so these trips are not counted as ${w.of}'s.`, `عمل ${w.said} مكان ${w.of}، فلا تُحسب هذه الرحلات على ${w.of}.`)}</p>)}
         {data.replaces > 0 && <p className="mt-2 text-[13.5px] text-muted">{tx("Some of these hours are known already. They are replaced, not counted twice.", "بعض هذه الساعات محفوظ من قبل. يُستبدل ولا يُحسب مرتين.")}</p>}
         {data.no_hour.length > 0 && <p className="mt-2 text-[13.5px] text-warn">{tx("No hour is written above: ", "لا توجد ساعة مكتوبة فوق: ")}<bdi>{data.no_hour.slice(0, 3).join(sep(lang))}</bdi></p>}
         {!data.lines.length && <p className="mt-2 text-[13.5px] text-warn">{tx("Each group needs its hour above it, such as “arrivals 8 am”.", "كل مجموعة تحتاج ساعتها فوقها، مثل «حضور ٨ صباحًا».")}</p>}

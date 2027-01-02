@@ -11,7 +11,7 @@ import { act, api, ApiError, Refs, type Change, type Counts, type DayOut, type I
 import { after, tripsN } from "./words";
 
 export type Me = { id: string; name: string | null; role: string; can_edit: boolean; can_admin: boolean };
-type Shared = { refs: Refs; me: Me; reload: () => Promise<void>; seen: (v: string | number | undefined) => void };
+type Shared = { refs: Refs; own?: Refs; me: Me; reload: () => Promise<void>; seen: (v: string | number | undefined) => void };
 const Ctx = createContext<Shared | null>(null);
 
 let cache: { org: string; raw: RefsRaw; me: Me } | null = null;
@@ -58,6 +58,20 @@ export function TransportProvider({ org, children, waiting }: { org: string; chi
 
   const value = useMemo(() => (refs && me ? { refs, me, reload, seen } : null), [refs, me, reload, seen]);
   if (!value) return <>{waiting(error, () => void reload())}</>;
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Inside it the drivers have the names of one day: whoever works in another's place is called by both. */
+export function NamesOn({ day, children }: { day: string; children: ReactNode }) {
+  const c = useTransport(), { tx } = useT(), all = c.own ?? c.refs;
+  const refs = useMemo(() => all.on(day, (who, place) => tx(`${who} for ${place}`, `${who} مكان ${place}`)), [all, day, tx]);
+  const value = useMemo(() => ({ ...c, refs, own: all }), [c, refs, all]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+/** And inside this one they have their own names again: a person's page is about himself. */
+export function OwnNames({ children }: { children: ReactNode }) {
+  const c = useTransport();
+  const value = useMemo(() => (c.own ? { ...c, refs: c.own, own: undefined } : c), [c]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

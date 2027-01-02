@@ -9,7 +9,11 @@ hold an old message and the text has to be confirmed again:
   channel 'manual'         status 'sent' or 'not_sent': what the person says he did
 
 A list follows the sheet, not the plan day: the departures of 3 to 8 AM are in tomorrow's plan, and they still belong to today's
-sheet. They come last, under a line that says they are after midnight. A driver's message follows his shift in the same way."""
+sheet. They come last, under a line that says they are after midnight, and they stay without names there. They get their drivers with
+tomorrow's plan, and then they are a second list beside tomorrow's own: the departures of the sheet before, with their names. One
+confirmation covers both lists of a day. A driver's message follows his shift in the same way: these trips come first in it.
+
+Where somebody works in a driver's place that day (tr_stand_ins), his name stands everywhere the driver's would."""
 
 from __future__ import annotations
 
@@ -121,23 +125,28 @@ def marks(refs: tc.Refs, cfg: dict, r: dict, hard: set) -> str:
     return " ".join(m for m, on in ((CAR_ON_BUS, d.get("private_car") and _bus(r, cfg)), (FAR, any((refs.zones.get(z) or {}).get("far") for z in r.get("zone_ids") or [])), (TIGHT, r["id"] in hard)) if on)
 
 
-def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
+DAWN = "dawn:"                          # before a site's id: the key of its second list
+
+
+def _of_sheet(refs: tc.Refs, site_id: str, day: date) -> list:
+    """[(minutes to add, trip)] of this site's sheet of `day`: 1440 for a trip that the next plan day drives."""
+    return [((d - day).days * 1440, r) for d, r in sheet.rows_of(refs.org_id, site_id, day).values() if rules.live(r)]
+
+
+def group(refs: tc.Refs, cfg: dict, site_id: str, day: date, dawn: bool = False) -> Optional[dict]:
     """Everything of this site's sheet of `day`, and what a person added for it. A trip without a driver says who has it: the person its zone is
-    reserved for, or its outside vehicle, by name or by number. The numbers are this day's own; a departure after midnight that belongs to a
-    vehicle of the next plan day says so only when that vehicle has a name."""
-    rows = []
-    for d, r in sheet.rows_of(refs.org_id, site_id, day).values():
-        rows.append(((d - day).days * 1440, r))
-    rows += [(0, r) for r in tp.get_day(refs.org_id, day).rows.values() if r.get("site_id") == site_id and not (r.get("sheet") or {}).get("date")]
-    rows = [(add + (r["shift_min"] if r.get("shift_min") is not None else r["depart_min"]), add, r) for add, r in rows if rules.live(r)]
+    reserved for, or its outside vehicle, by name or by number. The sheet's departures that the next plan day drives have no driver's name here.
+    dawn: only those departures, with the names and the vehicles of the next plan day, which is the day that gives them out."""
+    rows = [(add, r) for add, r in _of_sheet(refs, site_id, day) if add > 0 or not dawn]
+    if not dawn:
+        rows += [(0, r) for r in tp.get_day(refs.org_id, day).rows.values() if r.get("site_id") == site_id and not (r.get("sheet") or {}).get("date") and rules.live(r)]
+    rows = [(add + (r["shift_min"] if r.get("shift_min") is not None else r["depart_min"]), add, r if dawn or add <= 0 else {**r, "driver_id": None, "outside": False}) for add, r in rows]
     if not rows:
         return None
-    hard, cars = tight(refs, cfg, day), {}
-    for add in {add for _m, add, _r in rows}:
-        for v in hired.of_day(refs.org_id, day + timedelta(days=add // 1440)):
-            if v["name"] or not add:
-                cars.update({t["trip"]: v for t in v["trips"]})
-    out, late, last = [f"*{msgs.day_ar(day)}*", f"*{refs.sites[site_id]['name']}*"], False, None
+    hard, drives = tight(refs, cfg, day), day + timedelta(days=dawn)
+    cars = {t["trip"]: v for v in hired.of_day(refs.org_id, drives) for t in v["trips"]}
+    site = refs.sites[site_id]["name"]
+    out, late, last = [f"*انصرافات {site}*", f"*{msgs.day_ar(day)}*"] if dawn else [f"*{msgs.day_ar(day)}*", f"*{site}*"], False, None
     for m, _add, r in sorted(rows, key=lambda x: (x[0] >= 1440, x[2]["direction"] == "out", x[0], *_written(refs, x[2]))):
         if m >= 1440 and not late:
             late = True
@@ -146,14 +155,27 @@ def group(refs: tc.Refs, cfg: dict, site_id: str, day: date) -> Optional[dict]:
             last = (m, r["direction"])
             out += ["", title(r["direction"], m)]
         v = None if r.get("driver_id") else cars.get(r["id"])
-        name = (refs.drivers.get(r.get("driver_id")) or {}).get("name") or reserved(refs, r) or (v and (v["name"] or f"{msgs.HIRED} {tc.ar_digits(v['n'])}")) or ""
+        name = refs.name_on(r.get("driver_id"), drives) or reserved(refs, r) or (v and (v["name"] or f"{msgs.HIRED} {tc.ar_digits(v['n'])}")) or ""
         who = name or " ".join(x for x in (msgs.BUS if _bus(r, cfg) else "", msgs.HIRED if r.get("outside") else "") if x)      # a line with a name does not say what he drives
         out.append(" ".join(x for x in (_zones(refs, r), who, marks(refs, cfg, r, hard) if name else "") if x))
-    nobody = [(add, r["id"]) for _m, add, r in rows if not r.get("driver_id") and not r.get("outside") and not reserved(refs, r) and not (cars.get(r["id"]) or {}).get("name")]
-    bare = [add for add, i in nobody if i not in cars]
+    nobody = [r["id"] for _m, add, r in rows if (dawn or add <= 0) and not r.get("driver_id") and not r.get("outside") and not reserved(refs, r) and not (cars.get(r["id"]) or {}).get("name")]
+    bare = [i for i in nobody if i not in cars]
     text = "\n".join(out)
-    return {"site": site_id, "text": text, "mark": _mark(text), "trips": len(rows), "bare": len(bare), "bare_later": sum(a > 0 for a in bare), "outside": sum(bool(r.get("outside")) for _m, _a, r in rows),
-            "unnamed": len({cars[i]["n"] for _a, i in nobody if i in cars}), "unnamed_trips": len(nobody) - len(bare)}
+    return {"key": DAWN + site_id if dawn else site_id, "site": site_id, "sheet": day.isoformat(), "dawn": dawn, "text": text, "mark": _mark(text), "trips": len(rows), "bare": len(bare),
+            "later": 0 if dawn else sum(add > 0 for _m, add, _r in rows), "outside": sum(bool(r.get("outside")) for _m, _a, r in rows),
+            "unnamed": len({cars[i]["n"] for i in nobody if i in cars}), "unnamed_trips": len(nobody) - len(bare)}
+
+
+def lists(refs: tc.Refs, cfg: dict, day: date) -> tuple:
+    """(the lists of a day, the sites whose second list cannot be made): the early departures of the sheet before this day's own list, as they
+    are driven. A site with a sheet of this day and none of the day before says so."""
+    out, without, before = [], [], day - timedelta(days=1)
+    for i in refs.sites:
+        own, dawn = group(refs, cfg, i, day), group(refs, cfg, i, before, dawn=True)
+        out += [g for g in (own, dawn) if g]
+        if own and not dawn and _of_sheet(refs, i, day) and not _of_sheet(refs, i, before):
+            without.append(i)
+    return out, without
 
 
 # ── one message for each driver ─────────────────────────────────────────────
@@ -205,7 +227,8 @@ def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list, of=lambd
     trips = [x for s in shifts for x in s]
     buses = list(dict.fromkeys(str((refs.vehicles.get(r.get("vehicle_id")) or {}).get("no") or "") for _m, r in trips))
     buses = [b for b in buses if b]
-    out = [f"*{d.get('name') or ''}*", f"*{msgs.day_ar(day)}*"]
+    name = refs.name_on(did, day)
+    out = [f"*{name}*", f"*{msgs.day_ar(day)}*"]
     if not trips:
         out += ["", "لا توجد لك رحلات في هذا اليوم."]
     elif buses:
@@ -221,7 +244,7 @@ def driver(refs: tc.Refs, did: str, day: date, mine: list, after: list, of=lambd
             out += ["", *trip(refs, r, m, of(r))]
             if len(buses) > 1 and r.get("vehicle_id"):
                 out.append(f"{msgs.BUS} {(refs.vehicles.get(r['vehicle_id']) or {}).get('no') or ''}")
-    return {"driver": did, "name": d.get("name") or "", "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _said(mine, of)}
+    return {"driver": did, "name": name, "for": d.get("name") or "" if refs.stand_in(did, day) else None, "bus": buses[0] if buses else None, "trips": len(trips), "from": trips[0][0] if trips else None, "text": "\n".join(out), "mark": _said(mine, of, refs.stand_in(did, day))}
 
 
 def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] = None, of=lambda r: None) -> dict:
@@ -238,11 +261,11 @@ def outsider(refs: tc.Refs, name: str, day: date, mine: list, n: Optional[int] =
     return {"driver": f"hired:{name}", "name": name, "n": n, "hired": True, "bus": None, "trips": len(mine), "from": mine[0]["depart_min"] if mine else None, "text": "\n".join(out), "mark": _said(mine, of)}
 
 
-def _said(mine: list, of=lambda r: None) -> str:
+def _said(mine: list, of=lambda r: None, by: Optional[str] = None) -> str:
     # what makes a copied message old: this day's own trips. Those of the next plan day come with that day's messages.
     same = [[r["direction"], r.get("shift_min"), r["depart_min"], r.get("vehicle_id"), r.get("site_id"), r.get("zone_ids"), r.get("expected"), r.get("points"), r.get("note")] for r in sorted(mine, key=lambda r: (r["depart_min"], r["id"]))]
     lined = [s for r in sorted(mine, key=lambda r: (r["depart_min"], r["id"])) for s in [_stops(of(r), r["direction"])] if s]
-    return _mark([same, lined] if lined else same)
+    return _mark([same, lined, by] if by else [same, lined] if lined else same)
 
 
 # ── what the screen asks for ────────────────────────────────────────────────
@@ -306,11 +329,12 @@ def of_day(org_id: str, day: date) -> dict:
         if keep(x):
             drivers.append(x)
     for d in drivers:                                        # where the button opens WhatsApp: on his own number, or not at all without one
-        phone = None if d.get("hired") else tc.wa_phone((refs.drivers.get(d["driver"]) or {}).get("phone"))
+        phone = None if d.get("hired") or d.get("for") else tc.wa_phone((refs.drivers.get(d["driver"]) or {}).get("phone"))
         d |= {"phone": bool(phone), "wa": (msgs.wa_url(refs, phone, "") or "").partition("?")[0] or None if phone else None}
-    groups = [state(i, g) | {"wa": "https://wa.me/"} for i in refs.sites for g in [group(refs, cfg, i, day)] if g]
+    made, without = lists(refs, cfg, day)
+    groups = [state(g["key"], g) | {"wa": "https://wa.me/"} for g in made]
     every = [*groups, *drivers]
-    return {"day": day.isoformat(), "groups": groups, "drivers": sorted(drivers, key=lambda d: (d["from"] is None, d["from"], d["name"])), "confirmed_at": sure_at,
+    return {"day": day.isoformat(), "groups": groups, "no_dawn": without, "drivers": sorted(drivers, key=lambda d: (d["from"] is None, d["from"], d["name"])), "confirmed_at": sure_at,
             "confirmed_by": last.get("by"), "open": sum(x["state"] in ("wait", "changed") for x in every), "assigned": any(v[0] for v in by.values()) or bool(named)}
 
 
@@ -320,7 +344,7 @@ def confirm(org_id: str, day: date, user: dict, seen: dict, undo: bool = False) 
         x = of_day(org_id, day)
         if not x["assigned"]:
             raise tc.bad("لا توجد رحلات لها سائق في هذا اليوم بعد.", "No trip of this day has a driver yet.")
-        now = {(g.get("driver") or g["site"]): g["mark"] for g in [*x["groups"], *x["drivers"]]}
+        now = {(g.get("driver") or g["key"]): g["mark"] for g in [*x["groups"], *x["drivers"]]}
         if now != seen:
             raise tc.bad("تغيّرت الرحلات الآن. راجع الرسائل ثم أكّد.", "The trips have just changed. Look at the messages again, then confirm.", 409)
     supabase.table("tr_messages").insert({"org_id": org_id, "driver_id": None, "plan_date": day.isoformat(), "plan_ids": [], "channel": "confirm", "kind": "day", "body": "" if undo else json.dumps({"by": tc.actor(user)["name"], "marks": seen}, ensure_ascii=False),
@@ -329,7 +353,10 @@ def confirm(org_id: str, day: date, user: dict, seen: dict, undo: bool = False) 
 
 
 def held_back(org_id: str, day: date, did: str, rows: list) -> bool:
-    """A sheet's trips may not be told to their driver yet, by any door: the day is not confirmed, or it changed since."""
+    """A sheet's trips may not be told to their driver yet, by any door: the day is not confirmed, or it changed since. Or never, when
+    somebody else works in his place that day."""
+    if tc.refs(org_id).stand_in(did, day):
+        return True
     if not any(r.get("site_id") and not r.get("run_id") for r in rows):
         return False
     got = next((d for d in of_day(org_id, day)["drivers"] if d["driver"] == did), None)
@@ -343,7 +370,7 @@ def record(org_id: str, day: date, user: dict, what: str, key: str, mark: str, d
     """What a person did with a text: copied it, opened WhatsApp with it, or says that he sent it. Refused before the day is confirmed, and
     when the trips changed between showing the text and using it."""
     x = of_day(org_id, day)
-    got = next((g for g in x["drivers" if what == "driver" else "groups"] if g["driver" if what == "driver" else "site"] == key), None)
+    got = next((g for g in x["drivers" if what == "driver" else "groups"] if g["driver" if what == "driver" else "key"] == key), None)
     if not got or got["mark"] != mark:
         raise tc.bad("تغيّرت الرحلات الآن. راجع الرسالة من جديد.", "The trips have just changed. Read the message again.", 409)
     if got["state"] not in ("ready", "sent"):

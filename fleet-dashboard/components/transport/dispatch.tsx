@@ -33,7 +33,7 @@ export type Head = {
   created_at: string; created_by_name: string | null; finished_at: string | null; applied_at: string | null; applied_by_name: string | null; undone_at: string | null;
 };
 export type Moved = { id: string; set: Partial<Row>; was: Partial<Row> };
-export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; progress?: Progress | null; applied?: { id: string } | null; over?: boolean; minute?: number | null; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" } & Partial<Said> };
+export type Full = Head & { left_out?: (Said & { trip: string; code: string })[] | null; plan?: Proposal; changes?: Moved[]; outside?: string[]; steps?: { n: number; ask: Ask[] }[]; progress?: Progress | null; applied?: { id: string } | null; over?: boolean; gone?: boolean; minute?: number | null; usable?: { ok: boolean; code?: "over" | "changed" | "too_late" | "gone" } & Partial<Said> };
 
 const sep = (l: string) => (l === "ar" ? "، " : ", ");
 /** Why a trip could not be part of the proposal at all, as one line for all of its kind. */

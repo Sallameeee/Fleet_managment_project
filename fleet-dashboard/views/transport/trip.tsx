@@ -38,11 +38,13 @@ type Detail = {
 
 export default function TripPage() {
   const { tx, lang } = useT();
-  const { refs, me } = useTransport();
+  const { refs: all, me } = useTransport();
   const { id } = useParams<{ id: string }>();
   const toast = useToast();
   const [live, setLive] = useState(true);
   const { data: d, error, reload } = useGet<Detail & { date?: string }>(`/trips/${id}`, live ? 6000 : 0);
+  const held = (d as { trip?: { plan_date?: string } } | null)?.trip?.plan_date;
+  const refs = useMemo(() => (held ? all.on(held, (who, place) => tx(`${who} for ${place}`, `${who} مكان ${place}`)) : all), [all, held, tx]);       // the day's own names
   useEffect(() => { if (d) setLive(d.running || (!d.trip.ended_at && !d.trip.outcome && d.trip.status === "planned")); }, [d]);
   const [at, setAt] = useState<number | null>(null);       // the moment held by the replay or a tap
   const [hover, setHover] = useState<number | null>(null);

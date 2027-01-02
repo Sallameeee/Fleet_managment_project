@@ -8,6 +8,7 @@
                that are over. Where both exist, the company's own list wins.
   habits(...)  how often each driver goes to each zone, for the engine and for the driver's page.
   usual(...)   the hour each driver starts and ends at and how many trips he has, for the engine.
+  gaps(...)    the drivers whose written hours are far from the hours they really had. Only a person changes them (set_hours).
 
 A driver who is not one of ours is kept with the name the company wrote, only to offer it again (transport_hired). Nothing here changes a trip,
 starts a plan or tells anybody anything. A test day teaches nothing once it is taken back: only lists are stored,
@@ -34,10 +35,12 @@ USUAL_DAYS = 14                        # a driver's normal day is read from this
 FRESH = 0.97                           # each day further back counts this much of the day after it
 MAX_TEXT = 60_000
 _KIND = {"حضور": "in", "الحضور": "in", "انصراف": "out", "الانصراف": "out"}
-_HEAD = re.compile(r"^(?:ال)?(حضور|انصراف)(?: (?:ورديه|الورديه|الساعه|ساعه|وردي))? (\d{1,2})(?: (\d{2}))?(?: (ص|م|ظ|صباح\w*|مساء?\w*|ظهرا?|عصرا?|ليلا?|فجرا?|am|pm))?$")
+_HEAD = re.compile(r"^(?:ال)?(حضور|انصراف)(?: (?:ورديه|الورديه|الساعه|ساعه|وردي))? (\d{1,2})(?: (\d{2}))?(?: (ص|م|ظ|صباح\w*|مساء?\w*|ظهرا?|عصرا?|ليلا?|فجرا?|(?:منتصف|نص) الليل|am|pm))?$")
 _TITLE = re.compile(r"^(?:ال)?(حضور|انصراف)(?:ات)?\b")
 _NIGHT = "بعد منتصف الليل"
 _CHAT = re.compile(r"^\s*\[?\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}[,،]?\s+\d{1,2}:\d{2}[^\]\-:]*[\]\-:]\s*(?:[^:\n]{1,60}:\s?)?")
+_FOR = re.compile(r" (?:مكان|بدل|بدلا من) ")             # "somebody in place of somebody": the first one worked, the second one did not
+_ROAD_TO = {"الشروق": ("دائري", "الدائري", "عبور", "العبور")}      # the road before a zone's name is the way there, not a zone of its own
 _NO_NAME = {"باص", "باصات", "الباص", "اتوبيس", "ميكروباص", "عربيه", "سياره", "بدون", "سايق", "سواق"}
 
 
@@ -81,6 +84,8 @@ class Reader:
                         for x in {n, *(p for p in parts if p not in full)}:
                             for f in _forms(x):
                                 add(f, one, False)
+                            for road in _ROAD_TO.get(x, ()):
+                                add(norm(f"{road} {x}"), one, False)
         self.not_now = set()                                 # a place the person passed over this time
         for (kind, w), m in said.items():
             zs = frozenset(z for z in m.get("zones") or [] if z in self.zones)
@@ -123,7 +128,11 @@ class Reader:
         return zs, n
 
     def who(self, t: list) -> dict:
-        """{driver} one of ours or None, {said} the name as written, {ask} the drivers it could be."""
+        """{driver} one of ours or None, {said} the name as written, {ask} the drivers it could be, {instead} the driver he works in place of."""
+        two = _FOR.split(" ".join(t), 1)
+        if len(two) == 2 and two[0].strip():
+            x, y = self.who(two[0].split()), self.who(two[1].split())
+            return {**x, "instead": {"driver": y["driver"], "said": y["said"]}} if y["said"] else x
         t = [w for w in t if w not in _NO_NAME]
         while t and t[-1] in self.details:
             k = " ".join(t)
@@ -175,7 +184,7 @@ class Reader:
 def _hour(h: int, mi: int, half: str) -> Optional[int]:
     if h > 23 or mi > 59:
         return None
-    if half[:1] in ("ص", "ف") or half == "am":
+    if half[:1] in ("ص", "ف") or half == "am" or half.endswith("الليل"):
         h = 0 if h == 12 else h
     elif half and h < 12:
         h += 12
@@ -195,7 +204,7 @@ def read(refs: tc.Refs, site_id: str, day: date, text: str, fixes: Optional[list
     r, cut = Reader(refs, site_id, said), tc.settings(refs.org_id)["sheet"]["cutoff_min"]
     lines, notes, hours, dates = [], [], [], set()
     at = side = None
-    last_out = None
+    whole = {}                                               # "somebody in place of somebody" on a line of its own holds for the whole list
     for raw in (text or "").splitlines():
         shown = tc.clean(re.sub(r"[*_~]+", " ", _CHAT.sub("", raw)))
         n = norm(shown)
@@ -211,12 +220,14 @@ def read(refs: tc.Refs, site_id: str, day: date, text: str, fixes: Optional[list
                 at = None
                 lines.append({"text": shown, "at": None, "ask_line": True, "zones": [], "driver": None, "said": "", "head": True})
                 continue
-            if minute < cut or side == "out" and minute < 720 and last_out is not None and last_out >= 720:
-                minute += 1440                               # after midnight it is still this day's work
-            if side == "out":
-                last_out = minute
+            if minute < cut or side == "out" and minute < 720:
+                minute += 1440                               # after midnight it is still this day's work, and so are the departures of the next morning, in a list of their own too
             at = (side, minute)
             hours.append(at)
+            continue
+        x = r.who(n.split()) if _FOR.search(n) and not r.place(n.split()) else {}
+        if x.get("said") and (x.get("instead") or {}).get("driver"):
+            whole[x["instead"]["driver"]] = x
             continue
         if _TITLE.match(n) or d and len(n.split()) <= 8 and not r.place(n.split()):
             if d:
@@ -232,12 +243,15 @@ def read(refs: tc.Refs, site_id: str, day: date, text: str, fixes: Optional[list
             continue
         lines.append({"text": shown, "at": list(at), **r.line(shown)})
     for i, x in enumerate(lines):
+        if x["driver"] in whole:                             # his name was left in the list, and somebody else drove
+            x.update({k: whole[x["driver"]].get(k) for k in ("said", "instead", "driver")})
         x["n"] = i + 1
         x["ok"] = bool(x["zones"]) and not any(x.get(k) for k in ("ask", "ask_line", "ask_place", "skip"))
     other = Counter(x["said"] for x in lines if x["ok"] and x["said"] and not x["driver"])
     first = {x["said"]: x["text"] for x in reversed(lines)}
     good = [x for x in lines if x["ok"]]
-    return {"lines": lines, "understood": len(good), "ours": sum(bool(x["driver"]) for x in good), "asks": [x for x in lines if not x["ok"] and not x.get("skip")],
+    swaps = {(x["said"], x["instead"]["said"]): x["instead"]["driver"] for x in [*whole.values(), *good] if x.get("instead")}
+    return {"lines": lines, "instead": [{"said": a, "of": (refs.drivers.get(i) or {}).get("name") or b} for (a, b), i in swaps.items()], "understood": len(good), "ours": sum(bool(x["driver"]) for x in good), "asks": [x for x in lines if not x["ok"] and not x.get("skip")],
             "others": [{"said": w, "n": k, "text": first[w]} for w, k in other.most_common()], "hours": sorted({tuple(h) for h in hours}), "no_hour": notes[:20],
             "other_date": sorted(x.isoformat() for x in dates if x != day), "skipped": sum(bool(x.get("skip")) for x in lines)}
 
@@ -355,6 +369,7 @@ def past(org_id: str, day: date) -> list:
                                 .gte("plan_date", first.isoformat()).lt("plan_date", day.isoformat()).eq("status", "planned")
                                 .not_.is_("driver_id", "null").not_.is_("site_id", "null").order("plan_date").order("id")))
     told, out = {(r["day"], r["site_id"]) for r in got["lists"]}, []
+    others = tc.refs(org_id).stand_ins                       # somebody else drove for him that day: it says nothing about his own
     for r in got["lists"]:
         d, m = r["day"], r["shift_min"]
         if m >= 1440 + cut:                                  # the departures of the next morning belong to the next day's plan
@@ -364,7 +379,7 @@ def past(org_id: str, day: date) -> list:
     over: dict = {}
     for r in got["own"]:
         d = r.pop("plan_date")
-        if not r["zone_ids"] or r["shift_min"] is None or (d, r["site_id"]) in told:
+        if not r["zone_ids"] or r["shift_min"] is None or (d, r["site_id"]) in told or (r["driver_id"], d) in others:
             continue
         if d not in over:
             over[d] = tc.minute_of(date.fromisoformat(d)) >= 1440 + cut
@@ -408,7 +423,7 @@ def usual(refs: tc.Refs, day: date) -> list:
     days that are over before this one. The more days are known and the better they agree, the surer it is. A day that is known only in
     part (a list with arrivals and no departures) says nothing. `morning` are the arrivals up to
     noon: a driver brings people at the same hours every morning, while his afternoon is another one each day. His number of trips is that of his fuller days: a quiet Friday does not lower it."""
-    far, early = {z["id"] for z in refs.zones.values() if z.get("far")}, tc.settings(refs.org_id)["dispatch"]["early_pct"] / 100
+    far = {z["id"] for z in refs.zones.values() if z.get("far")}
     got = [r for r in past(refs.org_id, day) if r["over"]]
     sides: dict = {}
     for r in got:
@@ -416,10 +431,9 @@ def usual(refs: tc.Refs, day: date) -> list:
     of: dict = {}
     for r in got:
         if len(sides[r["day"]]) == 2 and r["driver_id"] in refs.drivers and refs.drivers[r["driver_id"]]["status"] != "removed":
-            x = of.setdefault(r["driver_id"], {}).setdefault(r["day"], {"at": [], "in": set(), "points": 0.0})
-            dawn = r["direction"] == "out" and r["shift_min"] < 720       # last night's work: it is in nobody's list, and no start of a day
-            x["points"] += (2 if far & set(r["zone_ids"]) else 1) * (early if dawn else 1)
-            if not dawn:
+            x = of.setdefault(r["driver_id"], {}).setdefault(r["day"], {"at": [], "in": set(), "points": 0})
+            if not (r["direction"] == "out" and r["shift_min"] < 720):       # last night's work is no start of a day and is not in its number of trips, as the engine counts it
+                x["points"] += 2 if far & set(r["zone_ids"]) else 1
                 x["at"].append(r["shift_min"])
             if r["direction"] == "in":
                 x["in"].add(r["shift_min"])
@@ -438,9 +452,58 @@ def usual(refs: tc.Refs, day: date) -> list:
     return out
 
 
+FAR_MIN, FAR_DAYS = 120, 3              # written hours are far from the real ones from two hours on, in the last three days known
+
+
+def gaps(refs: tc.Refs, day: date) -> list:
+    """[{driver, start, end, was_start, was_end, day, days}] for the day drivers whose written hours and real ones are far apart. start: the earliest
+    first arrival of his last days, when one of them was long before the written hour or all of them long after it; end: the same for
+    his last trip, only when it is later: a day that ends early was a quiet one. day: the day that shows it."""
+    cut = tc.settings(refs.org_id)["sheet"]["cutoff_min"]
+    got = [r for r in past(refs.org_id, day) if r["over"] and not (r["direction"] == "out" and r["shift_min"] < 720)]
+    sides: dict = {}
+    for r in got:
+        sides.setdefault(r["day"], set()).add(r["direction"])
+    by: dict = {}
+    for r in got:
+        if len(sides[r["day"]]) == 2:
+            by.setdefault(r["driver_id"], {}).setdefault(r["day"], []).append(r)
+    out = []
+    for i, d in refs.drivers.items():
+        a, b = d.get("work_start_min"), d.get("work_end_min")
+        if d["status"] != "active" or a is None or b is None or b >= 1440 + cut or a < cut:
+            continue
+        a2, b2 = d.get("work_start_max") or a, d.get("work_end_max") or b
+        last = [(x, by[i][x]) for x in sorted(by.get(i) or {}) if any(r["direction"] == "in" for r in by[i][x])][-FAR_DAYS:]
+        if not last:
+            continue
+        first, on = min((min(r["shift_min"] for r in rs if r["direction"] == "in"), x) for x, rs in last)
+        late, on2 = max((max(r["shift_min"] - (60 if r["direction"] == "in" else 0) for r in rs), x) for x, rs in last)
+        start = first if first <= a - FAR_MIN or first >= a2 + FAR_MIN and len(last) > 1 else None
+        end = late if late >= b2 + FAR_MIN else None
+        if (start is None and end is None) or (d.get("hours_left") or {}) == {"start": start, "end": end}:
+            continue
+        out.append({"driver": i, "start": start, "end": end, "was_start": [a, a2], "was_end": [b, b2], "day": on if start is not None else on2, "days": len(last)})
+    return out
+
+
+def set_hours(refs: tc.Refs, did: str, take: bool) -> dict:
+    """A person read what the gap is: he takes the real hours, or leaves the written ones as they are."""
+    g = next((x for x in gaps(refs, tc.today() + timedelta(days=1)) if x["driver"] == did), None)
+    tc.need(g is not None, 404, "These hours are already the real ones.")
+    f: dict = {"hours_left": {"start": g["start"], "end": g["end"]}}
+    if take:
+        f = {"hours_left": None, **({"work_start_min": g["start"], "work_start_max": g["start"]} if g["start"] is not None else {}),
+             **({"work_end_min": g["end"], "work_end_max": g["end"]} if g["end"] is not None else {})}
+    supabase.table("tr_drivers").update(f).eq("org_id", refs.org_id).eq("profile_id", did).execute()
+    tc.forget(refs.org_id)
+    return {"ok": True}
+
+
 def of_driver(refs: tc.Refs, did: str) -> dict:
     """What the driver's page shows: his zones by site, how often, and what a person wrote."""
     tc.need(did in refs.drivers, 404, "Driver not found.")
     got = [x for x in habits(refs, tc.today() + timedelta(days=1)) if x["driver"] == did]
     return {"areas": sorted(({**{k: v for k, v in x.items() if k != "driver"}, "site_id": refs.zones[x["zone"]]["site_id"]} for x in got), key=lambda x: (-x["trips"], x["zone"])),
+            "gap": next((g for g in gaps(refs, tc.today() + timedelta(days=1)) if g["driver"] == did), None),
             "days": len({r["day"] for r in past(refs.org_id, tc.today() + timedelta(days=1)) if r["over"] and r["driver_id"] == did})}
