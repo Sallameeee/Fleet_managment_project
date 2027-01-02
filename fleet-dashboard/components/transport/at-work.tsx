@@ -64,7 +64,7 @@ export function AtWork({ day, can, onSaving }: { day: string; can: boolean; onSa
   const names = idle.slice(0, 4).map((d) => d.name).join(tx(", ", "، ")) + (idle.length > 4 ? tx(` and ${num(idle.length - 4, "en")} more`, ` و${num(idle.length - 4, lang)} آخرون`) : "");
   const line = <>
     <span className="font-medium text-fg">{tx(`${driversN(n, "en")} ${n === 1 ? "works" : "work"} this day`, `يعمل في هذا اليوم ${driversN(n, lang)}`)}</span>
-    <span className="text-muted">{idle.length ? tx(`, off: ${names}`, `، ولا يعمل: ${names}`) : tx(", nobody is off", "، ولا أحد في إجازة")}{swaps.map((d) => <span key={d.id}>. {tx(`${refs.standIn(d.id, day)!.name} for ${d.name}`, `${refs.standIn(d.id, day)!.name} مكان ${d.name}`)}</span>)}</span>
+    <span className="text-muted">{idle.length ? <>{tx(", off: ", "، ولا يعمل: ")}<bdi>{names}</bdi></> : tx(", nobody is off", "، ولا أحد في إجازة")}{swaps.map((d) => <span key={d.id}>. <bdi>{refs.standIn(d.id, day)!.name}</bdi> {tx("for", "مكان")} <bdi>{d.name}</bdi></span>)}</span>
   </>;
   if (!can) return <p className="mt-4 text-[14px]">{line}</p>;
   return (
