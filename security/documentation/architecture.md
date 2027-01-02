@@ -1,7 +1,7 @@
 # Security architecture
 
 ```
-pull request: security-pr.yml  /  main and schedule: the other security-*.yml
+pull request: security-pr.yml  /  main, on a schedule: the other security-*.yml
   └─► security-scan.yml ─► scripts/scan.sh ─► scanner container
                                                  └─► SARIF report ─► scripts/gate.py
                                                        │               ├ policy.toml
@@ -21,12 +21,12 @@ On a pull request, `security-pr` runs the first seven tools.
 
 | Tool | Licence | Job | Workflow | When |
 |---|---|---|---|---|
-| Gitleaks | MIT | Passwords and keys in the git history | `security-secrets` | PR, main, weekly |
-| Semgrep CE | LGPL-2.1 | Unsafe source code | `security-sast` | PR, main, weekly |
-| OSV-Scanner | Apache-2.0 | Known vulnerabilities in dependencies | `security-sca` | PR, main, daily |
-| Trivy | Apache-2.0 | The API image: system and Python packages | `security-container` | PR, main, daily |
-| Checkov | Apache-2.0 | Terraform, Dockerfile, workflows | `security-iac` | PR, main, weekly |
-| Zizmor, Actionlint | MIT | The workflows themselves | `security-cicd` | PR, main, weekly |
+| Gitleaks | MIT | Passwords and keys in the git history | `security-secrets` | PR, weekly |
+| Semgrep CE | LGPL-2.1 | Unsafe source code | `security-sast` | PR, weekly |
+| OSV-Scanner | Apache-2.0 | Known vulnerabilities in dependencies | `security-sca` | PR, daily |
+| Trivy | Apache-2.0 | The API image: system and Python packages | `security-container` | PR, daily |
+| Checkov | Apache-2.0 | Terraform, Dockerfile, workflows | `security-iac` | PR, weekly |
+| Zizmor, Actionlint | MIT | The workflows themselves | `security-cicd` | PR, weekly |
 | Syft | Apache-2.0 | Lists of components (SBOM) | `security-sbom`, `backend-container` | Release, weekly, each image |
 | Cosign | Apache-2.0 | Sign and verify the image | `backend-container`, `deploy-railway` | Each image, each deploy |
 | OWASP ZAP | Apache-2.0 | The running web app | `security-dast` | Weekly, by hand |
@@ -48,4 +48,4 @@ Three licence points: Gitleaks' ready-made GitHub Action is proprietary, so we r
 - **Public logs show counts only.** The repository is public, so details go to code scanning, which needs write access. The comment on a pull request describes only the problems which that pull request adds, never the value of a secret. Older problems appear as numbers.
 - **Scanners see tracked files only,** never an ignored `.env`. Most run without network access, and all without the Docker socket.
 - **Everything is pinned** by digest or commit SHA, and the workflows get the fewest rights that work.
-- **`[skip ci]` skips these checks too** on pushes and pull requests. The scheduled scans still run.
+- **`[skip ci]` skips these checks too** on pull requests. The scheduled scans still run.

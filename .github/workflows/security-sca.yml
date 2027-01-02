@@ -1,10 +1,8 @@
 name: "Security: dependencies"
 
 # OSV-Scanner. Daily: new vulnerabilities appear without any commit.
-# Pull requests are scanned by security-pr.yml.
+# Pull requests are scanned by security-pr.yml. A merge starts no second scan.
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "37 3 * * *"
   workflow_dispatch:
