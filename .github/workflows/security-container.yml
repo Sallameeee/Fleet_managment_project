@@ -1,8 +1,8 @@
 name: "Security: container image"
 
 # Trivy on a fresh build of the API image. It also covers the Python packages.
+# Pull requests are scanned by security-pr.yml.
 on:
-  pull_request:
   push:
     branches: [main]
   schedule:
@@ -13,7 +13,7 @@ permissions: {}
 
 concurrency:
   group: security-container-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   trivy:

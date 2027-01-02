@@ -1,8 +1,8 @@
 name: "Security: CI/CD"
 
-# Zizmor and Actionlint on the workflows, and tests of the security gate itself.
+# Zizmor and Actionlint on the workflows.
+# Pull requests are scanned by security-pr.yml.
 on:
-  pull_request:
   push:
     branches: [main]
   schedule:
@@ -13,7 +13,7 @@ permissions: {}
 
 concurrency:
   group: security-cicd-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   zizmor:
@@ -31,17 +31,3 @@ jobs:
     uses: ./.github/workflows/security-scan.yml
     with:
       tool: actionlint
-
-  gate:
-    name: gate tests and exceptions
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - run: python3 -m unittest discover -s security/scripts -v
-      - name: Policy is valid and no exception has expired
-        run: python3 security/scripts/gate.py check

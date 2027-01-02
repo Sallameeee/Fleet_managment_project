@@ -1,8 +1,8 @@
 name: "Security: dependencies"
 
 # OSV-Scanner. Daily: new vulnerabilities appear without any commit.
+# Pull requests are scanned by security-pr.yml.
 on:
-  pull_request:
   push:
     branches: [main]
   schedule:
@@ -13,7 +13,7 @@ permissions: {}
 
 concurrency:
   group: security-sca-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   osv:

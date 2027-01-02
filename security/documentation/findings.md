@@ -9,6 +9,16 @@
 
 Critical and High vulnerabilities with no released fix fail too. Until a fix exists, accept them with an [exception](exceptions.md), or set `unfixed = "track"` in `security/policy.toml` to show them without failing. The fix times are a starting point for the team to agree on.
 
+## The report on your pull request
+
+Every pull request gets one comment, "Security report", which updates after each push. It compares your branch with the branch you merge into:
+
+- **Must be fixed:** critical and high problems that your pull request adds. They turn the `Security report` check red.
+- **Smaller problems:** medium and low ones that you add. Good to fix, but they fail nothing.
+- **Old:** problems that were already there, as numbers only. They keep the separate scan checks (such as `osv / osv`) red, but not the `Security report` check.
+
+Problems are compared per rule and file, so moving or editing code doesn't make an old one yours. If you replace one problem with another of the same kind in the same file, the report doesn't notice, but the separate scan still does. A pull request from a fork has its report on the summary page of the run, because GitHub doesn't let it write comments.
+
 ## Fixing
 
 1. Open Security → Code scanning, or run the tool with `DETAILS=1`.

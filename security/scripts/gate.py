@@ -129,14 +129,17 @@ def read_findings(report, tool_policy):
             rules = {r["id"]: r for r in run["tool"]["driver"].get("rules") or []}
             for res in run.get("results") or []:
                 loc = ((res.get("locations") or [{}])[0]).get("physicalLocation", {})
+                rule = rules.get(res["ruleId"], {})
                 text = res.get("message", {}).get("text", "")
                 findings.append({
                     "id": res["ruleId"],
-                    "severity": severity_of(tool_policy, rules.get(res["ruleId"], {}), res),
+                    "severity": severity_of(tool_policy, rule, res),
                     "path": loc.get("artifactLocation", {}).get("uri", ""),
                     "line": loc.get("region", {}).get("startLine", 0),
                     "unfixed": has_no_fix(text),
                     "text": " ".join(text.split())[:200],
+                    "result": res,  # for pr_report.py
+                    "rule": rule,
                 })
         return findings
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:

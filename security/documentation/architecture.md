@@ -1,12 +1,14 @@
 # Security architecture
 
 ```
-pull request / push to main / schedule
-  └─ security-*.yml ─► security-scan.yml ─► scripts/scan.sh ─► scanner container
+pull request: security-pr.yml  /  main and schedule: the other security-*.yml
+  └─► security-scan.yml ─► scripts/scan.sh ─► scanner container
                                                  └─► SARIF report ─► scripts/gate.py
                                                        │               ├ policy.toml
                                                        │               └ exceptions.toml
-                                                       └─► GitHub code scanning (private)
+                                                       ├─► GitHub code scanning (private)
+                                                       └─► pull request: compare with the base branch
+                                                             └─► scripts/pr_report.py ─► one comment
 
 push to main (backend)
   └─ backend-container.yml: build ► test ► push to Docker Hub ► sign ► signed SBOM
@@ -14,6 +16,8 @@ push to main (backend)
 ```
 
 ## Tools
+
+On a pull request, `security-pr` runs the first seven tools.
 
 | Tool | Licence | Job | Workflow | When |
 |---|---|---|---|---|
@@ -41,7 +45,7 @@ Three licence points: Gitleaks' ready-made GitHub Action is proprietary, so we r
 ## Design choices
 
 - **One gate for all scanners.** They all produce SARIF (ZAP has its own JSON), so severity, thresholds and exceptions work the same everywhere.
-- **Public logs show counts only.** The repository is public, so details go to code scanning, which needs write access.
+- **Public logs show counts only.** The repository is public, so details go to code scanning, which needs write access. The comment on a pull request describes only the problems which that pull request adds, never the value of a secret. Older problems appear as numbers.
 - **Scanners see tracked files only,** never an ignored `.env`. Most run without network access, and all without the Docker socket.
 - **Everything is pinned** by digest or commit SHA, and the workflows get the fewest rights that work.
 - **`[skip ci]` skips these checks too** on pushes and pull requests. The scheduled scans still run.

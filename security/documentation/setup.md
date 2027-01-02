@@ -8,7 +8,7 @@ The scans on pull requests, on `main` and on a schedule work without any setup. 
 2. **Protect `main`** (Settings → Rules → Rulesets): require a pull request and block force pushes.
 3. **Clear or accept the findings** that fail the checks. Each run's summary shows how many are left.
 4. **Enforcement is on:** `mode = "enforce"` in `security/policy.toml`. To let one tool only report for a while, add `mode = "report"` under its section, such as `[tools.trivy]`.
-5. **Require the checks** in the same ruleset. Until then, a red check is a warning: it stops neither a merge nor a deployment. Pick the names GitHub shows after a run, such as `gitleaks / gitleaks`.
+5. **Require the checks** in the same ruleset. Until then, a red check is a warning: it stops neither a merge nor a deployment. Start with `Security report`, which is red only for problems that the pull request itself adds. Add the separate scans, such as `gitleaks / gitleaks`, once their old findings are cleared.
 
 ## 2. Signed images
 
